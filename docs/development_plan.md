@@ -100,12 +100,14 @@ SQLite / Files / External Tools
 - CLI: `study log`, `study status`, `study tasks`, `study exam`
 - 既存 `data/jobs.db` とは別テーブルまたは別 DB。バックアップ方針を決める
 
-### #30 Study Planner（#29 の上に実装）
+### #30 Study Planner（実装済み）
 
 - 入力: 科目、教材、開始/終了ページ、試験日、可処分時間、難易度、進捗
 - 出力: 日別ページ範囲、所要時間、復習日、未達繰越
 - 「今日は p98-p100」を今日のタスクへ登録
 - 計画変更履歴を保存し、元計画を失わない
+- CLI: `study plan create/show/today/replan/list`
+- 実装: `core/study_plan.py`（決定論）、`skills/university/study_planner.py`、`study_plans` テーブル
 
 ### #31 Anki Generator（#27/#28 依存）
 

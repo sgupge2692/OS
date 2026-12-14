@@ -8,6 +8,7 @@
     python -m ryotaos skills list
     python -m ryotaos skills specs --json
     python -m ryotaos study log operating_system --minutes 45 --start-page 98 --end-page 100
+    python -m ryotaos study plan create operating_system --start-page 98 --end-page 260 --exam 2026-01-20
 """
 
 from __future__ import annotations

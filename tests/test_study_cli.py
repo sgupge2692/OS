@@ -142,3 +142,144 @@ def test_study_skill_is_registered_and_runs(tmp_path):
     assert result.status == "ok"
     assert result.outputs["minutes"] == 20
     assert (tmp_path / "data" / "study.db").exists()
+
+
+def test_study_plan_cli_create_today_and_replan(tmp_path, capsys):
+    cfg = settings(tmp_path)
+
+    rc = main(
+        [
+            "study",
+            "plan",
+            "create",
+            "os",
+            "--material",
+            "教科書",
+            "--start-page",
+            "1",
+            "--end-page",
+            "20",
+            "--exam",
+            "2026-12-21",
+            "--from",
+            "2026-12-14",
+            "--today",
+            "2026-12-14",
+            "--json",
+        ],
+        settings=cfg,
+    )
+    assert rc == 0
+    created = json.loads(capsys.readouterr().out)
+    plan = created["plan"]
+    task = created["task"]
+    assert plan["revision"] == 1
+    assert task["due_on"] == "2026-12-14"
+
+    rc = main(
+        [
+            "study",
+            "plan",
+            "today",
+            "--plan-id",
+            plan["id"],
+            "--date",
+            "2026-12-14",
+            "--json",
+        ],
+        settings=cfg,
+    )
+    assert rc == 0
+    today = json.loads(capsys.readouterr().out)
+    assert today["task"]["id"] == task["id"]
+
+    rc = main(
+        [
+            "study",
+            "plan",
+            "replan",
+            "--plan-id",
+            plan["id"],
+            "--from",
+            "2026-12-15",
+            "--today",
+            "2026-12-15",
+            "--current-page",
+            "4",
+            "--json",
+        ],
+        settings=cfg,
+    )
+    assert rc == 0
+    replanned = json.loads(capsys.readouterr().out)
+    assert replanned["plan"]["revision"] == 2
+    assert replanned["plan"]["parent_id"] == plan["id"]
+    assert replanned["cancelled_tasks"] == 1
+    assert replanned["task"]["due_on"] == "2026-12-15"
+
+    rc = main(["study", "plan", "list", "--json"], settings=cfg)
+    assert rc == 0
+    plans = json.loads(capsys.readouterr().out)["plans"]
+    assert [item["revision"] for item in plans] == [2, 1]
+
+    rc = main(["study", "plan", "show", "--plan-id", plan["id"], "--json"], settings=cfg)
+    assert rc == 0
+    shown = json.loads(capsys.readouterr().out)["plan"]
+    assert shown["status"] == "superseded"
+    assert shown["days"] == plan["days"]
+
+
+def test_study_plan_cli_rest_day_and_shortfall(tmp_path, capsys):
+    cfg = settings(tmp_path)
+
+    rc = main(
+        [
+            "study",
+            "plan",
+            "create",
+            "os",
+            "--start-page",
+            "1",
+            "--end-page",
+            "100",
+            "--exam",
+            "2026-12-16",
+            "--from",
+            "2026-12-14",
+            "--rest-days",
+            "1",
+            "--today",
+            "2026-12-14",
+            "--json",
+        ],
+        settings=cfg,
+    )
+
+    assert rc == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["plan"]["shortfall_pages"] == 80
+    assert result["task"] is None
+    assert result["warnings"]
+
+
+def test_study_plan_cli_reports_duplicate(tmp_path, capsys):
+    cfg = settings(tmp_path)
+    args = [
+        "study",
+        "plan",
+        "create",
+        "os",
+        "--start-page",
+        "1",
+        "--end-page",
+        "10",
+        "--exam",
+        "2026-12-21",
+        "--from",
+        "2026-12-14",
+    ]
+    assert main(args, settings=cfg) == 0
+    capsys.readouterr()
+
+    assert main(args, settings=cfg) == 2
+    assert "replan" in capsys.readouterr().err

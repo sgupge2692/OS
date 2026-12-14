@@ -177,6 +177,23 @@ python3 -m ryotaos study exam list --upcoming
 - `study.db` は `jobs.db` と分離し、既存ジョブを変更しない
 - 破壊的スキーマ変更は行わず、`PRAGMA user_version` で管理する
 
+### Study Planner (CLI)
+試験日・残ページ・1日の時間・難易度・休日から、日別の学習計画と復習日を作る。
+```bash
+python3 -m ryotaos study plan create operating_system \
+  --material "教科書" --start-page 98 --end-page 260 \
+  --exam 2026-01-20 --daily-minutes 60 --difficulty normal
+python3 -m ryotaos study plan show
+python3 -m ryotaos study plan today
+python3 -m ryotaos study plan replan --course operating_system --current-page 120
+python3 -m ryotaos study plan list
+```
+- 復習日は4学習日ごと。`--no-review` で無効化
+- `--rest-days 6,7` で土日を休みにする（1=月〜7=日）
+- 計画は revision を増やして履歴保存し、旧計画は `superseded` になる
+- 再計画時は旧計画の未完了タスクを `cancelled` にし、二重登録しない
+- `--today YYYY-MM-DD` / `--from YYYY-MM-DD` で日付を固定できる（テスト用）
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
