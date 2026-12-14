@@ -1,0 +1,153 @@
+# RyotaOS 開発計画
+
+最終更新: 2026-12-14  
+前提: `docs/current_status.md` の調査結果
+
+## 1. 基本方針
+
+- 巨大な単一 Agent にしない。Agent / Skill / Service / Orchestrator / Memory を分離する。
+- 1 Skill = 1 責務。既存 Skill を再利用する。
+- 決定論的に解ける処理に AI を使わない。外部 LLM は明示的な opt-in とする。
+- 既存データを削除・上書きしない。危険な処理は dry-run と承認を必須にする。
+- Issue → Branch → Test → Implementation → PR の順で進める。main マージは承認後。
+- 各機能は CLI と Python API の両方から使えるようにする。
+
+## 2. Architecture 方針
+
+```
+CLI / Agent
+    ↓
+Skill Registry（メタデータ + 実行 + 結果）
+    ↓
+Skills（独立モジュール）
+    ↓
+Core（設定・状態・ログ） / Services（監視・Pipeline）
+    ↓
+SQLite / Files / External Tools
+```
+
+### Skill 契約（最小）
+
+- `SkillSpec`: `name`, `version`, `description`, `capabilities`, `risk_level`
+- `run(payload: dict, context: SkillContext) -> SkillResult`
+- `SkillResult`: `status`, `outputs`, `warnings`, `errors`, `duration_ms`, `trace_id`
+- 入力検証、例外の構造化、既存出力の保護、再実行の冪等性を各 Skill が明示する。
+- 生のシェル文字列を組み立てない。パスは `pathlib`、外部コマンドは引数リスト。
+
+既存 Skill（音声化・文字起こし・科目判定）は壊さず、必要になった時点で
+`SKILL_SPEC` と `run()` を追加する。全面改修はしない。
+
+## 3. 優先順位
+
+評価基準:
+
+1. 日常生活での実用価値
+2. 既存機能との連携効果
+3. 実装コスト
+4. 将来の拡張性
+5. テスト容易性
+6. 安全性
+
+| 順位 | 機能 | 理由 | 依存 |
+|---|---|---|---|
+| 1 | Skill 共通インターフェース | 以降の全 Skill と Agent の土台。小さい | なし |
+| 2 | Lecture Summarizer | 文字起こし資産を即座に学習価値へ変換。外部 API 不要で実装可能 | #1 |
+| 3 | Markdown Note Generator | 要約と文字起こしを科目ノートへ。Obsidian/検索の入口 | #2 |
+| 4 | Learning Progress Tracker | 学習時間・ページ・完了を永続化。計画機能の土台 | なし |
+| 5 | Study Planner | 試験日から逆算、今日のページ提案、繰越 | #4 |
+| 6 | Anki Generator | 要約/ノートから復習カード。学習ループを閉じる | #2, #3 |
+| 7 | Planning System | TODO・日次/週次レビュー。全領域を横断 | #4 |
+| 8 | Fitness System | 記録と漸進的負荷。独立して実装可能 | なし |
+| 9 | Career System | 応募・選考管理。個人情報保護が重要 | なし |
+| 10 | Main Agent | Skill Registry を使う自然言語ルーティング | #1〜#9 |
+| 11 | Coding Agent | Issue から PR。承認フローが前提 | #10 |
+| 12 | GUI / Docker / 配布 | 安定後に着手 | 全体 |
+
+## 4. 直近の Issue 分割
+
+### #24 現状整理と開発計画（この文書）
+
+- 実装状況、制約、優先順位、安全ルールを文書化する。
+
+### #25 Skill 共通インターフェース + Registry
+
+- `core/skill.py`, `core/registry.py`, `skills/registry.py`
+- `SkillSpec`, `SkillResult`, `SkillContext`, `@skill` デコレータ
+- Registry の登録・一覧・実行（例外を構造化）
+- CLI `skills specs` で Agent が発見できる一覧を表示
+- 既存 `skills list` は互換維持
+
+### #26 Lecture Summarizer
+
+- 入力: 時刻付き文字起こし TXT
+- 出力: `notes/<stem>.summary.json` と `.summary.md`
+- 方式: ローカル決定論（重要文抽出、キーワード、タイムスタンプ、アウトライン）
+- 外部 API 不使用。LLM backend は将来の差し替え点として設計
+- `--force` なしで既存要約を上書きしない。空・不正入力は失敗
+
+### #27 Markdown Note Generator
+
+- 入力: 文字起こし TXT（+ 任意で要約 JSON）
+- 出力: `notes/<stem>.md`（概要、要点、キーワード、全文折りたたみ）
+- 要約がなくてもノートを生成できる。ファイル単位で連携し、コード依存を避ける
+- 既存ノートは `--force` なしで上書きしない
+
+### #28 Learning Progress Tracker（次段階）
+
+- `study_sessions`（科目、日付、教材、開始/終了ページ、分、メモ）
+- `tasks`（科目、内容、期限、状態、繰越）
+- `exams`（科目、日付、範囲）
+- CLI: `study log`, `study status`, `study tasks`, `study exam`
+- 既存 `data/jobs.db` とは別テーブルまたは別 DB。バックアップ方針を決める
+
+### #29 Study Planner（#28 依存）
+
+- 入力: 科目、教材、開始/終了ページ、試験日、可処分時間、難易度、進捗
+- 出力: 日別ページ範囲、所要時間、復習日、未達繰越
+- 「今日は p98-p100」を今日のタスクへ登録
+- 計画変更履歴を保存し、元計画を失わない
+
+### #30 Anki Generator（#26/#27 依存）
+
+- 要約の要点から Q/A または cloze を生成
+- CSV/TSV 出力。Anki への自動書き込みは行わない
+- 元ノート・タイムスタンプへ参照を残す
+
+### 以降
+
+- Planning System、Fitness、Career、Knowledge、Main Agent、Coding Agent、GUI/Docker。
+- 各領域で「記録 → 分析 → 提案」の順に実装する。
+
+## 5. データ設計の原則
+
+- 個人データは `data/` 配下、Git 管理外。
+- 既存ファイルの削除・上書きは既定で禁止。`--force` と dry-run を用意。
+- 学習・健康・就活データはローカル保存を既定とし、外部送信は明示的 opt-in。
+- スキーマ変更は migration を用意し、既存 DB を破壊しない。
+- バックアップは読み取り専用コピーから開始し、自動削除はしない。
+
+## 6. 品質基準
+
+- `pytest` 成功、`ruff` 成功、既存テストの回帰なし。
+- 新機能は単体テストと、必要なら一時ディレクトリでの統合テストを追加。
+- 失敗時に原本を失わない。途中ファイルは atomic rename。
+- 再実行しても重複・上書きしない。
+- README と docs を更新する。
+- PR に変更概要、テスト結果、リスク、関連 Issue を記載する。
+
+## 7. 承認が必要な操作
+
+- main へのマージ
+- 既存データの削除、大量のファイル移動
+- force push、履歴の破壊的変更
+- 秘密情報の外部送信、有料 API の利用開始
+- 外部サービスへの投稿、個人情報の公開
+
+承認が必要な地点に到達したら、作業を止めて変更内容と検証結果を報告する。
+
+## 8. 次のマイルストーン
+
+1. 要約とノート生成を main に導入する。
+2. 学習記録と計画を導入し、「今日は p98-p100」を記録できるようにする。
+3. Anki 連携で復習ループを作る。
+4. Skill Registry を使った自然言語ルーティングの試作に進む。
