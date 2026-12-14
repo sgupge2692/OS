@@ -69,7 +69,7 @@ SQLite / Files / External Tools
 
 - 実装状況、制約、優先順位、安全ルールを文書化する。
 
-### #25 Skill 共通インターフェース + Registry
+### #26 Skill 共通インターフェース + Registry
 
 - `core/skill.py`, `core/registry.py`, `skills/registry.py`
 - `SkillSpec`, `SkillResult`, `SkillContext`, `@skill` デコレータ
@@ -77,7 +77,7 @@ SQLite / Files / External Tools
 - CLI `skills specs` で Agent が発見できる一覧を表示
 - 既存 `skills list` は互換維持
 
-### #26 Lecture Summarizer
+### #27 Lecture Summarizer
 
 - 入力: 時刻付き文字起こし TXT
 - 出力: `notes/<stem>.summary.json` と `.summary.md`
@@ -85,14 +85,14 @@ SQLite / Files / External Tools
 - 外部 API 不使用。LLM backend は将来の差し替え点として設計
 - `--force` なしで既存要約を上書きしない。空・不正入力は失敗
 
-### #27 Markdown Note Generator
+### #28 Markdown Note Generator
 
 - 入力: 文字起こし TXT（+ 任意で要約 JSON）
 - 出力: `notes/<stem>.md`（概要、要点、キーワード、全文折りたたみ）
 - 要約がなくてもノートを生成できる。ファイル単位で連携し、コード依存を避ける
 - 既存ノートは `--force` なしで上書きしない
 
-### #28 Learning Progress Tracker（次段階）
+### #29 Learning Progress Tracker（次段階）
 
 - `study_sessions`（科目、日付、教材、開始/終了ページ、分、メモ）
 - `tasks`（科目、内容、期限、状態、繰越）
@@ -100,14 +100,14 @@ SQLite / Files / External Tools
 - CLI: `study log`, `study status`, `study tasks`, `study exam`
 - 既存 `data/jobs.db` とは別テーブルまたは別 DB。バックアップ方針を決める
 
-### #29 Study Planner（#28 依存）
+### #30 Study Planner（#29 依存）
 
 - 入力: 科目、教材、開始/終了ページ、試験日、可処分時間、難易度、進捗
 - 出力: 日別ページ範囲、所要時間、復習日、未達繰越
 - 「今日は p98-p100」を今日のタスクへ登録
 - 計画変更履歴を保存し、元計画を失わない
 
-### #30 Anki Generator（#26/#27 依存）
+### #31 Anki Generator（#27/#28 依存）
 
 - 要約の要点から Q/A または cloze を生成
 - CSV/TSV 出力。Anki への自動書き込みは行わない
