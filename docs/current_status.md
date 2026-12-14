@@ -101,12 +101,13 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ## 6. 運用状況（調査時点）
 
-- 2026-12-14 21:22 JST 時点で launchd サービス `com.ryotaos.downloads-watcher` は稼働中（pid 15559）。
-- Downloads の OS 講義動画は `operating_system` として順次処理中。
-- ジョブは DONE 15 / FAILED 1 / TRANSCRIBING 1（合計 17）。
-- 旧 FD リークで FAILED になった 1 本は、現在のバッチ完了後に再試行を判断する。
-- 科目判定できない 2 本は `NEEDS_REVIEW` として原本を Downloads に保持。
+- 2026-12-14 21:43 JST 時点で launchd サービス `com.ryotaos.downloads-watcher` は稼働中（pid 18116）。
+- OS 講義動画の処理は完了。科目判定できない DB 講義 2 本は `NEEDS_REVIEW`。
+- ジョブは DONE 25 / FAILED 0 / NEEDS_REVIEW 2（合計 27）。
+- 旧 FD リークで FAILED になった 1 本は attempts 2 で再試行し DONE。
+- 停止時に CONVERTING で残った 1 本も再開し DONE。
 - 既存の講義音声・文字起こし・原動画の削除・上書きは行っていない。
+- 中断した変換の一時 `.part.m4a` が 1 件残存（生成物ではない）。
 
 処理は 1 本ずつ順番に行われ、文字起こしには講義長に応じた時間がかかる。
 正確な進捗は `python -m ryotaos jobs list` とログで確認する。
@@ -120,7 +121,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 5. ジョブの自動リトライと同時実行制御は未実装。
 6. `courses.json` の `Tp` パターンは設定依存。別科目の可能性がある場合は見直しが必要。
 7. Skill Registry は実装済みだが、既存 Skill の移行と Agent からの実行は未完了。
-8. 学習データのスキーマ・保存期間・バックアップ方針は未決定。
+8. 学習データのスキーマは `user_version` で管理。保存期間・バックアップ方針は未決定。
 9. SQLite 接続リークは修正済み。長時間稼働の FD 監視を継続する。
 10. 学習データのバックアップは手動。`study.db` の定期コピー方針を決める必要がある。
 
