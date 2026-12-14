@@ -46,6 +46,24 @@ Merge
 brew install fswatch ffmpeg
 ```
 
+### CLI (Lecture Pipeline)
+講義動画を「科目判定 → 音声化 → 文字起こし → 科目フォルダへ配置」まで1コマンドで処理する。ジョブ状態は SQLite (`data/jobs.db`) に保存される。
+```bash
+cp config/settings.example.json config/settings.json   # 初回のみ。パスを変えたいときだけ編集
+python3 -m ryotaos lecture process ~/Downloads/Tp9-2026-3.mp4
+python3 -m ryotaos lecture process <動画> --course operating_system --dry-run
+python3 -m ryotaos lecture process <動画> --no-move      # 原本を lectures/ へ移動しない
+python3 -m ryotaos lecture process <動画> --force        # 既存の音声・文字起こしを作り直す
+python3 -m ryotaos lecture batch ~/Downloads --pattern 'Tp9*.mp4'
+python3 -m ryotaos jobs list
+python3 -m ryotaos jobs retry <JOB_ID>
+python3 -m ryotaos skills list
+```
+- 科目を判定できない・複数一致した動画は原本を動かさず `NEEDS_REVIEW` として記録する
+- 音声化・文字起こしが両方成功したときだけ原本を `lectures/` へ移動する。失敗時は元の場所に残る
+- 同じ動画の再実行はジョブと出力を確認してスキップする。`--force` なしで既存出力を上書きしない
+- 設定は `config/settings.json`（環境変数 `RYOTAOS_DATA_ROOT` などでも上書き可）。個人パスはGit管理しない
+
 ### Course Generator (skills/university)
 科目フォルダを標準構成(lectures, audio, transcripts, notes, assignments, anki, exams)で作成し、`config/courses.json` に登録する。
 ```bash

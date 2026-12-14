@@ -1,0 +1,227 @@
+"""RyotaOS command line interface.
+
+使い方:
+    python -m ryotaos lecture process "/path/video.mp4" --course operating_system
+    python -m ryotaos lecture batch ~/Downloads --pattern 'Tp9*.mp4'
+    python -m ryotaos jobs list
+    python -m ryotaos jobs retry JOB_ID
+    python -m ryotaos skills list
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from core.config import ConfigError, Settings, load_settings
+from core.logging import setup_logging
+from core.state import JobStore
+from services.lecture_pipeline import (
+    PipelineError,
+    PipelineResult,
+    process_batch,
+    process_lecture,
+)
+
+SUCCESS_STATUSES = ("DONE", "READY")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ryotaos", description="RyotaOS CLI")
+    parser.add_argument("--settings", type=Path, help="設定ファイル (既定: config/settings.json)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    lecture = sub.add_parser("lecture", help="講義動画の処理")
+    lecture_sub = lecture.add_subparsers(dest="lecture_command", required=True)
+
+    def add_process_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--course", help="科目 slug / 科目名 (省略時はファイル名から判定)")
+        p.add_argument("--force", action="store_true", help="既存出力を上書きする")
+        p.add_argument("--no-move", action="store_true", help="原本を lectures/ へ移動しない")
+        p.add_argument("--dry-run", action="store_true", help="判定と予定パスだけ表示する")
+        p.add_argument("--json", action="store_true", help="結果を JSON で出力する")
+
+    process = lecture_sub.add_parser("process", help="講義動画を1本処理する")
+    process.add_argument("path", type=Path, help="動画ファイル")
+    add_process_args(process)
+
+    batch = lecture_sub.add_parser("batch", help="ディレクトリ内の動画を一括処理する")
+    batch.add_argument("directory", type=Path, help="動画があるディレクトリ")
+    batch.add_argument("--pattern", default="*.mp4", help="ファイルパターン (既定: *.mp4)")
+    add_process_args(batch)
+
+    jobs = sub.add_parser("jobs", help="ジョブ一覧・再実行")
+    jobs_sub = jobs.add_subparsers(dest="jobs_command", required=True)
+
+    jobs_list = jobs_sub.add_parser("list", help="ジョブ一覧")
+    jobs_list.add_argument("--status", help="ステータスで絞り込む")
+    jobs_list.add_argument("--limit", type=int, default=50, help="最大件数 (既定: 50)")
+    jobs_list.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    jobs_retry = jobs_sub.add_parser("retry", help="失敗・保留ジョブを再実行する")
+    jobs_retry.add_argument("job_id", help="ジョブID")
+    jobs_retry.add_argument("--force", action="store_true", help="既存出力を上書きする")
+    jobs_retry.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    skills = sub.add_parser("skills", help="Skill 一覧")
+    skills_sub = skills.add_subparsers(dest="skills_command", required=True)
+    skills_list = skills_sub.add_parser("list", help="登録されている Skill ファイル一覧")
+    skills_list.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    return parser
+
+
+def _print_result(result: PipelineResult, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(result.to_dict(), ensure_ascii=False))
+        return
+
+    if result.dry_run:
+        print(f"[dry-run] {result.status}: {result.source}")
+        print(f"  course: {result.course_id}")
+        print(f"  audio: {result.audio}")
+        print(f"  transcript: {result.transcript}")
+        print(f"  lecture: {result.lecture}")
+    elif result.status == "DONE":
+        label = "スキップ(完了済み)" if result.skipped else "完了"
+        print(f"{label}: {result.source} -> {result.course_id}")
+        if result.audio:
+            print(f"  audio: {result.audio}")
+        if result.transcript:
+            print(f"  transcript: {result.transcript}")
+        if result.lecture:
+            print(f"  lecture: {result.lecture}")
+    elif result.status == "NEEDS_REVIEW":
+        print(f"保留: {result.source}: {result.error}", file=sys.stderr)
+    else:
+        print(f"{result.status}: {result.source}: {result.error}", file=sys.stderr)
+
+    for warning in result.warnings:
+        print(f"警告: {warning}", file=sys.stderr)
+
+
+def _exit_code(result: PipelineResult) -> int:
+    return 0 if result.status in SUCCESS_STATUSES else 1
+
+
+def _cmd_lecture_process(args, settings: Settings) -> int:
+    result = process_lecture(
+        args.path,
+        settings=settings,
+        course_id=args.course,
+        force=args.force,
+        move=not args.no_move,
+        dry_run=args.dry_run,
+    )
+    _print_result(result, args.json)
+    return _exit_code(result)
+
+
+def _cmd_lecture_batch(args, settings: Settings) -> int:
+    results = process_batch(
+        args.directory,
+        pattern=args.pattern,
+        settings=settings,
+        course_id=args.course,
+        force=args.force,
+        move=not args.no_move,
+        dry_run=args.dry_run,
+    )
+
+    if args.json:
+        print(json.dumps([r.to_dict() for r in results], ensure_ascii=False))
+    else:
+        for result in results:
+            _print_result(result, False)
+        done = sum(1 for r in results if r.status in SUCCESS_STATUSES)
+        failed = len(results) - done
+        print(f"合計 {len(results)} 件: 成功 {done} / 失敗・保留 {failed}")
+
+    return 0 if all(r.status in SUCCESS_STATUSES for r in results) else 1
+
+
+def _cmd_jobs_list(args, settings: Settings) -> int:
+    store = JobStore(settings.database)
+    jobs = store.list_jobs(status=args.status, limit=args.limit)
+
+    if args.json:
+        print(json.dumps([job.to_dict() for job in jobs], ensure_ascii=False))
+        return 0
+
+    if not jobs:
+        print("ジョブはありません")
+        return 0
+
+    print(f"{'ID':8} {'STATUS':14} {'COURSE':24} {'ATT':>3}  SOURCE / ERROR")
+    for job in jobs:
+        course = job.course_id or "-"
+        detail = Path(job.source_path).name
+        if job.error:
+            detail += f"  ({job.error})"
+        print(f"{job.id[:8]:8} {job.status:14} {course:24} {job.attempts:>3}  {detail}")
+    return 0
+
+
+def _cmd_jobs_retry(args, settings: Settings) -> int:
+    store = JobStore(settings.database)
+    job = store.get(args.job_id)
+    if job is None:
+        print(f"エラー: ジョブが見つかりません: {args.job_id}", file=sys.stderr)
+        return 1
+    if job.status == "DONE":
+        print("エラー: 完了済みのジョブです。再処理するには lecture process --force を使ってください", file=sys.stderr)
+        return 1
+    if job.status not in ("FAILED", "NEEDS_REVIEW"):
+        print(f"エラー: {job.status} のジョブは retry できません", file=sys.stderr)
+        return 1
+
+    result = process_lecture(None, settings=settings, job_id=job.id, force=args.force)
+    _print_result(result, args.json)
+    return _exit_code(result)
+
+
+def _cmd_skills_list(args, settings: Settings) -> int:
+    root = settings.repo_root / "skills"
+    files = sorted(
+        path.relative_to(settings.repo_root).as_posix()
+        for path in root.rglob("*.py")
+        if "__pycache__" not in path.parts
+    )
+    if args.json:
+        print(json.dumps(files, ensure_ascii=False))
+    else:
+        for name in files:
+            print(name)
+    return 0
+
+
+def main(argv: list[str] | None = None, settings: Settings | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        settings = settings or load_settings(args.settings)
+        setup_logging(settings.log_file)
+
+        if args.command == "lecture" and args.lecture_command == "process":
+            return _cmd_lecture_process(args, settings)
+        if args.command == "lecture" and args.lecture_command == "batch":
+            return _cmd_lecture_batch(args, settings)
+        if args.command == "jobs" and args.jobs_command == "list":
+            return _cmd_jobs_list(args, settings)
+        if args.command == "jobs" and args.jobs_command == "retry":
+            return _cmd_jobs_retry(args, settings)
+        if args.command == "skills" and args.skills_command == "list":
+            return _cmd_skills_list(args, settings)
+    except (ConfigError, PipelineError) as e:
+        print(f"エラー: {e}", file=sys.stderr)
+        return 2
+
+    parser.error("不明なコマンドです")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

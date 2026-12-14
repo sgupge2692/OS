@@ -1,0 +1,82 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from core.config import ConfigError, load_settings
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_defaults(tmp_path):
+    settings = load_settings(env={}, repo_root=tmp_path)
+    assert settings.data_root == (tmp_path / "data").resolve()
+    assert settings.downloads_dir == (Path.home() / "Downloads").resolve()
+    assert settings.courses_file == (tmp_path / "config" / "courses.json").resolve()
+    assert settings.database == (tmp_path / "data" / "jobs.db").resolve()
+    assert settings.poll_interval_sec == 10.0
+    assert settings.stable_checks == 3
+    assert settings.quiet_sec == 30.0
+
+
+def test_settings_file_and_env_override(tmp_path):
+    config = tmp_path / "config" / "settings.json"
+    config.parent.mkdir()
+    config.write_text(
+        json.dumps(
+            {
+                "data_root": "mydata",
+                "downloads_dir": "~/DL",
+                "courses_file": "my_courses.json",
+                "database": "db/jobs.db",
+                "log_file": "mylogs/app.log",
+                "stability": {
+                    "poll_interval_sec": 2,
+                    "stable_checks": 5,
+                    "quiet_sec": 7,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    settings = load_settings(
+        config,
+        env={"RYOTAOS_DATA_ROOT": str(tmp_path / "override")},
+        repo_root=tmp_path,
+    )
+    assert settings.data_root == (tmp_path / "override").resolve()
+    assert settings.downloads_dir == (Path.home() / "DL").resolve()
+    assert settings.courses_file == (tmp_path / "my_courses.json").resolve()
+    assert settings.database == (tmp_path / "db" / "jobs.db").resolve()
+    assert settings.log_file == (tmp_path / "mylogs" / "app.log").resolve()
+    assert settings.poll_interval_sec == 2.0
+    assert settings.stable_checks == 5
+    assert settings.quiet_sec == 7.0
+
+
+def test_default_settings_file_is_used_if_present(tmp_path):
+    config = tmp_path / "config" / "settings.json"
+    config.parent.mkdir()
+    config.write_text('{"data_root": "custom"}', encoding="utf-8")
+    settings = load_settings(env={}, repo_root=tmp_path)
+    assert settings.data_root == (tmp_path / "custom").resolve()
+
+
+def test_invalid_json_raises(tmp_path):
+    config = tmp_path / "bad.json"
+    config.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_settings(config, env={}, repo_root=tmp_path)
+
+
+def test_example_settings_loads(tmp_path):
+    example = tmp_path / "config" / "settings.example.json"
+    example.parent.mkdir()
+    example.write_text(
+        (REPO_ROOT / "config" / "settings.example.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    settings = load_settings(example, env={}, repo_root=tmp_path)
+    assert settings.data_root == (tmp_path / "data").resolve()
+    assert settings.database == (tmp_path / "data" / "jobs.db").resolve()

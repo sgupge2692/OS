@@ -1,0 +1,12 @@
+{
+  "data_root": "data",
+  "downloads_dir": "~/Downloads",
+  "courses_file": "config/courses.json",
+  "database": "data/jobs.db",
+  "log_file": "logs/ryotaos.log",
+  "stability": {
+    "poll_interval_sec": 10,
+    "stable_checks": 3,
+    "quiet_sec": 30
+  }
+}
