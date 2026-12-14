@@ -109,11 +109,12 @@ SQLite / Files / External Tools
 - CLI: `study plan create/show/today/replan/list`
 - 実装: `core/study_plan.py`（決定論）、`skills/university/study_planner.py`、`study_plans` テーブル
 
-### #31 Anki Generator（#27/#28 依存）
+### #31 Anki Generator（実装済み）
 
 - 要約の要点から Q/A または cloze を生成
 - CSV/TSV 出力。Anki への自動書き込みは行わない
 - 元ノート・タイムスタンプへ参照を残す
+- 実装: `skills/university/anki_generator.py`、`university.anki` Skill、TSV 4列
 
 ### 以降
 
