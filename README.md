@@ -135,6 +135,18 @@ python skills/university/transcribe.py data/university/<科目>/audio/<音声フ
 - 出力済みの場合はスキップする(`--force` で上書き)
 - 空の結果は失敗として扱い、完成ファイルを残さない。`--json` で機械可読な結果を出せる
 
+### Lecture Summarizer (skills/university)
+時刻付き文字起こしから、ローカルで要約(Markdown + JSON)を生成する。外部 API は使わない。
+```bash
+python3 skills/university/summarize.py data/university/<科目>/transcripts/<文字起こし>.txt
+python3 skills/university/summarize.py <文字起こし>.txt --max-points 15 --json
+python3 skills/university/summarize.py <文字起こし>.txt --out-dir <出力先> --force
+```
+- 出力は `transcripts/` の隣の `notes/` に `<名前>.summary.md` と `.summary.json`
+- 重要文・キーワード・タイムスタンプ付き要点・章立てを抽出する(意味的要約ではない)
+- 既存の要約は `--force` なしで上書きしない
+- 文字起こし本文を外部へ送信しない
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
