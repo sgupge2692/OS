@@ -95,7 +95,8 @@
 - テスト: ruff 成功、pytest 187 passed
 - 統合スモーク: 2 セッション / 75 分 / 6 ページ、期限切れ 1 件、試験 6 日後・不足 12 ページを表示。`jobs.db` 未作成、integrity ok、user_version 2
 - PR: #47
-- マージ: Squash（品質ゲート通過後）
+- マージ: Squash `ccb6d9b`
+- main 検証: ruff 成功、pytest 187 passed。`skills specs` が `university.analytics` を含む 6 Skill を返す
 - 運用影響: なし。読み取り専用のため Watcher / 講義ジョブは再起動不要
 - 注意: 意味理解に基づく苦手判定は行わない。記録不足は警告として表示する
 
