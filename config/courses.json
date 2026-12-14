@@ -2,7 +2,24 @@
   "courses": [
     {
       "name": "マルチメディア情報処理",
-      "slug": "multimedia_info_processing"
+      "slug": "multimedia_info_processing",
+      "filename_patterns": [
+        "マルチメディア情報処理"
+      ]
+    },
+    {
+      "name": "オペレーティングシステム",
+      "slug": "operating_system",
+      "filename_patterns": [
+        "オペレーティングシステム",
+        "Tp3",
+        "Tp4",
+        "Tp5",
+        "Tp6",
+        "Tp7",
+        "Tp9",
+        "Tp10"
+      ]
     }
   ]
 }

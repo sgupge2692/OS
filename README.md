@@ -51,11 +51,16 @@ brew install fswatch ffmpeg
 ```bash
 python3 skills/university/course_generator.py "マルチメディア情報処理"   # フォルダ名を聞かれる(科目ごとに初回のみ)
 python3 skills/university/course_generator.py "機械学習" --slug machine_learning
+python3 skills/university/course_generator.py "機械学習" --pattern ML --pattern "機械学習"
 python3 skills/university/course_generator.py --resolve "マルチメディア情報処理第2回.mp4"   # 科目のフォルダ名を表示
+python3 skills/university/course_generator.py --resolve "Tp9-2026-3.mp4" --json
 ```
 - macOS では `python` ではなく `python3`
 - 既にある科目は中身に触れず、足りないサブフォルダだけを作る
-- `--resolve` は、ファイル名が登録済みの科目名で始まるときだけ一致(推測しない)。見つからなければ終了コード 1
+- 判定パターンは `config/courses.json` の `filename_patterns`。未指定なら科目名を使う
+- `--resolve` は、ファイル名がパターンで始まり、直後が「第1回」「_2」「 2」「(1)」などの区切りのときだけ一致(推測しない)。全角/半角は正規化する
+- 複数の科目に一致した場合は `ambiguous` として保留し、勝手に決めない。`--json` で候補を確認できる
+- 見つからなければ終了コード 1
 
 ### Downloads Watcher (services/downloads_watcher)
 Downloads の mp4 を検知し、ファイル名から科目を判定して `data/university/<科目>/` に振り分ける(動画は lectures/、音声は audio/)。
