@@ -147,6 +147,18 @@ python3 skills/university/summarize.py <文字起こし>.txt --out-dir <出力�
 - 既存の要約は `--force` なしで上書きしない
 - 文字起こし本文を外部へ送信しない
 
+### Markdown Note Generator (skills/university)
+文字起こしと要約から、科目ノート(`notes/<名前>.md`)を生成する。要約がなくても抜粋と全文で作れる。
+```bash
+python3 skills/university/note_generator.py data/university/<科目>/transcripts/<文字起こし>.txt
+python3 skills/university/note_generator.py <文字起こし>.txt --summary <要約JSON>
+python3 skills/university/note_generator.py <文字起こし>.txt --out-dir <出力先> --force
+```
+- 要約 JSON は同じ `notes/` から自動検出する。`--summary` で明示もできる
+- 概要・キーワード・タイムスタンプ付き要点・折りたたみ全文を含む
+- 既存ノートは `--force` なしで上書きしない
+- 要約・文字起こしは変更しない
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
