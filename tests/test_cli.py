@@ -82,6 +82,27 @@ def test_skills_list(tmp_path, capsys):
     assert payload == ["skills/media/sample.py"]
 
 
+def test_skills_specs_json(tmp_path, capsys):
+    from core.config import Settings
+
+    settings = Settings(
+        repo_root=tmp_path,
+        data_root=tmp_path / "data",
+        downloads_dir=tmp_path / "Downloads",
+        courses_file=tmp_path / "courses.json",
+        database=tmp_path / "data" / "jobs.db",
+        log_file=tmp_path / "logs" / "ryotaos.log",
+    )
+
+    rc = main(["skills", "specs", "--json"], settings=settings)
+
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert isinstance(payload, list)
+    for spec in payload:
+        assert {"name", "version", "description", "capabilities", "risk_level"} <= set(spec)
+
+
 def test_module_entrypoint_help():
     proc = subprocess.run(
         [sys.executable, "-m", "ryotaos", "lecture", "process", "--help"],

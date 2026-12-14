@@ -6,6 +6,7 @@
     python -m ryotaos jobs list
     python -m ryotaos jobs retry JOB_ID
     python -m ryotaos skills list
+    python -m ryotaos skills specs --json
 """
 
 from __future__ import annotations
@@ -84,6 +85,9 @@ def _build_parser() -> argparse.ArgumentParser:
     skills_sub = skills.add_subparsers(dest="skills_command", required=True)
     skills_list = skills_sub.add_parser("list", help="登録されている Skill ファイル一覧")
     skills_list.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    skills_specs = skills_sub.add_parser("specs", help="登録されている Skill の仕様一覧")
+    skills_specs.add_argument("--json", action="store_true", help="JSON で出力する")
 
     return parser
 
@@ -247,6 +251,28 @@ def _cmd_skills_list(args, settings: Settings) -> int:
     return 0
 
 
+def _cmd_skills_specs(args, settings: Settings) -> int:
+    from skills.registry import build_registry
+
+    specs = build_registry().specs()
+    if args.json:
+        print(json.dumps([spec.to_dict() for spec in specs], ensure_ascii=False))
+        return 0
+
+    if not specs:
+        print("Skill は登録されていません")
+        return 0
+
+    print(f"{'NAME':24} {'VERSION':10} {'RISK':8} CAPABILITIES  DESCRIPTION")
+    for spec in specs:
+        capabilities = ",".join(spec.capabilities) or "-"
+        print(
+            f"{spec.name:24} {spec.version:10} {spec.risk_level:8} "
+            f"{capabilities:12} {spec.description}"
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None, settings: Settings | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -267,6 +293,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return _cmd_watcher(args, settings)
         if args.command == "skills" and args.skills_command == "list":
             return _cmd_skills_list(args, settings)
+        if args.command == "skills" and args.skills_command == "specs":
+            return _cmd_skills_specs(args, settings)
     except (ConfigError, PipelineError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2
