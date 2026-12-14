@@ -12,15 +12,27 @@ set -eu
 LABEL="com.ryotaos.downloads-watcher"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$DIR/../.." && pwd)"
-SCRIPT="$DIR/downloads_watcher.sh"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG_DIR="$REPO/logs"
 LOG_FILE="$LOG_DIR/downloads_watcher.log"
 DOMAIN="gui/$(id -u)"
 
+python_bin() {
+    if [ -x "$REPO/.venv/bin/python" ]; then
+        echo "$REPO/.venv/bin/python"
+    else
+        command -v python3
+    fi
+}
+
 install_service() {
+    local py
+    py="$(python_bin)"
+    [ -n "$py" ] || { echo "エラー: python3 が見つかりません" >&2; exit 1; }
+    [ -f "$REPO/ryotaos/__main__.py" ] || { echo "エラー: ryotaos CLI が見つかりません" >&2; exit 1; }
+    (cd "$REPO" && "$py" -c "import ryotaos" >/dev/null)
+
     mkdir -p "$LOG_DIR" "$HOME/Library/LaunchAgents"
-    chmod +x "$SCRIPT"
 
     cat > "$PLIST" << PLISTEOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,13 +43,20 @@ install_service() {
     <string>$LABEL</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
-        <string>$SCRIPT</string>
+        <string>$py</string>
+        <string>-m</string>
+        <string>ryotaos</string>
+        <string>watcher</string>
+        <string>run</string>
     </array>
+    <key>WorkingDirectory</key>
+    <string>$REPO</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
     </dict>
     <key>RunAtLoad</key>
     <true/>

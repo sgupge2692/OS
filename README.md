@@ -81,14 +81,17 @@ python3 skills/university/course_generator.py --resolve "Tp9-2026-3.mp4" --json
 - 見つからなければ終了コード 1
 
 ### Downloads Watcher (services/downloads_watcher)
-Downloads の mp4 を検知し、ファイル名から科目を判定して `data/university/<科目>/` に振り分ける(動画は lectures/、音声は audio/)。
+Downloads 直下の講義動画を検知し、ダウンロード完了を確認して Lecture Pipeline を自動実行する。
 ```bash
-./services/downloads_watcher/downloads_watcher.sh   # 手動で起動する場合。停止は Ctrl+C
+./services/downloads_watcher/downloads_watcher.sh            # 前景で常駐。停止は Ctrl+C
+./services/downloads_watcher/downloads_watcher.sh --once     # 1回だけスキャン
+python -m ryotaos watcher run --once --dry-run               # 判定だけ確認
 ```
-- ファイル名が登録済みの科目名で始まる必要がある(例: `マルチメディア情報処理第3回.mp4`)。科目は Course Generator で先に登録する
-- 判定できない動画は Downloads に残し、ログに理由を出す
-- 音声が既にある動画も Downloads に残してスキップする
-- 置き場は `DATA_DIR` 環境変数で変更できる(既定: `data/university`)
+- `.crdownload` / `.download` / `.part` / `.tmp` と隠しファイルは対象外
+- 10秒間隔×3回、サイズと更新時刻が同じで、かつ30秒以上更新がなければ完了とみなす（設定で変更可）
+- 監視開始前に置かれていた動画も処理する。1件失敗しても監視は継続する
+- 科目を判定できない動画は原本を動かさず `NEEDS_REVIEW` として記録し、同じ内容の再警告を抑制する
+- 置き場は `config/settings.json` の `data_root` / `downloads_dir` で変更できる
 
 ### 開発フロー
 ```bash
@@ -145,6 +148,10 @@ uv pip install mlx-whisper
 ./services/downloads_watcher/service.sh status      # 状態確認
 ./services/downloads_watcher/service.sh logs        # ログを見る
 ./services/downloads_watcher/service.sh uninstall   # 解除
+python -m ryotaos watcher start                     # 上と同じ(install)
+python -m ryotaos watcher stop                      # 上と同じ(uninstall)
+python -m ryotaos watcher status
+python -m ryotaos watcher logs
 ```
 - ログは `logs/downloads_watcher.log`
 - スクリプトを更新したら `install` をやり直す
