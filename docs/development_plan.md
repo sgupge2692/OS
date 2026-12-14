@@ -92,7 +92,7 @@ SQLite / Files / External Tools
 - 要約がなくてもノートを生成できる。ファイル単位で連携し、コード依存を避ける
 - 既存ノートは `--force` なしで上書きしない
 
-### #29 Learning Progress Tracker（次段階）
+### #29 Learning Progress Tracker（実装済み）
 
 - `study_sessions`（科目、日付、教材、開始/終了ページ、分、メモ）
 - `tasks`（科目、内容、期限、状態、繰越）
@@ -100,7 +100,7 @@ SQLite / Files / External Tools
 - CLI: `study log`, `study status`, `study tasks`, `study exam`
 - 既存 `data/jobs.db` とは別テーブルまたは別 DB。バックアップ方針を決める
 
-### #30 Study Planner（#29 依存）
+### #30 Study Planner（#29 の上に実装）
 
 - 入力: 科目、教材、開始/終了ページ、試験日、可処分時間、難易度、進捗
 - 出力: 日別ページ範囲、所要時間、復習日、未達繰越

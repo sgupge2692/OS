@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 BUILTIN_SKILL_MODULES = (
     "skills.university.summarize",
     "skills.university.note_generator",
+    "skills.university.study",
 )
 
 

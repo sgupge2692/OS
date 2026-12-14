@@ -7,6 +7,7 @@
     python -m ryotaos jobs retry JOB_ID
     python -m ryotaos skills list
     python -m ryotaos skills specs --json
+    python -m ryotaos study log operating_system --minutes 45 --start-page 98 --end-page 100
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from pathlib import Path
 from core.config import ConfigError, Settings, load_settings
 from core.logging import setup_logging
 from core.state import JobStore
+from core.study import StudyError
+from ryotaos.study_cli import add_study_parser, run_study
 from services.lecture_pipeline import (
     PipelineError,
     PipelineResult,
@@ -88,6 +91,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     skills_specs = skills_sub.add_parser("specs", help="登録されている Skill の仕様一覧")
     skills_specs.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    add_study_parser(sub)
 
     return parser
 
@@ -295,7 +300,9 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return _cmd_skills_list(args, settings)
         if args.command == "skills" and args.skills_command == "specs":
             return _cmd_skills_specs(args, settings)
-    except (ConfigError, PipelineError) as e:
+        if args.command == "study":
+            return run_study(args, settings)
+    except (ConfigError, PipelineError, StudyError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2
 
