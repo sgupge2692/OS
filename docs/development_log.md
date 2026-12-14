@@ -56,7 +56,8 @@
 - テスト: ruff 成功、pytest 149 passed
 - 統合スモーク: 記録→集計→繰越→完了→試験登録。integrity ok、`jobs.db` 未作成
 - PR: #39
-- マージ: Squash（品質ゲート通過後）
+- マージ: Squash `5c846d0`
+- main 検証: ruff 成功、pytest 149 passed
 - 運用影響: なし。Watcher / 講義ジョブは再起動不要
 
 ### #35 SQLite 接続リーク修正
