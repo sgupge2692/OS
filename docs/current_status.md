@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 134 passed |
+| テスト | `pytest` 149 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest）成功 |
 | ブランチ運用 | Issue ごとに `feature/<issue>-<slug>` |
@@ -31,7 +31,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/state.py`: SQLite ジョブストア。状態、出力、警告、エラー、試行回数、fingerprint 重複排除。
 - `core/logging.py`: ローテーション付きファイルログ。
 - `core/skill.py` / `core/registry.py`: Skill 契約、登録、一覧、例外の構造化実行。
-- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`。
+- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam`。
+- `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日を `data/study.db` に保存。
 
 ### Skills
 
@@ -40,6 +41,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `skills/university/course_generator.py`: 科目フォルダ生成、`courses.json` 登録、`filename_patterns`、曖昧判定、NFKC 正規化。
 - `skills/university/summarize.py`: 時刻付き文字起こしからローカル抽出要約（MD/JSON）。外部 API 不使用。
 - `skills/university/note_generator.py`: 文字起こしと要約から Markdown ノートを生成。要約なしでも抜粋と全文で作成。
+- `skills/university/study.py`: 学習記録・タスク・試験日の Skill。
 
 ### Services
 
@@ -56,7 +58,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録
 - SQLite 接続の close 回帰テスト
 - 実 ffmpeg を使ったスモーク確認済み（一時ディレクトリ）
 - 実講義データを使ったテスト fixture は持たない（個人情報保護）
@@ -68,6 +70,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | 科目管理 | `courses.json` の手動登録とパターン | GUI/CLI からの一覧・編集、シラバス連携 |
 | 講義処理 | 音声化・文字起こし・要約・ノートまで | 復習、Anki への接続 |
 | ジョブ | 状態と出力を記録 | 自動リトライ、失敗通知、同時実行制御 |
+| 学習記録 | 学習時間・ページ・タスク・試験日を記録 | 週次分析、可視化、バックアップ自動化 |
 | 監視 | ポーリングで安定判定 | fswatch イベント、停止/再開の CLI 状態表示 |
 | Skill 呼び出し | Registry と `skills specs` を実装 | 既存 Skill の移行、Agent からの実行 |
 | ログ | ファイル出力 | 構造化ログ、個人情報マスキング、ジョブ相関 ID |
@@ -78,11 +81,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 - Anki カード生成
 - 試験問題生成
-- 試験範囲・試験日管理
-- 学習時間・進捗記録
 - 試験日からの逆算計画
 - 今日の学習ページ提案
-- 未完了タスク繰越
 - 復習スケジュール
 - 苦手分野分析
 - GPA・単位数管理
@@ -122,6 +122,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 7. Skill Registry は実装済みだが、既存 Skill の移行と Agent からの実行は未完了。
 8. 学習データのスキーマ・保存期間・バックアップ方針は未決定。
 9. SQLite 接続リークは修正済み。長時間稼働の FD 監視を継続する。
+10. 学習データのバックアップは手動。`study.db` の定期コピー方針を決める必要がある。
 
 ## 8. 更新ルール
 

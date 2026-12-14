@@ -159,6 +159,24 @@ python3 skills/university/note_generator.py <文字起こし>.txt --out-dir <出
 - 既存ノートは `--force` なしで上書きしない
 - 要約・文字起こしは変更しない
 
+### Study Tracker (CLI)
+学習時間・ページ・タスク・試験日を、講義ジョブとは分離した `data/study.db` に記録する。
+```bash
+python3 -m ryotaos study log operating_system --minutes 45 --start-page 98 --end-page 100
+python3 -m ryotaos study status
+python3 -m ryotaos study status --course operating_system --since 2026-12-01 --json
+python3 -m ryotaos study task add operating_system "p101-110" --due 2026-12-20
+python3 -m ryotaos study task list
+python3 -m ryotaos study task done <TASK_ID>
+python3 -m ryotaos study task carry
+python3 -m ryotaos study exam add operating_system --date 2026-12-20 --range "第1回〜第10回"
+python3 -m ryotaos study exam list --upcoming
+```
+- 日付は `YYYY-MM-DD`。省略時は今日
+- 同じ学習記録の重複登録は拒否する
+- `study.db` は `jobs.db` と分離し、既存ジョブを変更しない
+- 破壊的スキーマ変更は行わず、`PRAGMA user_version` で管理する
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
