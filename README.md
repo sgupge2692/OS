@@ -58,6 +58,8 @@ python3 -m ryotaos lecture batch ~/Downloads --pattern 'Tp9*.mp4'
 python3 -m ryotaos jobs list
 python3 -m ryotaos jobs retry <JOB_ID>
 python3 -m ryotaos skills list
+python3 -m ryotaos skills specs            # Agent 向けの Skill 仕様一覧
+python3 -m ryotaos skills specs --json
 ```
 - 科目を判定できない・複数一致した動画は原本を動かさず `NEEDS_REVIEW` として記録する
 - 音声化・文字起こしが両方成功したときだけ原本を `lectures/` へ移動する。失敗時は元の場所に残る
