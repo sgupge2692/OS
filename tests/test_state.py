@@ -94,3 +94,28 @@ def test_retry_done_job_is_rejected(store):
 def test_retry_missing_job_raises(store):
     with pytest.raises(KeyError):
         store.retry("missing")
+
+
+def test_connections_are_closed(tmp_path, monkeypatch):
+    import sqlite3
+
+    opened = []
+    original = JobStore._connect
+
+    def track(self):
+        conn = original(self)
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(JobStore, "_connect", track)
+    store = JobStore(tmp_path / "jobs.db")
+    job, _ = store.create_job("/tmp/a.mp4", "fp1")
+    store.get(job.id)
+    store.find_by_fingerprint("fp1")
+    store.update(job.id, status="DONE")
+    store.list_jobs()
+
+    assert len(opened) >= 6
+    for conn in opened:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            conn.execute("SELECT 1")

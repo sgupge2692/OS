@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -107,7 +109,7 @@ class JobStore:
     def __init__(self, database: str | Path):
         self.database = Path(database).expanduser()
         self.database.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.executescript(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
@@ -115,6 +117,16 @@ class JobStore:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         return conn
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        """commit/rollback し、必ず close する接続。"""
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def create_job(
         self,
@@ -132,7 +144,7 @@ class JobStore:
 
         job_id = uuid.uuid4().hex
         now = _now()
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO jobs
@@ -147,12 +159,12 @@ class JobStore:
         return job, True
 
     def get(self, job_id: str) -> Job | None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         return Job.from_row(row) if row else None
 
     def find_by_fingerprint(self, fingerprint: str) -> Job | None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT * FROM jobs WHERE fingerprint = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 (fingerprint,),
@@ -184,7 +196,7 @@ class JobStore:
         fields["updated_at"] = _now()
         assignments = ", ".join(f"{key} = ?" for key in fields)
         values = list(fields.values()) + [job_id]
-        with self._connect() as conn:
+        with self._connection() as conn:
             cur = conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", values)
             if cur.rowcount == 0:
                 raise KeyError(f"ジョブが見つかりません: {job_id}")
@@ -214,6 +226,6 @@ class JobStore:
             params.append(status)
         query += " ORDER BY updated_at DESC, created_at DESC, rowid DESC LIMIT ?"
         params.append(limit)
-        with self._connect() as conn:
+        with self._connection() as conn:
             rows = conn.execute(query, params).fetchall()
         return [Job.from_row(row) for row in rows]
