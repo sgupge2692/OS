@@ -140,7 +140,7 @@ def test_schema_version_and_reopen(tmp_path):
 
     assert reopened.summary()["sessions"] == 1
     con = sqlite3.connect(path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert con.execute("PRAGMA user_version").fetchone()[0] == 3
     con.close()
 
 
@@ -164,7 +164,7 @@ def test_connections_are_closed(tmp_path, monkeypatch):
             conn.execute("SELECT 1")
 
 
-def test_v1_schema_migrates_to_v2(tmp_path):
+def test_v1_schema_migrates_to_v3(tmp_path):
     path = tmp_path / "study.db"
     con = sqlite3.connect(path)
     con.executescript(
@@ -190,10 +190,53 @@ def test_v1_schema_migrates_to_v2(tmp_path):
     con = sqlite3.connect(path)
     columns = {row[1] for row in con.execute("PRAGMA table_info(tasks)")}
     version = con.execute("PRAGMA user_version").fetchone()[0]
+    tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     con.close()
-    assert {"plan_id", "plan_date"} <= columns
-    assert version == 2
+    assert {"plan_id", "plan_date", "priority", "estimated_minutes"} <= columns
+    assert version == 3
+    assert {"planning_capacity", "planning_reviews", "task_moves"} <= tables
     assert store.list_plans() == []
+
+
+def test_v2_schema_migrates_to_v3_without_losing_tasks(tmp_path):
+    path = tmp_path / "study.db"
+    con = sqlite3.connect(path)
+    con.executescript(
+        """
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY,
+            course TEXT NOT NULL,
+            title TEXT NOT NULL,
+            due_on TEXT,
+            status TEXT NOT NULL DEFAULT 'open',
+            notes TEXT,
+            plan_id TEXT,
+            plan_date TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            completed_at TEXT
+        );
+        CREATE TABLE study_plans (id TEXT PRIMARY KEY);
+        INSERT INTO tasks (
+            id, course, title, due_on, status, created_at, updated_at
+        ) VALUES (
+            'existing', 'os', '既存タスク', '2026-12-14', 'open',
+            '2026-12-14T00:00:00+00:00', '2026-12-14T00:00:00+00:00'
+        );
+        PRAGMA user_version = 2;
+        """
+    )
+    con.close()
+
+    store = StudyStore(path)
+
+    task = store.get_task("existing")
+    assert task.title == "既存タスク"
+    assert task.priority == "normal"
+    assert task.estimated_minutes is None
+    con = sqlite3.connect(path)
+    assert con.execute("PRAGMA user_version").fetchone()[0] == 3
+    con.close()
 
 
 def test_plan_persistence_and_history(store):
@@ -247,3 +290,94 @@ def test_plan_persistence_and_history(store):
     assert replacement.revision == 2
     assert replacement.parent_id == plan.id
     assert [p.id for p in store.list_plans()] == [replacement.id, plan.id]
+
+
+def test_task_priority_and_estimate(store):
+    low = store.add_task(
+        course="os",
+        title="low",
+        due_on="2026-12-14",
+        priority="low",
+        estimated_minutes=10,
+    )
+    high = store.add_task(
+        course="os",
+        title="high",
+        due_on="2026-12-20",
+        priority="high",
+        estimated_minutes="45",
+    )
+
+    tasks = store.list_tasks(status="open")
+    assert tasks[0].id == high.id
+    assert tasks[0].priority == "high"
+    assert tasks[0].estimated_minutes == 45
+    assert tasks[1].id == low.id
+
+    with pytest.raises(StudyError, match="priority"):
+        store.add_task(course="os", title="bad", priority="urgent")
+    with pytest.raises(StudyError, match="estimated_minutes"):
+        store.add_task(course="os", title="bad", estimated_minutes=0)
+
+
+def test_capacity_reviews_and_task_moves(store):
+    capacity = store.set_capacity(date="2026-12-14", available_minutes=120, note="図書館")
+    updated = store.set_capacity(date="2026-12-14", available_minutes="90")
+    assert capacity.available_minutes == 120
+    assert updated.available_minutes == 90
+    assert updated.note is None
+    assert [item.date for item in store.list_capacity(start="2026-12-14", end="2026-12-15")] == [
+        "2026-12-14"
+    ]
+
+    review = store.add_review(
+        kind="daily",
+        review_date="2026-12-14",
+        period_start="2026-12-14",
+        period_end="2026-12-14",
+        summary={"done": 2},
+    )
+    assert store.get_review(review.id).summary == {"done": 2}
+    assert [item.id for item in store.list_reviews(kind="daily")] == [review.id]
+
+    task = store.add_task(course="os", title="carry", due_on="2026-12-10")
+    moved = store.move_task_due(task.id, to_due="2026-12-15", reason="test")
+    assert moved.due_on == "2026-12-15"
+    moves = store.list_task_moves(task_id=task.id)
+    assert len(moves) == 1
+    assert moves[0].from_due == "2026-12-10"
+    assert moves[0].to_due == "2026-12-15"
+
+
+def test_plan_task_cannot_be_moved_directly(store):
+    payload = {
+        "days": [
+            {
+                "date": "2026-12-14",
+                "kind": "study",
+                "start_page": 1,
+                "end_page": 2,
+                "pages": 2,
+                "estimated_minutes": 30,
+            }
+        ]
+    }
+    plan = store.add_plan(
+        course="os",
+        start_page=1,
+        end_page=2,
+        exam_on="2026-12-20",
+        daily_minutes=60,
+        difficulty="normal",
+        plan=payload,
+    )
+    task = store.add_task(
+        course="os",
+        title="plan task",
+        due_on="2026-12-14",
+        plan_id=plan.id,
+        plan_date="2026-12-14",
+    )
+
+    with pytest.raises(StudyError, match="study plan replan"):
+        store.move_task_due(task.id, to_due="2026-12-15")
