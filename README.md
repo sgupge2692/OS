@@ -90,6 +90,16 @@ mdfind -name "ファイル名"
 open -R <パス>   # Finderで表示
 ```
 
+### Video To Audio (skills/media)
+動画から音声(m4a / AAC 128kbps)を取り出す。既存の音声は `--force` なしで上書きしない。
+```bash
+python3 skills/media/video_to_audio.py data/university/<科目>/lectures/<動画>.mp4 --out-dir data/university/<科目>/audio
+python3 skills/media/video_to_audio.py <動画>.mp4 --force   # 既存の音声を作り直す
+python3 skills/media/video_to_audio.py <動画>.mp4 --json    # 機械可読な結果
+```
+- 変換中は一時ファイルに書き、ffprobe で音声ストリームと長さを検証してから改名する
+- 失敗時は出力を残さない（元の動画には触れない）
+
 ### Transcribe (skills/university)
 音声ファイルをローカルで文字起こしして、.txt を出力する(Apple Silicon、mlx-whisper)。
 ```bash
@@ -100,6 +110,7 @@ python skills/university/transcribe.py data/university/<科目>/audio/<音声フ
 - 既定のモデルは medium(1時間半の講義で約9分)。初回のみモデル(約1.5GB)をダウンロードする
 - 出力は `[hh:mm:ss] 本文` の形式で、1行ずつ時刻が付く
 - 出力済みの場合はスキップする(`--force` で上書き)
+- 空の結果は失敗として扱い、完成ファイルを残さない。`--json` で機械可読な結果を出せる
 
 ### 環境構築 (.venv)
 ```bash
