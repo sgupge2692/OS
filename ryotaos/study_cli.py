@@ -124,6 +124,12 @@ def add_study_parser(sub: argparse._SubParsersAction) -> None:
     plan_list.add_argument("--limit", type=int, default=100, help="最大件数 (既定: 100)")
     plan_list.add_argument("--json", action="store_true", help="JSON で出力する")
 
+    analytics = study_sub.add_parser("analytics", help="学習分析・週次レビュー")
+    analytics.add_argument("--days", type=int, default=7, help="集計日数 (既定: 7)")
+    analytics.add_argument("--course", help="科目で絞り込む")
+    analytics.add_argument("--today", help="基準日 (既定: 今日)")
+    analytics.add_argument("--json", action="store_true", help="JSON で出力する")
+
 
 def _store(settings: Settings) -> StudyStore:
     return StudyStore(settings.data_root / "study.db")
@@ -192,6 +198,8 @@ def run_study(args, settings: Settings) -> int:
         return _run_exam(args, store)
     if args.study_command == "plan":
         return _run_plan(args, store)
+    if args.study_command == "analytics":
+        return _run_analytics(args, store)
 
     raise ValueError(f"不明な study コマンドです: {args.study_command}")
 
@@ -430,3 +438,63 @@ def _run_plan(args, store: StudyStore) -> int:
         return 0
 
     raise ValueError(f"不明な plan コマンドです: {args.plan_command}")
+
+def _run_analytics(args, store: StudyStore) -> int:
+    from core.study_analytics import analyze
+
+    result = analyze(
+        store,
+        days=args.days,
+        course=args.course,
+        today=args.today,
+    )
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+
+    period = result["period"]
+    totals = result["totals"]
+    print(f"学習分析 {period['from']} 〜 {period['to']} ({period['days']}日)")
+    print(
+        f"合計: {totals['sessions']} セッション / "
+        f"{_fmt_duration(totals['minutes'])} / {totals['pages']} ページ / "
+        f"学習 {totals['study_days']} 日 / 連続 {totals['streak_days']} 日"
+    )
+    if result["by_course"]:
+        print("科目:")
+        for item in result["by_course"]:
+            print(
+                f"  {item['course']}: {item['sessions']} 回 / "
+                f"{_fmt_duration(item['minutes'])} / {item['pages']} ページ "
+                f"({item['share']:.1f}%)"
+            )
+    tasks = result["tasks"]
+    print(
+        f"タスク: 未完了 {tasks['open']} / 期限切れ {len(tasks['overdue'])} / "
+        f"今日 {len(tasks['due_today'])} / 今後7日 {len(tasks['upcoming'])} / "
+        f"期間内完了 {tasks['completed_in_period']}"
+    )
+    if result["exams"]:
+        print("試験:")
+        for exam in result["exams"]:
+            plan = "計画あり" if exam["has_plan"] else "計画なし"
+            title = f" {exam['title']}" if exam["title"] else ""
+            print(
+                f"  {exam['exam_on']} {exam['course']}{title} "
+                f"({exam['days_left']}日後) {plan} "
+                f"不足 {exam['shortfall_pages']} ページ"
+            )
+    if result["plans"]:
+        print("計画:")
+        for plan in result["plans"]:
+            material = f" {plan['material']}" if plan["material"] else ""
+            print(
+                f"  {plan['course']} rev {plan['revision']}{material} "
+                f"不足 {plan['shortfall_pages']} ページ"
+            )
+    print("推奨:")
+    for recommendation in result["recommendations"]:
+        print(f"  - {recommendation}")
+    for warning in result["warnings"]:
+        print(f"警告: {warning}")
+    return 0

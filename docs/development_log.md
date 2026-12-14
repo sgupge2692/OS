@@ -86,6 +86,20 @@
 - 運用影響: なし。Anki への自動書き込みなし
 
 
+### #46 Study Analytics（学習分析・週次レビュー）
+
+- 変更: `core/study_analytics.py`, `skills/university/study_analytics.py`, `ryotaos/study_cli.py`, `skills/registry.py`
+- 機能: 期間別の学習量、科目別、学習日数、連続学習日数、タスクの期限切れ/今日/今後7日、試験と計画不足、推奨アクション
+- DB: `study.db` の読み取りのみ。スキーマ変更なし
+- 出力: `study analytics`（`--days`, `--course`, `--today`, `--json`）、`university.analytics` Skill
+- テスト: ruff 成功、pytest 187 passed
+- 統合スモーク: 2 セッション / 75 分 / 6 ページ、期限切れ 1 件、試験 6 日後・不足 12 ページを表示。`jobs.db` 未作成、integrity ok、user_version 2
+- PR: #47
+- マージ: Squash（品質ゲート通過後）
+- 運用影響: なし。読み取り専用のため Watcher / 講義ジョブは再起動不要
+- 注意: 意味理解に基づく苦手判定は行わない。記録不足は警告として表示する
+
+
 ### #35 SQLite 接続リーク修正
 
 - 背景: Watcher が 8 本処理した時点で `Too many open files`

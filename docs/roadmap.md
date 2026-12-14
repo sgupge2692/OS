@@ -14,6 +14,7 @@
 
 - Study Planner
 - Anki Generator
+- Study Analytics
 
 ## Phase 4
 

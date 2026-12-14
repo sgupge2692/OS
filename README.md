@@ -209,6 +209,20 @@ python3 -m skills.university.anki_generator <input> --style both --out-dir /tmp/
 - 既定の出力先は `notes/` の隣の `anki/`、ファイル名は `<stem>.tsv`
 - 自動生成カードは候補として扱い、Anki 側で選択・編集する
 
+### Study Analytics (CLI)
+学習記録・タスク・試験・計画を読み取り、期間別の学習量、期限切れ、試験までの残り、計画不足、推奨アクションを表示する。
+```bash
+python3 -m ryotaos study analytics
+python3 -m ryotaos study analytics --days 14 --json
+python3 -m ryotaos study analytics --course operating_system --today 2026-12-14
+```
+- 期間合計、科目別の偏り、学習日数、連続学習日数を集計する
+- 未完了タスクを期限切れ・今日・今後7日に分け、期間内の完了数も表示する
+- 直近の試験と、対応する学習計画の不足ページを表示する
+- 記録不足や計画なしは推奨アクションとして示し、断定的な苦手判定はしない
+- `study.db` の読み取りのみ。スキーマ変更・外部 API 使用はなし
+- `--today YYYY-MM-DD` で基準日を固定できる（テスト用）
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
