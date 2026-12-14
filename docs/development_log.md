@@ -68,7 +68,8 @@
 - テスト: ruff 成功、pytest 169 passed
 - 統合スモーク: 作成→今日のタスク→再計画→履歴。integrity ok、user_version 2、`jobs.db` 未作成
 - PR: #42
-- マージ: Squash（品質ゲート通過後）
+- マージ: Squash `7e84080`
+- main 検証: ruff 成功、pytest 169 passed
 - 運用影響: なし。Watcher / 講義ジョブは再起動不要
 
 
