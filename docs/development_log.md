@@ -89,10 +89,25 @@
   - DB: integrity ok、DONE 15 / FAILED 1 / TRANSCRIBING 1
 - データ影響: 既存音声・文字起こし・原動画の削除・上書きなし
 
+### #29 マージ後のサービス復旧
+
+- main: `4a6ab7c`（#29 / #40 マージ後）
+- 安全確保のため Watcher を停止。停止直前に開始した OS 1_2 が CONVERTING で残ったため、
+  `lecture process` で再開し DONE（attempts 2）
+- `Tp5 2026 4.mp4` を `jobs retry` で DONE（attempts 2）
+- 出力: 音声・文字起こし・lecture を作成し、原本を `data/university/.../lectures/` へ移動
+- 上書き: 既存の音声・文字起こし・原動画の削除・上書きなし
+- Watcher 再登録: pid 18116、state running
+- 追加処理: OS 1_3 は DONE。DB 講義 2 本は科目判定できず NEEDS_REVIEW
+- DB: integrity ok、DONE 25 / FAILED 0 / NEEDS_REVIEW 2
+- 接続: open files 144、`jobs.db` の常時オープン 0
+- 残存: 中断した変換の一時 `.part.m4a` が 1 件。生成物ではない
+
 ### 継続監視
 
-- `Tp5 2026 4.mp4` は旧 FD リークで FAILED のまま。現在のバッチ完了後に状態を確認し、
-  安全な場合のみ `jobs retry` を実行する。
+- `Tp5 2026 4.mp4` は attempts 2 で DONE。追加の復旧待ちジョブはない。
+- 科目判定できない DB 講義 2 本は `NEEDS_REVIEW`。科目を確認してから個別に処理する。
+- 中断した変換の一時 `.part.m4a` の扱いを決める。
 - 既存生成物を上書きしない。
 
 ## 次回更新時の確認項目
