@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -64,6 +65,20 @@ def _build_parser() -> argparse.ArgumentParser:
     jobs_retry.add_argument("job_id", help="ジョブID")
     jobs_retry.add_argument("--force", action="store_true", help="既存出力を上書きする")
     jobs_retry.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    watcher = sub.add_parser("watcher", help="Downloads の自動監視")
+    watcher_sub = watcher.add_subparsers(dest="watcher_command", required=True)
+    watcher_run = watcher_sub.add_parser("run", help="監視を前景で実行する")
+    watcher_run.add_argument("--once", action="store_true", help="1回だけスキャンして終了する")
+    watcher_run.add_argument("--dry-run", action="store_true", help="判定だけ行い、変換・移動しない")
+    watcher_run.add_argument("--quiet", action="store_true", help="標準出力を抑制する")
+    watcher_run.add_argument("--poll-interval", type=float, help="スキャン間隔(秒)")
+    watcher_run.add_argument("--stable-checks", type=int, help="安定とみなす連続観測回数")
+    watcher_run.add_argument("--quiet-secs", type=float, help="更新なしとみなす秒数")
+    watcher_sub.add_parser("start", help="launchd に登録して起動する")
+    watcher_sub.add_parser("stop", help="launchd から解除する")
+    watcher_sub.add_parser("status", help="launchd の状態を表示する")
+    watcher_sub.add_parser("logs", help="監視ログを追う")
 
     skills = sub.add_parser("skills", help="Skill 一覧")
     skills_sub = skills.add_subparsers(dest="skills_command", required=True)
@@ -182,6 +197,41 @@ def _cmd_jobs_retry(args, settings: Settings) -> int:
     return _exit_code(result)
 
 
+def _service_command(action: str, settings: Settings) -> int:
+    script = settings.repo_root / "services" / "downloads_watcher" / "service.sh"
+    if not script.exists():
+        print(f"エラー: サービススクリプトが見つかりません: {script}", file=sys.stderr)
+        return 2
+    return subprocess.run(["bash", str(script), action], check=False).returncode
+
+
+def _cmd_watcher(args, settings: Settings) -> int:
+    if args.watcher_command == "run":
+        from services.downloads_watcher import DownloadsWatcher
+
+        watcher = DownloadsWatcher(
+            settings,
+            dry_run=args.dry_run,
+            quiet=args.quiet,
+            poll_interval=args.poll_interval,
+            stable_checks=args.stable_checks,
+            quiet_sec=args.quiet_secs,
+        )
+        if args.once:
+            results = watcher.scan()
+            return 0 if all(r.status in SUCCESS_STATUSES for r in results) else 1
+        watcher.run()
+        return 0
+
+    action = {
+        "start": "install",
+        "stop": "uninstall",
+        "status": "status",
+        "logs": "logs",
+    }[args.watcher_command]
+    return _service_command(action, settings)
+
+
 def _cmd_skills_list(args, settings: Settings) -> int:
     root = settings.repo_root / "skills"
     files = sorted(
@@ -213,6 +263,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return _cmd_jobs_list(args, settings)
         if args.command == "jobs" and args.jobs_command == "retry":
             return _cmd_jobs_retry(args, settings)
+        if args.command == "watcher":
+            return _cmd_watcher(args, settings)
         if args.command == "skills" and args.skills_command == "list":
             return _cmd_skills_list(args, settings)
     except (ConfigError, PipelineError) as e:
