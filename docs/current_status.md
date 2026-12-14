@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-14  
-基準コミット: `8d21211`（#20〜#23 マージ後）  
+基準コミット: `7702f81`（#24〜#28, #35 マージ後）  
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -9,8 +9,8 @@
 RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こし・配置まで自動で行う」状態まで到達している。
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
-次のボトルネックは「処理済み講義を使った学習支援」である。
-要約、Markdown ノート、進捗記録、学習計画、Anki 化はまだ実装されていない。
+次のボトルネックは「処理済み講義を使った学習の継続」である。
+要約と Markdown ノートは実装済み。進捗記録、学習計画、Anki 化はまだ実装されていない。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 97 passed |
+| テスト | `pytest` 134 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest）成功 |
 | ブランチ運用 | Issue ごとに `feature/<issue>-<slug>` |
@@ -30,13 +30,16 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/config.py`: `config/settings.json` と環境変数による設定。`DATA_ROOT`、Downloads、DB、ログ、監視間隔を外部化。
 - `core/state.py`: SQLite ジョブストア。状態、出力、警告、エラー、試行回数、fingerprint 重複排除。
 - `core/logging.py`: ローテーション付きファイルログ。
-- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list`。
+- `core/skill.py` / `core/registry.py`: Skill 契約、登録、一覧、例外の構造化実行。
+- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`。
 
 ### Skills
 
 - `skills/media/video_to_audio.py`: ffmpeg 音声化。atomic rename、ffprobe 検証、上書き保護、JSON 出力。
 - `skills/university/transcribe.py`: mlx-whisper 文字起こし。日本語、時刻付き TXT、空結果失敗、atomic rename、上書き保護。
 - `skills/university/course_generator.py`: 科目フォルダ生成、`courses.json` 登録、`filename_patterns`、曖昧判定、NFKC 正規化。
+- `skills/university/summarize.py`: 時刻付き文字起こしからローカル抽出要約（MD/JSON）。外部 API 不使用。
+- `skills/university/note_generator.py`: 文字起こしと要約から Markdown ノートを生成。要約なしでも抜粋と全文で作成。
 
 ### Services
 
@@ -53,7 +56,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート
+- SQLite 接続の close 回帰テスト
 - 実 ffmpeg を使ったスモーク確認済み（一時ディレクトリ）
 - 実講義データを使ったテスト fixture は持たない（個人情報保護）
 
@@ -62,18 +66,16 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | 項目 | 現状 | 不足 |
 |---|---|---|
 | 科目管理 | `courses.json` の手動登録とパターン | GUI/CLI からの一覧・編集、シラバス連携 |
-| 講義処理 | 音声化と文字起こしまで | 要約、ノート、復習、Anki への接続 |
+| 講義処理 | 音声化・文字起こし・要約・ノートまで | 復習、Anki への接続 |
 | ジョブ | 状態と出力を記録 | 自動リトライ、失敗通知、同時実行制御 |
 | 監視 | ポーリングで安定判定 | fswatch イベント、停止/再開の CLI 状態表示 |
-| Skill 呼び出し | 各スクリプトが独立 | 共通メタデータ、Registry、Agent からの発見 |
+| Skill 呼び出し | Registry と `skills specs` を実装 | 既存 Skill の移行、Agent からの実行 |
 | ログ | ファイル出力 | 構造化ログ、個人情報マスキング、ジョブ相関 ID |
 
 ## 5. 未実装
 
 ### University
 
-- 講義要約
-- Markdown ノート生成
 - Anki カード生成
 - 試験問題生成
 - 試験範囲・試験日管理
@@ -99,11 +101,12 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ## 6. 運用状況（調査時点）
 
-- launchd サービス `com.ryotaos.downloads-watcher` は稼働中。
-- Downloads の OS 講義動画 25 本が `operating_system` として分類され、順次処理中。
-- 調査時点で 4 本が `DONE`（音声・文字起こし・原動画移動まで完了）。
+- 2026-12-14 21:22 JST 時点で launchd サービス `com.ryotaos.downloads-watcher` は稼働中（pid 15559）。
+- Downloads の OS 講義動画は `operating_system` として順次処理中。
+- ジョブは DONE 15 / FAILED 1 / TRANSCRIBING 1（合計 17）。
+- 旧 FD リークで FAILED になった 1 本は、現在のバッチ完了後に再試行を判断する。
 - 科目判定できない 2 本は `NEEDS_REVIEW` として原本を Downloads に保持。
-- 既存の講義音声・文字起こしの削除・上書きは行っていない。
+- 既存の講義音声・文字起こし・原動画の削除・上書きは行っていない。
 
 処理は 1 本ずつ順番に行われ、文字起こしには講義長に応じた時間がかかる。
 正確な進捗は `python -m ryotaos jobs list` とログで確認する。
@@ -116,11 +119,13 @@ University System の中核パイプラインと常駐監視は実装済みで�
 4. 完了判定はヒューリスティック。処理前の ffprobe 検証で補う。
 5. ジョブの自動リトライと同時実行制御は未実装。
 6. `courses.json` の `Tp` パターンは設定依存。別科目の可能性がある場合は見直しが必要。
-7. Skill の共通インターフェースがなく、Agent から安全に呼び出す統一手段がない。
+7. Skill Registry は実装済みだが、既存 Skill の移行と Agent からの実行は未完了。
 8. 学習データのスキーマ・保存期間・バックアップ方針は未決定。
+9. SQLite 接続リークは修正済み。長時間稼働の FD 監視を継続する。
 
 ## 8. 更新ルール
 
 - 機能 PR が main にマージされたら、この文書の「実装済み / 未実装」を更新する。
 - 個人情報、絶対パス、実講義ファイル名、文字起こし本文を記載しない。
 - 日付と基準コミットを更新する。
+- 詳細な変更・テスト・PR・運用影響は `docs/development_log.md` に記録する。
