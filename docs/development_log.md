@@ -73,6 +73,18 @@
 - 運用影響: なし。Watcher / 講義ジョブは再起動不要
 
 
+### #31 Anki Generator
+
+- 変更: `skills/university/anki_generator.py`, `skills/registry.py`
+- 機能: 要約 JSON / Markdown ノートから Q/A・cloze 候補を TSV 出力
+- 出力: `Front<TAB>Back<TAB>Tags<TAB>Reference`。元ファイルとタイムスタンプを保持
+- テスト: ruff 成功、pytest 178 passed
+- 統合スモーク: Q/A 2 件 / both 4 件。元要約の SHA-256 不変
+- PR: #44
+- マージ: Squash（品質ゲート通過後）
+- 運用影響: なし。Anki への自動書き込みなし
+
+
 ### #35 SQLite 接続リーク修正
 
 - 背景: Watcher が 8 本処理した時点で `Too many open files`

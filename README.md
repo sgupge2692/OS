@@ -194,6 +194,21 @@ python3 -m ryotaos study plan list
 - 再計画時は旧計画の未完了タスクを `cancelled` にし、二重登録しない
 - `--today YYYY-MM-DD` / `--from YYYY-MM-DD` で日付を固定できる（テスト用）
 
+### Anki Generator (CLI)
+要約 JSON または Markdown ノートから、Anki に取り込める Q/A・cloze 候補を TSV で出力する。Anki への自動書き込みは行わない。
+```bash
+python3 -m skills.university.anki_generator \
+  data/university/operating_system/notes/lecture.summary.json
+python3 -m skills.university.anki_generator \
+  data/university/operating_system/notes/lecture.md --style cloze
+python3 -m skills.university.anki_generator <input> --style both --out-dir /tmp/anki
+```
+- 出力は `Front<TAB>Back<TAB>Tags<TAB>Reference` の4列（ヘッダーなし）
+- `Reference` に元ファイルとタイムスタンプを保持する
+- 重複候補を抑制し、`--force` なしで既存 TSV を上書きしない
+- 既定の出力先は `notes/` の隣の `anki/`、ファイル名は `<stem>.tsv`
+- 自動生成カードは候補として扱い、Anki 側で選択・編集する
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
