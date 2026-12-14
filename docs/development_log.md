@@ -81,7 +81,8 @@
 - テスト: ruff 成功、pytest 178 passed
 - 統合スモーク: Q/A 2 件 / both 4 件。元要約の SHA-256 不変
 - PR: #44
-- マージ: Squash（品質ゲート通過後）
+- マージ: Squash `cac414e`
+- main 検証: ruff 成功、pytest 178 passed
 - 運用影響: なし。Anki への自動書き込みなし
 
 
