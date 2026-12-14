@@ -3,6 +3,9 @@ logs/*.log
 .venv/
 __pycache__/
 
+# 個人パスを含む設定はコミットしない（config/settings.example.json をコピーして使う）
+config/settings.json
+
 # 講義データ(動画・音声・文字起こし)はGit管理しない。フォルダ構成(.gitkeep)だけ残す
 data/university/*/*/*
 !data/university/*/*/.gitkeep
