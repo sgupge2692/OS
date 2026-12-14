@@ -18,6 +18,7 @@ BUILTIN_SKILL_MODULES = (
     "skills.university.summarize",
     "skills.university.note_generator",
     "skills.university.study",
+    "skills.university.study_planner",
 )
 
 

@@ -140,7 +140,7 @@ def test_schema_version_and_reopen(tmp_path):
 
     assert reopened.summary()["sessions"] == 1
     con = sqlite3.connect(path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert con.execute("PRAGMA user_version").fetchone()[0] == 2
     con.close()
 
 
@@ -162,3 +162,88 @@ def test_connections_are_closed(tmp_path, monkeypatch):
     for conn in opened:
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
             conn.execute("SELECT 1")
+
+
+def test_v1_schema_migrates_to_v2(tmp_path):
+    path = tmp_path / "study.db"
+    con = sqlite3.connect(path)
+    con.executescript(
+        """
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY,
+            course TEXT NOT NULL,
+            title TEXT NOT NULL,
+            due_on TEXT,
+            status TEXT NOT NULL DEFAULT 'open',
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            completed_at TEXT
+        );
+        PRAGMA user_version = 1;
+        """
+    )
+    con.close()
+
+    store = StudyStore(path)
+
+    con = sqlite3.connect(path)
+    columns = {row[1] for row in con.execute("PRAGMA table_info(tasks)")}
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    con.close()
+    assert {"plan_id", "plan_date"} <= columns
+    assert version == 2
+    assert store.list_plans() == []
+
+
+def test_plan_persistence_and_history(store):
+    payload = {
+        "days": [
+            {
+                "date": "2026-12-14",
+                "kind": "study",
+                "start_page": 1,
+                "end_page": 10,
+                "pages": 10,
+                "estimated_minutes": 30,
+            }
+        ],
+        "study_days": 1,
+        "review_days": 0,
+        "shortfall_pages": 0,
+    }
+    plan = store.add_plan(
+        course="os",
+        material="教科書",
+        start_page=1,
+        end_page=10,
+        exam_on="2026-12-20",
+        daily_minutes=60,
+        difficulty="normal",
+        rest_weekdays="6,7",
+        plan=payload,
+    )
+
+    assert store.get_plan(plan.id) == plan
+    assert store.find_active_plan(course="os", material="教科書").id == plan.id
+    assert store.list_plans(active_only=True)[0].id == plan.id
+    assert plan.to_dict()["days"][0]["start_page"] == 1
+
+    replacement = store.add_plan(
+        course="os",
+        material="教科書",
+        start_page=1,
+        end_page=10,
+        exam_on="2026-12-20",
+        daily_minutes=90,
+        difficulty="hard",
+        plan={**payload, "daily_minutes": 90},
+        revision=2,
+        parent_id=plan.id,
+    )
+    store.set_plan_status(plan.id, "superseded")
+
+    assert store.get_plan(plan.id).status == "superseded"
+    assert replacement.revision == 2
+    assert replacement.parent_id == plan.id
+    assert [p.id for p in store.list_plans()] == [replacement.id, plan.id]

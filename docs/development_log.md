@@ -60,6 +60,18 @@
 - main 検証: ruff 成功、pytest 149 passed
 - 運用影響: なし。Watcher / 講義ジョブは再起動不要
 
+### #30 Study Planner
+
+- 変更: `core/study_plan.py`, `skills/university/study_planner.py`, `core/study.py`, `ryotaos/study_cli.py`
+- 機能: 試験日から逆算した日別ページ、復習日、今日のタスク、未達ページ、再計画履歴
+- DB: `study_plans` を追加。`tasks` に `plan_id` / `plan_date`。v1→v2 は列追加のみ
+- テスト: ruff 成功、pytest 169 passed
+- 統合スモーク: 作成→今日のタスク→再計画→履歴。integrity ok、user_version 2、`jobs.db` 未作成
+- PR: #42
+- マージ: Squash（品質ゲート通過後）
+- 運用影響: なし。Watcher / 講義ジョブは再起動不要
+
+
 ### #35 SQLite 接続リーク修正
 
 - 背景: Watcher が 8 本処理した時点で `Too many open files`

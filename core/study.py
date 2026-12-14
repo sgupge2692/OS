@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 TASK_STATUSES = ("open", "done", "cancelled")
+PLAN_STATUSES = ("active", "superseded", "completed")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS study_sessions (
@@ -47,6 +48,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     due_on TEXT,
     status TEXT NOT NULL DEFAULT 'open',
     notes TEXT,
+    plan_id TEXT,
+    plan_date TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     completed_at TEXT,
@@ -54,6 +57,8 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_on);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_plan_day
+    ON tasks(plan_id, plan_date) WHERE plan_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS exams (
     id TEXT PRIMARY KEY,
@@ -68,6 +73,59 @@ CREATE TABLE IF NOT EXISTS exams (
 );
 CREATE INDEX IF NOT EXISTS idx_exams_date ON exams(exam_on);
 CREATE INDEX IF NOT EXISTS idx_exams_course ON exams(course);
+
+CREATE TABLE IF NOT EXISTS study_plans (
+    id TEXT PRIMARY KEY,
+    course TEXT NOT NULL,
+    material TEXT,
+    start_page INTEGER NOT NULL,
+    end_page INTEGER NOT NULL,
+    exam_on TEXT NOT NULL,
+    daily_minutes INTEGER NOT NULL,
+    difficulty TEXT NOT NULL,
+    rest_weekdays TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    revision INTEGER NOT NULL DEFAULT 1,
+    parent_id TEXT,
+    plan_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (status IN ('active', 'superseded', 'completed')),
+    CHECK (revision >= 1)
+);
+CREATE INDEX IF NOT EXISTS idx_plans_course ON study_plans(course);
+CREATE INDEX IF NOT EXISTS idx_plans_status ON study_plans(status);
+CREATE INDEX IF NOT EXISTS idx_plans_exam ON study_plans(exam_on);
+"""
+
+MIGRATION_V2 = """
+ALTER TABLE tasks ADD COLUMN plan_id TEXT;
+ALTER TABLE tasks ADD COLUMN plan_date TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_plan_day
+    ON tasks(plan_id, plan_date) WHERE plan_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS study_plans (
+    id TEXT PRIMARY KEY,
+    course TEXT NOT NULL,
+    material TEXT,
+    start_page INTEGER NOT NULL,
+    end_page INTEGER NOT NULL,
+    exam_on TEXT NOT NULL,
+    daily_minutes INTEGER NOT NULL,
+    difficulty TEXT NOT NULL,
+    rest_weekdays TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    revision INTEGER NOT NULL DEFAULT 1,
+    parent_id TEXT,
+    plan_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (status IN ('active', 'superseded', 'completed')),
+    CHECK (revision >= 1)
+);
+CREATE INDEX IF NOT EXISTS idx_plans_course ON study_plans(course);
+CREATE INDEX IF NOT EXISTS idx_plans_status ON study_plans(status);
+CREATE INDEX IF NOT EXISTS idx_plans_exam ON study_plans(exam_on);
 """
 
 
@@ -184,6 +242,8 @@ class StudyTask:
     status: str = "open"
     due_on: str | None = None
     notes: str | None = None
+    plan_id: str | None = None
+    plan_date: str | None = None
     created_at: str = ""
     updated_at: str = ""
     completed_at: str | None = None
@@ -197,6 +257,8 @@ class StudyTask:
             status=row["status"],
             due_on=row["due_on"],
             notes=row["notes"],
+            plan_id=row["plan_id"],
+            plan_date=row["plan_date"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             completed_at=row["completed_at"],
@@ -210,10 +272,69 @@ class StudyTask:
             "status": self.status,
             "due_on": self.due_on,
             "notes": self.notes,
+            "plan_id": self.plan_id,
+            "plan_date": self.plan_date,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "completed_at": self.completed_at,
         }
+
+
+@dataclass
+class StudyPlan:
+    id: str
+    course: str
+    material: str | None
+    start_page: int
+    end_page: int
+    exam_on: str
+    daily_minutes: int
+    difficulty: str
+    rest_weekdays: str | None
+    status: str
+    revision: int
+    parent_id: str | None
+    plan: dict
+    created_at: str = ""
+    updated_at: str = ""
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> StudyPlan:
+        try:
+            plan = json.loads(row["plan_json"])
+        except (TypeError, json.JSONDecodeError) as e:
+            raise StudyError(f"計画データが不正です: {row['id']}") from e
+        return cls(
+            id=row["id"],
+            course=row["course"],
+            material=row["material"],
+            start_page=row["start_page"],
+            end_page=row["end_page"],
+            exam_on=row["exam_on"],
+            daily_minutes=row["daily_minutes"],
+            difficulty=row["difficulty"],
+            rest_weekdays=row["rest_weekdays"],
+            status=row["status"],
+            revision=row["revision"],
+            parent_id=row["parent_id"],
+            plan=plan,
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def to_dict(self) -> dict:
+        data = dict(self.plan)
+        data.update(
+            {
+                "id": self.id,
+                "status": self.status,
+                "revision": self.revision,
+                "parent_id": self.parent_id,
+                "created_at": self.created_at,
+                "updated_at": self.updated_at,
+            }
+        )
+        return data
 
 
 @dataclass
@@ -289,6 +410,9 @@ class StudyStore:
         if current < 1:
             conn.executescript(SCHEMA)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        elif current < 2:
+            conn.executescript(MIGRATION_V2)
+            conn.execute("PRAGMA user_version = 2")
 
     def add_session(
         self,
@@ -455,6 +579,8 @@ class StudyStore:
         title: str,
         due_on: str | date | None = None,
         notes: str | None = None,
+        plan_id: str | None = None,
+        plan_date: str | date | None = None,
     ) -> StudyTask:
         course_value = _clean_text(course)
         title_value = _clean_text(title)
@@ -463,16 +589,37 @@ class StudyStore:
         if not title_value:
             raise StudyError("title は必須です")
         due_value = _parse_date(due_on, "due_on", required=False)
+        plan_date_value = _parse_date(plan_date, "plan_date", required=False)
+        plan_id_value = _clean_text(plan_id)
+        if plan_id_value and not plan_date_value:
+            raise StudyError("plan_id を指定する場合は plan_date も必要です")
+        if plan_date_value and not plan_id_value:
+            raise StudyError("plan_date を指定する場合は plan_id も必要です")
         task_id = uuid.uuid4().hex
         now = _now()
-        with self._connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO tasks (id, course, title, due_on, status, notes, created_at, updated_at)
-                VALUES (?, ?, ?, ?, 'open', ?, ?, ?)
-                """,
-                (task_id, course_value, title_value, due_value, _clean_text(notes), now, now),
-            )
+        try:
+            with self._connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO tasks
+                        (id, course, title, due_on, status, notes, plan_id, plan_date,
+                         created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        task_id,
+                        course_value,
+                        title_value,
+                        due_value,
+                        _clean_text(notes),
+                        plan_id_value,
+                        plan_date_value,
+                        now,
+                        now,
+                    ),
+                )
+        except sqlite3.IntegrityError as e:
+            raise StudyError("同じ計画日のタスクが既にあります") from e
         task = self.get_task(task_id)
         assert task is not None
         return task
@@ -487,6 +634,7 @@ class StudyStore:
         *,
         status: str | None = None,
         course: str | None = None,
+        plan_id: str | None = None,
         limit: int = 100,
     ) -> list[StudyTask]:
         if status is not None and status not in TASK_STATUSES:
@@ -502,6 +650,9 @@ class StudyStore:
         if course:
             clauses.append("course = ?")
             params.append(course)
+        if plan_id:
+            clauses.append("plan_id = ?")
+            params.append(plan_id)
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += (
@@ -619,3 +770,165 @@ class StudyStore:
         with self._connection() as conn:
             rows = conn.execute(query, params).fetchall()
         return [Exam.from_row(row) for row in rows]
+    def add_plan(
+        self,
+        *,
+        course: str,
+        start_page: int,
+        end_page: int,
+        exam_on: str | date,
+        daily_minutes: int,
+        difficulty: str,
+        plan: dict,
+        material: str | None = None,
+        rest_weekdays: str | list[int] | tuple[int, ...] | None = None,
+        status: str = "active",
+        revision: int = 1,
+        parent_id: str | None = None,
+    ) -> StudyPlan:
+        course_value = _clean_text(course)
+        if not course_value:
+            raise StudyError("course は必須です")
+        if status not in PLAN_STATUSES:
+            raise StudyError(f"不正な計画 status です: {status}")
+        if int(revision) < 1:
+            raise StudyError("revision は 1 以上で指定してください")
+        exam_value = _parse_date(exam_on, "exam_on", required=True)
+        assert exam_value is not None
+        try:
+            daily_value = int(daily_minutes)
+        except (TypeError, ValueError) as e:
+            raise StudyError("daily_minutes は整数で指定してください") from e
+        if daily_value < 1:
+            raise StudyError("daily_minutes は 1 以上で指定してください")
+        if isinstance(rest_weekdays, str):
+            rest_value = rest_weekdays.strip() or None
+        elif rest_weekdays is None:
+            rest_value = None
+        else:
+            rest_value = ",".join(str(day) for day in rest_weekdays)
+        plan_id = uuid.uuid4().hex
+        now = _now()
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO study_plans
+                    (id, course, material, start_page, end_page, exam_on, daily_minutes,
+                     difficulty, rest_weekdays, status, revision, parent_id, plan_json,
+                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    plan_id,
+                    course_value,
+                    _clean_text(material),
+                    int(start_page),
+                    int(end_page),
+                    exam_value,
+                    daily_value,
+                    difficulty,
+                    rest_value,
+                    status,
+                    int(revision),
+                    _clean_text(parent_id),
+                    json.dumps(plan, ensure_ascii=False, sort_keys=True),
+                    now,
+                    now,
+                ),
+            )
+        saved = self.get_plan(plan_id)
+        assert saved is not None
+        return saved
+
+    def get_plan(self, plan_id: str) -> StudyPlan | None:
+        with self._connection() as conn:
+            row = conn.execute("SELECT * FROM study_plans WHERE id = ?", (plan_id,)).fetchone()
+        return StudyPlan.from_row(row) if row else None
+
+    def list_plans(
+        self,
+        *,
+        course: str | None = None,
+        material: str | None = None,
+        active_only: bool = False,
+        limit: int = 100,
+    ) -> list[StudyPlan]:
+        if limit < 1:
+            raise StudyError("limit は 1 以上で指定してください")
+        query = "SELECT * FROM study_plans"
+        clauses: list[str] = []
+        params: list = []
+        if course:
+            clauses.append("course = ?")
+            params.append(course)
+        if material:
+            clauses.append("material = ?")
+            params.append(material)
+        if active_only:
+            clauses.append("status = 'active'")
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY created_at DESC, revision DESC, rowid DESC LIMIT ?"
+        params.append(limit)
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [StudyPlan.from_row(row) for row in rows]
+
+    def find_active_plan(
+        self, *, course: str, material: str | None = None
+    ) -> StudyPlan | None:
+        query = "SELECT * FROM study_plans WHERE status = 'active' AND course = ?"
+        params: list = [course]
+        if material is not None:
+            query += " AND material = ?"
+            params.append(material)
+        query += " ORDER BY created_at DESC, revision DESC, rowid DESC LIMIT 1"
+        with self._connection() as conn:
+            row = conn.execute(query, params).fetchone()
+        return StudyPlan.from_row(row) if row else None
+
+    def set_plan_status(self, plan_id: str, status: str) -> StudyPlan:
+        if status not in PLAN_STATUSES:
+            raise StudyError(f"不正な計画 status です: {status}")
+        plan = self.get_plan(plan_id)
+        if plan is None:
+            raise StudyError(f"計画が見つかりません: {plan_id}")
+        if plan.status == status:
+            return plan
+        with self._connection() as conn:
+            conn.execute(
+                "UPDATE study_plans SET status = ?, updated_at = ? WHERE id = ?",
+                (status, _now(), plan_id),
+            )
+        updated = self.get_plan(plan_id)
+        assert updated is not None
+        return updated
+
+    def cancel_open_tasks_for_plan(self, plan_id: str) -> int:
+        with self._connection() as conn:
+            cur = conn.execute(
+                "UPDATE tasks SET status = 'cancelled', updated_at = ? "
+                "WHERE plan_id = ? AND status = 'open'",
+                (_now(), plan_id),
+            )
+        return cur.rowcount
+
+    def get_plan_task(self, plan_id: str, plan_date: str | date) -> StudyTask | None:
+        date_value = _parse_date(plan_date, "plan_date", required=True)
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM tasks WHERE plan_id = ? AND plan_date = ?",
+                (plan_id, date_value),
+            ).fetchone()
+        return StudyTask.from_row(row) if row else None
+
+    def latest_page(self, course: str, material: str | None = None) -> int | None:
+        query = "SELECT MAX(end_page) AS page FROM study_sessions WHERE course = ?"
+        params: list = [course]
+        if material is not None:
+            query += " AND material = ?"
+            params.append(material)
+        query += " AND end_page IS NOT NULL"
+        with self._connection() as conn:
+            row = conn.execute(query, params).fetchone()
+        return int(row["page"]) if row and row["page"] is not None else None
