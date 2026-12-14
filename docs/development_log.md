@@ -1,0 +1,93 @@
+# RyotaOS 開発履歴
+
+最終更新: 2026-12-14
+
+この文書は、Issue ごとの変更・テスト・PR・マージ・運用影響を記録する。
+個人情報、絶対パス、実際の講義ファイル名は記載しない。
+
+## 運用ルール
+
+- main への直接コミットはしない。
+- Issue → Branch → Implementation → Test → Review → PR → CI → Squash Merge。
+- 自動マージは品質ゲートをすべて満たす場合のみ。
+- 既存データの削除、破壊的 DB 変更、認証情報の変更、機密情報の外部送信は承認必須。
+- 高リスク操作は実行せず、Issue に記録して停止する。
+
+## 2026-12-14
+
+### #24 現状整理と開発計画
+
+- 変更: `docs/current_status.md`, `docs/development_plan.md`
+- テスト: ruff 成功、pytest 97 passed
+- PR: #25
+- マージ: Squash `d4306df`
+- 運用影響: なし
+
+### #26 Skill 共通インターフェース + Registry
+
+- 変更: `core/skill.py`, `core/registry.py`, `skills/registry.py`, `ryotaos skills specs`
+- テスト: ruff 成功、pytest 108 passed。登録・重複・例外・実行時間・CLI を検証
+- PR: #32
+- マージ: Squash `6a880b5`
+- 運用影響: なし。既存 Skill は未変更
+
+### #27 Lecture Summarizer
+
+- 変更: `skills/university/summarize.py`。時刻付き文字起こしから要約 MD/JSON を生成
+- 方式: ローカル抽出。外部 API 不使用
+- テスト: ruff 成功、pytest 121 passed（main 取り込み後）
+- PR: #33
+- マージ: Squash `24eae67`
+- 運用影響: なし。実データは読み取りのみ
+
+### #28 Markdown Note Generator
+
+- 変更: `skills/university/note_generator.py`。要約と文字起こしから科目ノートを生成
+- テスト: ruff 成功、pytest 134 passed
+- PR: #34
+- マージ: Squash `7702f81`
+- 運用影響: なし。実データは読み取りのみ
+
+### #35 SQLite 接続リーク修正
+
+- 背景: Watcher が 8 本処理した時点で `Too many open files`
+- 原因: sqlite3 の context manager は commit するが close しない
+- 変更: `core/state.py` に `_connection()` を追加し、全 DB 操作で close を保証
+- テスト: ruff 成功、pytest 98 passed。400 回の連続操作で FD 増加 0
+- PR: #36
+- マージ: Squash `7fa4d7e`
+- 運用影響: 中。Watcher を一時停止して修正を適用し、再登録
+
+### 自動マージとサービス更新
+
+- マージ順: #25 → #36 → #32 → #33 → #34
+- 方式: すべて Squash Merge
+- 依存 PR: #33 / #34 は base を main に変更し、main を取り込んで CI を再実行
+- main 検証: ruff 成功、pytest 134 passed
+- 統合スモーク:
+  - `skills specs` が 2 Skill を返す
+  - 要約: 5 要点 / 10 キーワード
+  - ノート: 要約を取り込み、約 13KB の Markdown を生成
+- サービス更新:
+  - 更新前: Watcher 停止、DB integrity ok、DONE 14 / FAILED 1 / TRANSCRIBING 1
+  - 更新後: main から再登録、pid 15559、state running
+  - 再開: 停止中ジョブを attempts 2 で再開し DONE
+  - 生成物: 音声を再利用、文字起こし 120 行、原動画を lectures へ移動
+  - 接続: open files 144、jobs.db の常時オープン 0
+  - DB: integrity ok、DONE 15 / FAILED 1 / TRANSCRIBING 1
+- データ影響: 既存音声・文字起こし・原動画の削除・上書きなし
+
+### 継続監視
+
+- `Tp5 2026 4.mp4` は旧 FD リークで FAILED のまま。現在のバッチ完了後に状態を確認し、
+  安全な場合のみ `jobs retry` を実行する。
+- 既存生成物を上書きしない。
+
+## 次回更新時の確認項目
+
+- main の最新コミットとテスト数
+- 稼働中サービスの pid / state
+- DONE / FAILED / NEEDS_REVIEW の件数
+- SQLite integrity と FD 数
+- 復旧待ちジョブの有無
+- データ削除・上書きの有無
