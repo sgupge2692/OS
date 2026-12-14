@@ -2,6 +2,7 @@ import json
 
 from core.config import Settings
 from core.skill import SkillContext
+from core.study import StudyStore
 from ryotaos.cli import main
 from skills.registry import build_registry
 
@@ -283,3 +284,49 @@ def test_study_plan_cli_reports_duplicate(tmp_path, capsys):
 
     assert main(args, settings=cfg) == 2
     assert "replan" in capsys.readouterr().err
+
+
+def test_study_analytics_json_and_human(tmp_path, capsys):
+    cfg = settings(tmp_path)
+    store = StudyStore(cfg.data_root / "study.db")
+    store.add_session(
+        studied_on="2026-12-14",
+        course="os",
+        minutes=30,
+        start_page=1,
+        end_page=10,
+    )
+    store.add_task(course="os", title="期限切れ", due_on="2026-12-10")
+    store.add_exam(course="os", exam_on="2026-12-20", title="期末")
+
+    rc = main(
+        ["study", "analytics", "--days", "7", "--today", "2026-12-14", "--json"],
+        settings=cfg,
+    )
+
+    assert rc == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["totals"]["sessions"] == 1
+    assert result["totals"]["pages"] == 10
+    assert len(result["tasks"]["overdue"]) == 1
+    assert result["exams"][0]["days_left"] == 6
+
+    rc = main(
+        ["study", "analytics", "--days", "7", "--today", "2026-12-14"],
+        settings=cfg,
+    )
+    assert rc == 0
+    output = capsys.readouterr().out
+    assert "学習分析" in output
+    assert "合計:" in output
+    assert "タスク:" in output
+    assert "推奨:" in output
+
+
+def test_study_analytics_validation(tmp_path, capsys):
+    cfg = settings(tmp_path)
+
+    rc = main(["study", "analytics", "--days", "0", "--today", "2026-12-14"], settings=cfg)
+
+    assert rc == 2
+    assert "1-3650" in capsys.readouterr().err

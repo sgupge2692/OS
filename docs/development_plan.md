@@ -56,12 +56,13 @@ SQLite / Files / External Tools
 | 4 | Learning Progress Tracker | 学習時間・ページ・完了を永続化。計画機能の土台 | なし |
 | 5 | Study Planner | 試験日から逆算、今日のページ提案、繰越 | #4 |
 | 6 | Anki Generator | 要約/ノートから復習カード。学習ループを閉じる | #2, #3 |
-| 7 | Planning System | TODO・日次/週次レビュー。全領域を横断 | #4 |
-| 8 | Fitness System | 記録と漸進的負荷。独立して実装可能 | なし |
-| 9 | Career System | 応募・選考管理。個人情報保護が重要 | なし |
-| 10 | Main Agent | Skill Registry を使う自然言語ルーティング | #1〜#9 |
-| 11 | Coding Agent | Issue から PR。承認フローが前提 | #10 |
-| 12 | GUI / Docker / 配布 | 安定後に着手 | 全体 |
+| 7 | Study Analytics | 記録・計画・試験から期間別の学習量と遅れを可視化 | #4, #5, #6 |
+| 8 | Planning System | TODO・日次/週次レビュー。全領域を横断 | #4 |
+| 9 | Fitness System | 記録と漸進的負荷。独立して実装可能 | なし |
+| 10 | Career System | 応募・選考管理。個人情報保護が重要 | なし |
+| 11 | Main Agent | Skill Registry を使う自然言語ルーティング | #1〜#10 |
+| 12 | Coding Agent | Issue から PR。承認フローが前提 | #11 |
+| 13 | GUI / Docker / 配布 | 安定後に着手 | 全体 |
 
 ## 4. 直近の Issue 分割
 
@@ -115,6 +116,14 @@ SQLite / Files / External Tools
 - CSV/TSV 出力。Anki への自動書き込みは行わない
 - 元ノート・タイムスタンプへ参照を残す
 - 実装: `skills/university/anki_generator.py`、`university.anki` Skill、TSV 4列
+
+### #46 Study Analytics（実装済み）
+
+- 入力: 期間、科目、基準日
+- 出力: 期間合計、科目別、学習日数、連続学習日数、タスクの期限切れ/今日/今後7日、試験と計画不足、推奨アクション
+- DB は読み取りのみ。スキーマ変更なし
+- 意味理解に基づく苦手判定は行わず、記録不足を警告として扱う
+- 実装: `core/study_analytics.py`、`skills/university/study_analytics.py`、`study analytics`、`university.analytics` Skill
 
 ### 以降
 

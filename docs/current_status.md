@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-14  
-基準コミット: `cac414e`（#31 までマージ後）  
+基準コミット: `cac414e`（#31 までマージ後、#46 開発中）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「処理済み講義を使った学習の継続」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成は実装済み。分析と連携が次の課題である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析は実装済み。外部カレンダーや意味理解に基づく分析との連携が次の課題である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 178 passed |
+| テスト | `pytest` 187 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest）成功 |
 | ブランチ運用 | Issue ごとに `feature/<issue>-<slug>` |
@@ -31,9 +31,10 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/state.py`: SQLite ジョブストア。状態、出力、警告、エラー、試行回数、fingerprint 重複排除。
 - `core/logging.py`: ローテーション付きファイルログ。
 - `core/skill.py` / `core/registry.py`: Skill 契約、登録、一覧、例外の構造化実行。
-- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan`。
+- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
+- `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
 
 ### Skills
 
@@ -45,6 +46,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `skills/university/study.py`: 学習記録・タスク・試験日の Skill。
 - `skills/university/study_planner.py`: 学習計画の Skill。`university.plan` として登録。
 - `skills/university/anki_generator.py`: 要約/ノートから Anki 候補 TSV を生成。`university.anki` として登録。
+- `skills/university/study_analytics.py`: 学習分析 Skill。`university.analytics` として登録。
 
 ### Services
 
@@ -61,7 +63,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析
 - SQLite 接続の close 回帰テスト
 - 実 ffmpeg を使ったスモーク確認済み（一時ディレクトリ）
 - 実講義データを使ったテスト fixture は持たない（個人情報保護）
@@ -73,7 +75,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | 科目管理 | `courses.json` の手動登録とパターン | GUI/CLI からの一覧・編集、シラバス連携 |
 | 講義処理 | 音声化・文字起こし・要約・ノート・Anki 候補まで | 復習スケジュールとの連携 |
 | ジョブ | 状態と出力を記録 | 自動リトライ、失敗通知、同時実行制御 |
-| 学習記録 | 学習時間・ページ・タスク・試験日を記録 | 週次分析、可視化、バックアップ自動化 |
+| 学習記録 | 学習時間・ページ・タスク・試験日を記録し、期間別に分析 | 可視化、バックアップ自動化 |
 | 学習計画 | 試験日から日別計画・復習日・今日のタスクを生成 | カレンダー連携、遅延の自動再計画、複数教材の同時最適化 |
 | Anki | 要約/ノートから Q/A・cloze 候補を TSV 出力 | AnkiConnect 連携、意味理解に基づく問題生成 |
 | 監視 | ポーリングで安定判定 | fswatch イベント、停止/再開の CLI 状態表示 |
@@ -85,7 +87,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 ### University
 
 - 試験問題生成
-- 苦手分野分析
+- 意味理解に基づく苦手分野分析
 - GPA・単位数管理
 - レポート進捗
 - シラバス解析、Moodle 連携
