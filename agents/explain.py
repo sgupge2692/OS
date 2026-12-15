@@ -1,0 +1,168 @@
+"""Main Agent の実行結果を日本語の読みやすい文章に整形する。"""
+
+from __future__ import annotations
+
+from agents.main_agent import AgentResult
+
+
+def _num(value) -> str:
+    if value is None or value == "":
+        return "未登録"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)
+
+
+def _agenda(outputs: dict) -> list[str]:
+    lines: list[str] = []
+    for day in outputs.get("days", []):
+        items = day.get("items") or []
+        lines.append(
+            f"{day.get('date')}: 予定 {_num(day.get('planned_minutes'))} 分 / "
+            f"可能 {_num(day.get('available_minutes'))} 分（{len(items)} 件）"
+        )
+        for item in items:
+            overdue = " 期限切れ" if item.get("overdue") else ""
+            lines.append(
+                f"  - [{item.get('course') or '未分類'}] {item.get('title')}"
+                f"（{_num(item.get('estimated_minutes'))} 分, 優先度 {item.get('priority')}{overdue}）"
+            )
+        if not items:
+            lines.append("  - 予定はありません")
+    warnings = outputs.get("warnings") or []
+    lines.extend(f"注意: {warning}" for warning in warnings)
+    return lines
+
+
+def _study_analytics(outputs: dict) -> list[str]:
+    totals = outputs.get("totals") or {}
+    lines = [
+        f"学習時間: {_num(totals.get('minutes'))} 分 / {_num(totals.get('sessions'))} セッション",
+        f"学習日数: {_num(totals.get('study_days'))} 日（連続 {_num(totals.get('streak_days'))} 日）",
+        f"読んだページ: {_num(totals.get('pages'))} ページ",
+    ]
+    courses = outputs.get("by_course") or []
+    if courses:
+        top = ", ".join(
+            f"{item.get('course')} {_num(item.get('minutes'))}分" for item in courses[:3]
+        )
+        lines.append(f"主な科目: {top}")
+    lines.extend(f"提案: {item}" for item in outputs.get("recommendations") or [])
+    return lines
+
+
+def _study_status(outputs: dict) -> list[str]:
+    lines = [
+        f"セッション: {_num(outputs.get('sessions'))} 回",
+        f"学習時間: {_num(outputs.get('minutes'))} 分",
+        f"読んだページ: {_num(outputs.get('pages'))} ページ",
+    ]
+    for item in (outputs.get("by_course") or [])[:5]:
+        lines.append(
+            f"- {item.get('course')}: {_num(item.get('minutes'))} 分 / "
+            f"{_num(item.get('sessions'))} 回"
+        )
+    return lines
+
+
+def _fitness_status(outputs: dict) -> list[str]:
+    lines = [
+        f"トレーニング: {_num(outputs.get('sessions'))} 回 / "
+        f"{_num(outputs.get('working_sets'))} セット",
+        f"トレーニング日数: {_num(outputs.get('training_days'))} 日",
+        f"総ボリューム: {_num(outputs.get('volume_kg'))} kg",
+        f"最終トレーニング: {_num(outputs.get('last_session'))}",
+    ]
+    lines.extend(f"注意: {warning}" for warning in outputs.get("warnings") or [])
+    return lines
+
+
+def _fitness_suggest(outputs: dict) -> list[str]:
+    exercise = (outputs.get("exercise") or {}).get("name") or "種目"
+    suggestion = outputs.get("suggestion") or {}
+    lines = [f"{exercise} の目安: {suggestion.get('reason') or '履歴が不足しています'}"]
+    if suggestion.get("weight_kg") is not None:
+        lines.append(f"重量: {_num(suggestion.get('weight_kg'))} kg")
+    if suggestion.get("reps") is not None:
+        lines.append(f"回数: {_num(suggestion.get('reps'))} 回")
+    lines.extend(f"注意: {warning}" for warning in outputs.get("warnings") or [])
+    return lines
+
+
+def _career_deadlines(outputs: dict) -> list[str]:
+    items = outputs.get("deadlines") or []
+    if not items:
+        return ["期限のある就活項目はありません。"]
+    lines = []
+    for item in items:
+        suffix = "（期限切れ）" if item.get("overdue") else f"（あと{_num(item.get('days_left'))}日）"
+        lines.append(f"{item.get('date')} {item.get('title')}{suffix}")
+    return lines
+
+
+def _knowledge_rows(outputs: dict) -> list[str]:
+    rows = outputs.get("results") or outputs.get("sources") or []
+    if not rows:
+        return ["該当する知識ソースはありません。"]
+    lines = []
+    for row in rows[:10]:
+        snippet = row.get("snippet") or row.get("summary") or ""
+        lines.append(f"- {row.get('title')}" + (f": {snippet}" if snippet else ""))
+    if len(rows) > 10:
+        lines.append(f"ほか {len(rows) - 10} 件")
+    return lines
+
+
+def explain_result(result: AgentResult) -> str:
+    if result.status == "unknown":
+        return result.message
+    if result.status == "needs_input":
+        lines = [result.message]
+        lines.extend(f"- {question}" for question in result.plan.questions)
+        return "\n".join(lines)
+    if result.status == "needs_confirmation":
+        return result.message
+    if result.status == "error":
+        lines = [result.message]
+        lines.extend(f"- {error}" for error in result.errors)
+        return "\n".join(lines)
+
+    outputs = (result.output or {}).get("outputs") or {}
+    intent = result.plan.intent
+    if intent in ("planning.today", "planning.week"):
+        lines = _agenda(outputs)
+    elif intent == "study.analytics":
+        lines = _study_analytics(outputs)
+    elif intent == "study.status":
+        lines = _study_status(outputs)
+    elif intent == "fitness.status":
+        lines = _fitness_status(outputs)
+    elif intent == "fitness.suggest":
+        lines = _fitness_suggest(outputs)
+    elif intent == "fitness.exercise_list":
+        exercises = outputs.get("exercises") or []
+        lines = [f"- {item.get('name')}" for item in exercises] or ["種目は登録されていません。"]
+    elif intent == "career.deadlines":
+        lines = _career_deadlines(outputs)
+    elif intent == "career.interview_list":
+        interviews = outputs.get("interviews") or []
+        lines = [
+            f"{item.get('scheduled_at')} {item.get('company')} / {item.get('role')}"
+            for item in interviews
+        ] or ["面接予定はありません。"]
+    elif intent in ("knowledge.search", "knowledge.list"):
+        lines = _knowledge_rows(outputs)
+    elif intent == "planning.carry":
+        lines = [f"繰越: {len(outputs.get('moved') or [])} 件"]
+        lines.extend(
+            f"- {item.get('title')}: {item.get('from_due')} → {item.get('to_due')}"
+            for item in (outputs.get("moved") or [])[:10]
+        )
+        lines.extend(f"注意: {warning}" for warning in outputs.get("warnings") or [])
+    else:
+        lines = [result.message]
+
+    if intent not in ("fitness.status", "fitness.suggest", "planning.carry"):
+        warnings = (result.output or {}).get("warnings") or []
+        lines.extend(f"注意: {warning}" for warning in warnings)
+    return "\n".join(lines)
