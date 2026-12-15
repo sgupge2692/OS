@@ -137,9 +137,20 @@ SQLite / Files / External Tools
 - Skill: `university.planning`（`replan` は既存 `study_planner`、`analytics` は `study_analytics` へ委譲）
 - 計画変更は revision と `task_moves` で履歴を残し、既存データを削除しない
 
+### #52 Fitness System（実装済み）
+
+- 入力: 種目、日付、セット、重量、回数、RPE、体重、体脂肪率、睡眠、疲労
+- 出力: 期間別サマリ（セッション・セット・レップ・ボリューム・部位別）、体重変化、漸進的負荷の目安
+- 漸進的負荷: 前回 8 回以上 → 上半身 +2.5kg / 脚 +5kg、8 回未満 → 同じ重量で回数 +1、自重 → 回数 +1、RPE 9 以上 → 据え置き
+- 安全: 高 RPE・疲労度 8 以上・連続 6 日以上で休養を促す警告。断定・医療的助言はしない
+- DB: `data/fitness.db` を新設（`jobs.db` / `study.db` と分離、`user_version` 1）。追記のみで上書きしない
+- CLI: `fitness exercise/log/sets/body/wellness/status/suggest`
+- Skill: `health.fitness`（ローカル決定論、外部 API 不使用）
+- 未実装: カロリー・タンパク質、増量/減量計画、BIG3 推定、停滞分析、グラフ、疲労管理の高度化
+
 ### 以降
 
-- Fitness、Career、Knowledge、Main Agent、Coding Agent、GUI/Docker。
+- Career、Knowledge、Main Agent、Coding Agent、GUI/Docker。
 - 各領域で「記録 → 分析 → 提案」の順に実装する。
 
 ## 5. データ設計の原則
