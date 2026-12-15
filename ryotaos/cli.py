@@ -17,6 +17,7 @@
     python -m ryotaos career applications list
     python -m ryotaos career deadlines
     python -m ryotaos daily
+    python -m ryotaos exam generate operating_system
     python -m ryotaos agent ask "今日のTODO"
     python -m ryotaos agent ask "「数学」を45分勉強した" --execute
     python -m ryotaos knowledge add --title "メモ" --content "本文" --tag memo
@@ -38,6 +39,7 @@ from pathlib import Path
 from agents.coding_agent import CodingError
 from core.career import CareerError
 from core.config import ConfigError, Settings, load_settings
+from core.exam_generator import ExamError
 from core.fitness import FitnessError
 from core.knowledge import KnowledgeError
 from core.logging import setup_logging
@@ -48,6 +50,7 @@ from ryotaos.agent_cli import add_agent_parser, run_agent
 from ryotaos.career_cli import add_career_parser, run_career
 from ryotaos.coding_cli import add_coding_parser, run_coding
 from ryotaos.daily_cli import add_daily_parser, run_daily
+from ryotaos.exam_cli import add_exam_parser, run_exam
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
 from ryotaos.gui_cli import GuiError, add_gui_parser, run_gui
 from ryotaos.knowledge_cli import add_knowledge_parser, run_knowledge
@@ -117,6 +120,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     add_agent_parser(sub)
     add_daily_parser(sub)
+    add_exam_parser(sub)
     add_knowledge_parser(sub)
     add_coding_parser(sub)
     add_gui_parser(sub)
@@ -352,6 +356,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_agent(args, settings)
         if args.command == "daily":
             return run_daily(args, settings)
+        if args.command == "exam":
+            return run_exam(args, settings)
         if args.command == "knowledge":
             return run_knowledge(args, settings)
         if args.command == "code":
@@ -366,6 +372,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
         CareerError,
         KnowledgeError,
         CodingError,
+        ExamError,
         GuiError,
     ) as e:
         print(f"エラー: {e}", file=sys.stderr)

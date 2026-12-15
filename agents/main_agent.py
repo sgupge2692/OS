@@ -226,6 +226,36 @@ def _build_daily_summary(match: re.Match[str], text: str, today: date, overrides
     }, [], []
 
 
+def _build_exam_generate(match: re.Match[str], text: str, today: date, overrides: dict):
+    course = overrides.get("course") or _quoted(text)
+    if not course:
+        found = re.search(
+            r"([\w\u3040-\u30ff\u4e00-\u9fff]+?)の(?:試験|過去問|テスト)",
+            text,
+        )
+        if found:
+            course = _clean(found.group(1))
+    if not course:
+        found = re.search(
+            r"(?:試験|過去問|テスト).*?([\w\u3040-\u30ff\u4e00-\u9fff]+?)の問題",
+            text,
+        )
+        if found:
+            course = _clean(found.group(1))
+    payload: dict = {"action": "generate"}
+    if course:
+        payload["course"] = course
+    limit = re.search(r"(\d+)\s*(?:問|questions?)", text)
+    if limit:
+        payload["limit"] = int(limit.group(1))
+    missing = []
+    questions = []
+    if not course:
+        missing.append("course")
+        questions.append("科目名を「OS」のように引用符で指定してください。")
+    return payload, missing, questions
+
+
 def _build_planning_today(match: re.Match[str], text: str, today: date, overrides: dict):
     payload = {
         "action": "today",
@@ -515,6 +545,14 @@ RULES: tuple[Rule, ...] = (
         _build_daily_summary,
     ),
     _rule(
+        "exam.generate",
+        r"(試験|過去問|テスト).*(問題|作|生成|対策)|(問題|作|生成).*(試験|過去問)",
+        "university.exam",
+        True,
+        "ノート・過去問から解答と解説付きの試験問題を生成する",
+        _build_exam_generate,
+    ),
+    _rule(
         "planning.today",
         r"(今日|きょう|本日).*(TODO|タスク|予定|やること|やる事|計画)|^(TODO|タスク|予定)$",
         "university.planning",
@@ -670,6 +708,7 @@ EXAMPLES = (
     "就活TODOを「ESを添削する」で追加",
     "知識を検索「機械学習」",
     "ナレッジ一覧",
+    "「OS」の試験問題を作って",
 )
 
 

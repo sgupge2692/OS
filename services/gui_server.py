@@ -18,6 +18,14 @@ from agents.daily_assistant import DailyAssistant
 from agents.explain import explain_result
 from agents.main_agent import EXAMPLES, MainAgent
 from core.config import Settings
+from core.exam_generator import (
+    ExamError,
+    discover_sources,
+    generate_exam,
+    list_courses,
+    read_source,
+    weakness_analysis,
+)
 from core.gui_data import (
     TIMEZONE,
     career_page,
@@ -38,6 +46,7 @@ NAV = (
     ("/", "概要"),
     ("/daily", "今日"),
     ("/assistant", "アシスタント"),
+    ("/exam", "試験問題"),
     ("/study", "学習"),
     ("/fitness", "フィットネス"),
     ("/career", "就活"),
@@ -115,7 +124,7 @@ td { word-break: break-word; }
 }
 .search { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 18px 0; }
 .search label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: .82rem; }
-.search input {
+.search input, .search select {
   background: var(--panel); color: var(--text); border: 1px solid var(--line);
   border-radius: 8px; padding: 8px 10px; min-width: 220px;
 }
@@ -1200,6 +1209,121 @@ def render_assistant(settings: Settings, query: str) -> str:
     return _page("アシスタント", "/assistant", content)
 
 
+def render_exam(settings: Settings, course: str) -> str:
+    course = course.strip()[:100]
+    courses = list_courses(settings)
+    options = "".join(
+        f'<option value="{escape(item["name"], quote=True)}"'
+        f'{" selected" if item["name"] == course or item["slug"] == course else ""}>'
+        f'{escape(item["name"])}（ノート {item["notes"]} / 過去問 {item["past_exams"]}）</option>'
+        for item in courses
+    )
+    form = f"""
+<form class="search" method="get" action="/exam">
+  <label>科目
+    <select name="course">
+      <option value="">選択してください</option>
+      {options}
+    </select>
+  </label>
+  <button type="submit">問題を生成</button>
+  <a href="/exam">クリア</a>
+</form>
+<div class="notice">この画面は読み取り専用です。生成結果は保存せず、既存ファイルも変更しません。</div>
+"""
+    if not courses:
+        return _page(
+            "試験問題",
+            "/exam",
+            form
+            + (
+                '<div class="section"><p class="empty">'
+                "科目データがありません。先に講義ノートを作成してください。"
+                "</p></div>"
+            ),
+        )
+    if not course:
+        rows = [
+            [item["name"], item["slug"], item["notes"], item["past_exams"]]
+            for item in courses
+        ]
+        content = form + (
+            '<h2>利用できる科目</h2><div class="section">'
+            + _table(["科目", "slug", "ノート", "過去問"], rows)
+            + "</div>"
+        )
+        return _page("試験問題", "/exam", content)
+
+    try:
+        sources = discover_sources(settings, course)
+        notes = [(path.name, read_source(path)) for path in sources["notes"]]
+        past = [(path.name, read_source(path)) for path in sources["past_exams"]]
+        exam = generate_exam(
+            course=sources["course"],
+            notes=notes,
+            past_exams=past,
+            limit=30,
+        )
+        weakness = weakness_analysis(settings, course=sources["course"], exam=exam)
+    except ExamError as e:
+        return _page(
+            "試験問題",
+            "/exam",
+            form + _error_box(f"問題を生成できません: {e}"),
+        )
+
+    counts = exam.get("counts") or {}
+    cards = [
+        _card("問題数", _num(counts.get("questions")), "出典付き"),
+        _card("過去問", _num((counts.get("by_kind") or {}).get("past_exam")), "Q/A 由来"),
+        _card("定義", _num((counts.get("by_kind") or {}).get("definition")), "ノート由来"),
+        _card("穴埋め・用語", _num(
+            (counts.get("by_kind") or {}).get("cloze", 0)
+            + (counts.get("by_kind") or {}).get("term", 0)
+        ), "ノート由来"),
+    ]
+    question_parts = []
+    for index, question in enumerate(exam.get("questions") or [], start=1):
+        tags = " ".join(
+            f'<span class="tag">{escape(str(tag))}</span>'
+            for tag in question.get("tags") or []
+        )
+        question_parts.append(
+            f'<div class="section" style="margin-bottom:12px">'
+            f'<div class="split"><strong>Q{index}. {escape(str(question.get("question")))}</strong>'
+            f'<span class="tag">{escape(str(question.get("kind")))}</span></div>'
+            f'<div class="tags" style="margin-top:8px">{tags}</div>'
+            f'<details style="margin-top:10px"><summary>解答・解説</summary>'
+            f'<p><strong>解答:</strong> {escape(str(question.get("answer")))}</p>'
+            f'<p><strong>解説:</strong> {escape(str(question.get("explanation")))}</p>'
+            f'<p class="muted">出典: {escape(str(question.get("source")))}</p>'
+            f'</details></div>'
+        )
+    items = "".join(
+        f'<li>[{escape(str(item.get("severity")))}] '
+        f'{escape(str(item.get("area")))}: {escape(str(item.get("reason")))}</li>'
+        for item in (weakness or {}).get("items") or []
+    ) or "<li>記録ベースの弱点候補はありません。</li>"
+    warnings = "".join(
+        f'<li>{escape(str(warning))}</li>'
+        for warning in (exam.get("warnings") or []) + ((weakness or {}).get("warnings") or [])
+    )
+    warnings_html = (
+        f'<h2>警告</h2><div class="section"><ul class="recommend">{warnings}</ul></div>'
+        if warnings
+        else ""
+    )
+    content = (
+        form
+        + f'<div class="grid">{"".join(cards)}</div>'
+        + "<h2>問題</h2>"
+        + ("".join(question_parts) or '<div class="section"><p class="empty">問題がありません。</p></div>')
+        + f'<h2>弱点候補</h2><div class="section"><ul class="recommend">{items}</ul></div>'
+        + warnings_html
+    )
+    return _page("試験問題", "/exam", content)
+
+
 def render_not_found() -> str:
     return _page("404", "", '<p class="empty">ページが見つかりません。</p>')
 
@@ -1220,6 +1344,9 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str]:
     if path == "/assistant":
         term = (query.get("q") or [""])[0][:500]
         return 200, "text/html; charset=utf-8", render_assistant(settings, term)
+    if path == "/exam":
+        course = (query.get("course") or [""])[0][:100]
+        return 200, "text/html; charset=utf-8", render_exam(settings, course)
     if path == "/study":
         return 200, "text/html; charset=utf-8", render_study(study_page(settings))
     if path == "/fitness":

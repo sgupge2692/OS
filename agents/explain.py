@@ -113,6 +113,27 @@ def _knowledge_rows(outputs: dict) -> list[str]:
     return lines
 
 
+def _exam_generate(outputs: dict) -> list[str]:
+    exam = outputs.get("exam") or {}
+    questions = exam.get("questions") or []
+    lines = [
+        f"{exam.get('course') or '科目'}: 問題 {len(questions)} 件",
+        f"内訳: {exam.get('counts', {}).get('by_kind') or {}}",
+    ]
+    for index, question in enumerate(questions[:3], start=1):
+        lines.append(f"Q{index}. {question.get('question')}")
+        lines.append(f"  解答: {question.get('answer')}")
+        tags = question.get("tags") or []
+        if tags:
+            lines.append(f"  タグ: {', '.join(tags)}")
+    if len(questions) > 3:
+        lines.append(f"ほか {len(questions) - 3} 件。CLI の `exam generate` で全文を出力できます。")
+    weakness = outputs.get("weakness") or {}
+    for item in (weakness.get("items") or [])[:3]:
+        lines.append(f"弱点候補: {item.get('area')} - {item.get('reason')}")
+    return lines
+
+
 def explain_result(result: AgentResult) -> str:
     if result.status == "unknown":
         return result.message
@@ -158,6 +179,8 @@ def explain_result(result: AgentResult) -> str:
             lines = [briefing]
         else:
             lines = ["今日の横断サマリを取得しました。"]
+    elif intent == "exam.generate":
+        lines = _exam_generate(outputs)
     elif intent == "planning.carry":
         lines = [f"繰越: {len(outputs.get('moved') or [])} 件"]
         lines.extend(

@@ -297,8 +297,40 @@ python3 -m ryotaos career summary --days 30
 - 個人情報はローカルのみ。外部 API への自動送信はしない
 - Skill Registry では `career.applications` / `career.interviews` / `career.analytics` として利用できる
 
+### Daily Assistant (CLI / GUI)
+学習・復習・試験・課題・就活を横断し、今日の優先事項を読み取り専用でまとめる。DB が無い場合は作成しない。
+```bash
+python3 -m ryotaos daily
+python3 -m ryotaos daily --json
+python3 -m ryotaos daily --today 2026-12-15
+python3 -m ryotaos agent ask "今日のまとめ"
+```
+- 期限切れ、今日、7日以内の課題、30日以内の試験、面接、ES期限を優先度スコア順に表示する
+- 筋トレ予定・開発Issue・目標はデータ源が未接続のため「未登録」と表示し、推測で埋めない
+- GUI の `/daily` と、Main Agent の `今日のまとめ` から同じサマリを利用できる
+- Skill Registry では `daily.summary` として利用できる
+
+### Exam Question Generator (CLI / GUI / Agent)
+ノートと過去問から、出典・解答・解説付きの試験問題をローカル決定論で生成する。外部 API / LLM / DB 書き込みは使わない。
+```bash
+python3 -m ryotaos exam generate operating_system
+python3 -m ryotaos exam generate OS --limit 10 --json
+python3 -m ryotaos exam generate OS --notes note.md --past-exam past.md
+python3 -m ryotaos exam generate OS --out questions.md
+python3 -m ryotaos exam generate OS --out questions.json --force
+python3 -m ryotaos agent ask "「OS」の試験問題を作って"
+```
+- ノートの見出し・定義（`用語: 説明`）・箇条書き・強調語（`**用語**`）から短答/用語/穴埋め問題を生成する
+- 過去問は `Q:` / `A:` / `解説:`（`問:` / `答:` も可）形式を解析する
+- 既定では `data/university/<slug>/notes/*.md` と `exams/**/*.{md,txt}` を自動探索する。生成物は `exams/generated/` に置き、自動探索から除外する
+- `--out` 指定時のみ保存し、既存ファイルは `--force` なしで上書きしない
+- Study Analytics を読み取り専用で参照し、期限切れ・試験までの日数・計画不足・学習記録の有無から弱点候補を表示する
+- 解答履歴は保存しないため、正答率ベースの弱点分析は行わない。出典のない問題は生成しない
+- GUI の `/exam` で科目を選んで生成できる。結果は保存しない
+- Skill Registry では `university.exam` として利用できる
+
 ### Main Agent (CLI)
-既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
+既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
 ```bash
 python3 -m ryotaos agent intents
 python3 -m ryotaos agent route "今日のTODO"
@@ -315,6 +347,8 @@ python3 -m ryotaos agent ask "就活TODOを「ESを添削する」で追加" --e
 python3 -m ryotaos agent ask "今日のTODO" --json
 python3 -m ryotaos agent ask "知識を検索「機械学習」"
 python3 -m ryotaos agent ask "ナレッジ一覧"
+python3 -m ryotaos agent ask "今日のまとめ"
+python3 -m ryotaos agent ask "「OS」の試験問題を作って"
 ```
 - 読み取り操作は即時実行し、書き込み操作は `--execute` を付けた場合のみ実行する
 - 必須情報が不足する場合は実行せず、確認質問を返す（例: 科目名、学習時間、種目、回数）
@@ -377,10 +411,11 @@ python3 -m ryotaos gui                 # http://127.0.0.1:8765
 python3 -m ryotaos gui --port 8899
 python3 -m ryotaos gui --check         # サーバーを起動せずデータ読み取りだけ検証
 ```
-- ページ: ダッシュボード / 学習 / フィットネス / 就活 / 知識 / 計画
+- ページ: ダッシュボード / 今日 / アシスタント / 試験問題 / 学習 / フィットネス / 就活 / 知識 / 計画
 - ダッシュボード: 今日のTODO、学習計画と進捗、Study Analytics、Fitness、Career、講義ジョブ、Watcher状態、RyotaOSバージョン
 - Watcher状態は macOS の launchd を読み取る。Docker / 非 macOS では「確認対象外」と表示する
 - 知識は一覧・全文検索・タグ絞り込み・詳細表示に対応
+- アシスタントは自然言語の読み取り操作を実行し、試験問題ページはノート・過去問から問題を生成する（結果は保存しない）
 - SQLite は `mode=ro` で接続し、DB が無い場合は作成しない
 - GET/HEAD のみ。POST/PUT/PATCH/DELETE は 405
 - loopback（`127.0.0.1` / `localhost` / `::1`）でのみ起動し、Host ヘッダーも loopback のみ許可する

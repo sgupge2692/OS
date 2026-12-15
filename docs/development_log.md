@@ -365,3 +365,13 @@
 - 内容: 認証・セッション・CSRF・承認トークン・二重実行・TOCTOU・クラッシュ復旧・監査・Docker/loopback・操作レジストリの不足を重大度付きで整理。
 - 結論: Write foundation は実装可能だが、認証方式・書き込み有効化・保持期間・許可操作のユーザー承認前に書き込みを実装しない。
 - テスト: ドキュメントのみ
+
+### #89 Exam Question Generator
+
+- 変更: `core/exam_generator.py`, `ryotaos/exam_cli.py`, `skills/university/exam_generator.py`, `agents/main_agent.py`, `agents/explain.py`, `services/gui_server.py`, `ryotaos/cli.py`, `skills/registry.py`, `tests/test_exam_generator.py`, `README.md`
+- 機能: Markdown ノートの見出し・定義・箇条書き・強調語、および過去問の Q/A から、出典・解答・解説・タグ・難易度付きの問題を生成。CLI `exam generate`、Skill `university.exam`、Main Agent「試験問題を作って」、GUI `/exam` に対応。
+- 弱点候補: Study Analytics を `readonly=True` で読み、試験までの日数・計画不足・期限切れタスク・学習記録の有無・出題タグを表示。解答履歴は保存しないため正答率分析は行わない。
+- 安全: 外部API・LLMなし。DB書き込みなし。生成結果は `--out` 指定時のみ保存し、既存ファイルは `--force` なしで上書きしない。出典のない問題は生成しない。
+- テスト: ruff 成功、pytest 318 passed。CLI/Skill/Main Agent/GUI、重複排除、上書き拒否、DBハッシュ不変を確認。
+- PR: 作成予定
+- 注意: 現時点の問題形式は定義・用語・穴埋め・過去問 Q/A。選択式、正答率履歴、PDF/画像取り込みは未実装。
