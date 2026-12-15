@@ -172,3 +172,44 @@ def test_knowledge_cli_errors(tmp_path, capsys):
 
     assert main(["knowledge", "search", ""], settings=cfg) == 2
     assert "検索語" in capsys.readouterr().err
+
+
+def test_knowledge_cli_ask(tmp_path, capsys):
+    cfg = settings(tmp_path)
+    assert main(["knowledge", "search", "機械学習"], settings=cfg) == 2
+    assert not (cfg.data_root / "knowledge.db").exists()
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "knowledge",
+                "add",
+                "--title",
+                "機械学習の基礎",
+                "--content",
+                "機械学習はデータからパターンを学ぶ。深層学習はその一部である。",
+                "--tag",
+                "AI",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    before = (cfg.data_root / "knowledge.db").read_bytes()
+
+    assert main(["knowledge", "ask", "深層学習とは", "--json"], settings=cfg) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["found"] is True
+    assert "深層学習" in answer["answer"]
+    assert answer["citations"][0]["title"] == "機械学習の基礎"
+
+    assert main(["knowledge", "ask", "深層学習とは"], settings=cfg) == 0
+    out = capsys.readouterr().out
+    assert "深層学習はその一部である" in out
+    assert "出典: 機械学習の基礎" in out
+
+    assert main(["knowledge", "ask", "宇宙飛行士"], settings=cfg) == 0
+    assert "見つかりませんでした" in capsys.readouterr().out
+    assert (cfg.data_root / "knowledge.db").read_bytes() == before

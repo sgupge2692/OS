@@ -48,6 +48,13 @@ def add_knowledge_parser(sub: argparse._SubParsersAction) -> None:
     search.add_argument("--limit", type=int, default=20, help="件数")
     search.add_argument("--json", action="store_true", help="JSON で出力する")
 
+    ask = knowledge_sub.add_parser("ask", help="知識ソースから出典付きの抜粋回答を返す")
+    ask.add_argument("query", help="質問・検索語")
+    ask.add_argument("--tag", help="タグで絞り込む")
+    ask.add_argument("--kind", choices=KINDS, help="種別で絞り込む")
+    ask.add_argument("--limit", type=int, default=3, help="根拠文の最大件数")
+    ask.add_argument("--json", action="store_true", help="JSON で出力する")
+
     show = knowledge_sub.add_parser("show", help="知識ソースの詳細")
     show.add_argument("source", help="ID / ID前方一致 / タイトル")
     show.add_argument("--json", action="store_true", help="JSON で出力する")
@@ -107,7 +114,11 @@ def _print_source(source: dict) -> None:
 
 
 def run_knowledge(args: argparse.Namespace, settings: Settings) -> int:
-    store = KnowledgeStore(settings.data_root / "knowledge.db")
+    write_actions = {"add", "import", "edit", "tag"}
+    store = KnowledgeStore(
+        settings.data_root / "knowledge.db",
+        readonly=args.knowledge_command not in write_actions,
+    )
 
     if args.knowledge_command == "add":
         if args.file:
@@ -198,6 +209,24 @@ def run_knowledge(args: argparse.Namespace, settings: Settings) -> int:
             tags = ",".join(item["tags"]) or "-"
             print(f"{item['id'][:8]} {item['title']} [{item['kind']}] {tags}")
             print(f"  {item['snippet']}")
+        return 0
+
+    if args.knowledge_command == "ask":
+        answer = store.ask(
+            args.query,
+            tag=args.tag,
+            kind=args.kind,
+            limit=args.limit,
+        )
+        if args.json:
+            print(json.dumps(answer, ensure_ascii=False))
+            return 0
+        if not answer["found"]:
+            print("該当する知識ソースが見つかりませんでした")
+            return 0
+        print(answer["answer"])
+        for citation in answer["citations"]:
+            print(f"出典: {citation['title']} ({citation['id'][:8]})")
         return 0
 
     if args.knowledge_command == "show":

@@ -472,6 +472,20 @@ def _build_career_task_add(match: re.Match[str], text: str, today: date, overrid
     return payload, missing, questions
 
 
+def _build_knowledge_ask(match: re.Match[str], text: str, today: date, overrides: dict):
+    query = _quoted(text)
+    payload = {"action": "ask"}
+    if query:
+        payload["query"] = query
+    missing = [] if query else ["query"]
+    questions = (
+        []
+        if query
+        else ["質問を「機械学習とは」のように引用符で指定してください。"]
+    )
+    return payload, missing, questions
+
+
 def _build_knowledge_search(match: re.Match[str], text: str, today: date, overrides: dict):
     query = _quoted(text)
     payload = {"action": "search"}
@@ -672,6 +686,14 @@ RULES: tuple[Rule, ...] = (
         _build_career_company_list,
     ),
     _rule(
+        "knowledge.ask",
+        r"(知識|ナレッジ|メモ).*(質問|教えて|答えて|答え)|(質問|答え).*(知識|ナレッジ)",
+        "knowledge.base",
+        True,
+        "ローカルの知識ソースから出典付きの抜粋回答を返す",
+        _build_knowledge_ask,
+    ),
+    _rule(
         "knowledge.search",
         r"(知識|ナレッジ|メモ).*(検索|探す|調べる)|検索.*(知識|ナレッジ)",
         "knowledge.base",
@@ -729,6 +751,7 @@ EXAMPLES = (
     "企業一覧",
     "就活TODOを「ESを添削する」で追加",
     "知識を検索「機械学習」",
+    "知識に質問「機械学習とは」",
     "ナレッジ一覧",
     "「OS」の試験問題を作って",
     "通知",

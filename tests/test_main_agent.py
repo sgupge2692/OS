@@ -327,6 +327,22 @@ def test_route_and_execute_knowledge(tmp_path):
     assert len(results) == 1
     assert results[0]["title"] == "機械学習の基礎"
 
+    plan = a.route("知識に質問「深層学習とは」", today=TODAY)
+    assert plan.intent == "knowledge.ask"
+    assert plan.skill == "knowledge.base"
+    assert plan.read_only is True
+    assert plan.payload == {"action": "ask", "query": "深層学習とは"}
+    result = a.handle("知識に質問「深層学習とは」", today=TODAY)
+    assert result.status == "ok"
+    answer = result.output["outputs"]
+    assert answer["found"] is True
+    assert "深層学習" in answer["answer"]
+    assert answer["citations"][0]["title"] == "機械学習の基礎"
+    from agents.explain import explain_result
+
+    explained = explain_result(result)
+    assert "出典: 機械学習の基礎" in explained
+
     result = a.handle("ナレッジ一覧", today=TODAY)
     assert result.status == "ok"
     assert len(result.output["outputs"]["sources"]) == 1

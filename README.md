@@ -362,6 +362,7 @@ python3 -m ryotaos agent ask "面接予定"
 python3 -m ryotaos agent ask "就活TODOを「ESを添削する」で追加" --execute
 python3 -m ryotaos agent ask "今日のTODO" --json
 python3 -m ryotaos agent ask "知識を検索「機械学習」"
+python3 -m ryotaos agent ask "知識に質問「機械学習とは」"
 python3 -m ryotaos agent ask "ナレッジ一覧"
 python3 -m ryotaos agent ask "今日のまとめ"
 python3 -m ryotaos agent ask "通知"
@@ -377,7 +378,7 @@ python3 -m ryotaos agent ask "「OS」の試験問題を作って"
 - 現時点では単一ステップのルーティングのみ。複数ステップのタスク分解は未実装
 
 ### Knowledge Management (CLI)
-PDF・Markdown・テキストをローカルの `data/knowledge.db` に取り込み、抽出的要約・タグ・全文検索・Obsidian 向け Markdown 書き出しを行う。外部 API / ネットワーク取得は行わない。
+PDF・Markdown・テキストをローカルの `data/knowledge.db` に取り込み、抽出的要約・タグ・全文検索・出典付き抜粋回答・Obsidian 向け Markdown 書き出しを行う。外部 API / ネットワーク取得は行わない。
 ```bash
 python3 -m ryotaos knowledge add --title "機械学習の基礎" --content "本文" --kind article --tag AI
 python3 -m ryotaos knowledge add --title "メモ" --file notes.md --tag memo
@@ -385,6 +386,8 @@ python3 -m ryotaos knowledge import ~/Documents/papers --recursive --tag paper
 python3 -m ryotaos knowledge list --tag AI
 python3 -m ryotaos knowledge search 機械学習
 python3 -m ryotaos knowledge search 機械学習 --tag ai --json
+python3 -m ryotaos knowledge ask "機械学習とは"
+python3 -m ryotaos knowledge ask "深層学習とは" --tag ai --json
 python3 -m ryotaos knowledge show <SOURCE_ID>
 python3 -m ryotaos knowledge edit <SOURCE_ID> --title "新しいタイトル" --summary "手動要約"
 python3 -m ryotaos knowledge tag <SOURCE_ID> --add ai --remove memo
@@ -397,10 +400,12 @@ python3 -m ryotaos knowledge export <SOURCE_ID> --out ~/vault/inbox
 - 取り込みは `.md` / `.markdown` / `.txt` / `.pdf`。PDF はローカルの `pdftotext`（poppler）が必要
 - 要約はローカル抽出的（決定論的、外部APIなし）。`--no-summary` で無効化、`--summary` で手動指定
 - 検索は SQLite FTS5 trigram。短い語は LIKE にフォールバックし、タグ・種別で絞り込める
+- `knowledge ask` は検索候補の本文・要約から質問語に合う文を抽出し、回答と出典（ID・タイトル・タグ）を返す。外部LLM・埋め込みは使わず、回答文は既存ソースの文だけで構成する
+- 検索・一覧・統計・回答・詳細表示は DB を作成・更新しない（存在しない場合はエラー）
 - Obsidian 書き出しは YAML frontmatter 付き Markdown を指定ディレクトリに生成する（vault の自動同期はしない）
 - 本文 SHA-256 で重複登録を防止。既存データは削除しない
 - 個人データはローカルのみ。URL/YouTube の自動取得・外部送信は行わない
-- Main Agent から `知識を検索「...」` / `ナレッジ一覧` / `ナレッジの統計` をルーティングできる
+- Main Agent から `知識を検索「...」` / `知識に質問「...」` / `ナレッジ一覧` / `ナレッジの統計` をルーティングできる
 - Skill Registry では `knowledge.base` として利用できる
 
 ### Coding Agent (CLI)

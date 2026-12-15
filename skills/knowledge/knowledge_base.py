@@ -17,6 +17,7 @@ ACTIONS = (
     "import",
     "list",
     "search",
+    "ask",
     "show",
     "update",
     "tag",
@@ -26,9 +27,9 @@ ACTIONS = (
 )
 
 
-def _store(context: SkillContext) -> KnowledgeStore:
+def _store(context: SkillContext, *, readonly: bool = False) -> KnowledgeStore:
     settings = context.settings or load_settings()
-    return KnowledgeStore(settings.data_root / "knowledge.db")
+    return KnowledgeStore(settings.data_root / "knowledge.db", readonly=readonly)
 
 
 @skill(
@@ -38,7 +39,7 @@ def _store(context: SkillContext) -> KnowledgeStore:
     capabilities=("knowledge", "search", "tags", "summary", "obsidian", "import"),
     risk_level="low",
     input_schema={
-        "action": "add/import/list/search/show/update/tag/tags/stats/export",
+        "action": "add/import/list/search/ask/show/update/tag/tags/stats/export",
         "title": "タイトル（add・update）",
         "content": "本文（add・update）",
         "kind": "note/article/pdf/book/video/youtube/other",
@@ -62,6 +63,7 @@ def _store(context: SkillContext) -> KnowledgeStore:
         "source": "知識ソース",
         "sources": "知識ソース一覧",
         "results": "検索結果",
+        "answer": "出典付きの抜粋回答（ask）",
         "tags": "タグ一覧",
         "stats": "統計",
         "exported": "書き出したファイル",
@@ -72,7 +74,8 @@ def run(payload: dict, context: SkillContext) -> SkillResult:
     action = payload.get("action")
     if action not in ACTIONS:
         raise KnowledgeError(f"不正な action です: {action}")
-    store = _store(context)
+    write_actions = {"add", "import", "update", "tag"}
+    store = _store(context, readonly=action not in write_actions)
     settings = context.settings or load_settings()
 
     if action == "add":
@@ -111,6 +114,15 @@ def run(payload: dict, context: SkillContext) -> SkillResult:
             limit=int(payload.get("limit", 50)),
         )
         return SkillResult(outputs={"sources": sources})
+
+    if action == "ask":
+        result = store.ask(
+            payload.get("query", ""),
+            tag=payload.get("tag"),
+            kind=payload.get("kind"),
+            limit=int(payload.get("limit", 3)),
+        )
+        return SkillResult(outputs=result)
 
     if action == "search":
         results = store.search(

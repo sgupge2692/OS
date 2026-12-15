@@ -113,6 +113,21 @@ def _knowledge_rows(outputs: dict) -> list[str]:
     return lines
 
 
+def _knowledge_answer(outputs: dict) -> list[str]:
+    if not outputs.get("found"):
+        return ["該当する知識ソースが見つかりませんでした。"]
+    lines = [str(outputs.get("answer") or "")]
+    for citation in outputs.get("citations") or []:
+        tags = ", ".join(citation.get("tags") or [])
+        suffix = f" [{citation.get('kind')}]" if citation.get("kind") else ""
+        tail = f" / タグ: {tags}" if tags else ""
+        lines.append(
+            f"出典: {citation.get('title')}{suffix} "
+            f"(ID: {str(citation.get('id') or '')[:8]}{tail})"
+        )
+    return lines
+
+
 def _notifications(outputs: dict) -> list[str]:
     data = outputs.get("notifications") or {}
     counts = data.get("counts") or {}
@@ -195,6 +210,8 @@ def explain_result(result: AgentResult) -> str:
             f"{item.get('scheduled_at')} {item.get('company')} / {item.get('role')}"
             for item in interviews
         ] or ["面接予定はありません。"]
+    elif intent == "knowledge.ask":
+        lines = _knowledge_answer(outputs)
     elif intent in ("knowledge.search", "knowledge.list"):
         lines = _knowledge_rows(outputs)
     elif intent == "daily.summary":
