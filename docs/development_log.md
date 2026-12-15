@@ -132,6 +132,22 @@
 - 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
 - 注意: カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフは未実装
 
+### #61 Knowledge Management（ローカル取り込み・検索・Obsidian書き出し）
+
+- 変更: `core/knowledge.py`, `ryotaos/knowledge_cli.py`, `skills/knowledge/knowledge_base.py`, `ryotaos/cli.py`, `skills/registry.py`, `agents/main_agent.py`
+- 機能: 知識ソース登録、抽出的要約、タグ、FTS5 trigram検索、Markdown/テキスト/PDF取り込み、Obsidian向けMarkdown書き出し、統計
+- DB: `data/knowledge.db` を新設（他DBと分離、`user_version` 1）。本文SHA-256で重複防止
+- 取り込み: `.md` / `.markdown` / `.txt` / `.pdf`。PDFは `pdftotext` がある場合のみ。Markdown frontmatterのtitle/tagsを読取
+- 出力: `knowledge add/import/list/search/show/edit/tag/tags/stats/export`、`knowledge.base` Skill、Main Agentの検索・一覧・統計ルーティング
+- 安全: 外部API・LLM・ネットワーク取得なし。書き出しは指定ディレクトリのみ。削除・任意シェル実行なし
+- テスト: ruff 成功、pytest 259 passed
+- 統合スモーク: 登録→検索→書き出し→再取り込み→統計、`user_version` 1 / integrity ok
+- PR: #62
+- マージ: Squash `df57512`
+- main 検証: ruff 成功、pytest 259 passed
+- 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
+- 注意: PDFはpoppler依存。要約は抽出的。YouTube/URL自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期は未実装
+
 ### #58 Main Agent Integration（自然言語ルーティング）
 
 - 変更: `agents/main_agent.py`, `ryotaos/agent_cli.py`, `ryotaos/cli.py`
