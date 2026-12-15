@@ -219,6 +219,13 @@ def _build_study_analytics(match: re.Match[str], text: str, today: date, overrid
     return payload, [], []
 
 
+def _build_daily_summary(match: re.Match[str], text: str, today: date, overrides: dict):
+    return {
+        "action": "summary",
+        "today": _base_date(text, today, overrides).isoformat(),
+    }, [], []
+
+
 def _build_planning_today(match: re.Match[str], text: str, today: date, overrides: dict):
     payload = {
         "action": "today",
@@ -500,6 +507,14 @@ RULES: tuple[Rule, ...] = (
         _build_planning_week,
     ),
     _rule(
+        "daily.summary",
+        r"今日の(まとめ|全体|全体像|ブリーフィング|優先)|日次(サマリ|サマリー)|今日やること全部",
+        "daily.summary",
+        True,
+        "今日の学習・課題・就活などを横断して優先事項をまとめる",
+        _build_daily_summary,
+    ),
+    _rule(
         "planning.today",
         r"(今日|きょう|本日).*(TODO|タスク|予定|やること|やる事|計画)|^(TODO|タスク|予定)$",
         "university.planning",
@@ -639,6 +654,7 @@ RULES: tuple[Rule, ...] = (
 )
 
 EXAMPLES = (
+    "今日のまとめ",
     "今日のTODO",
     "今週の予定",
     "学習状況",
