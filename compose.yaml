@@ -7,6 +7,13 @@ x-common: &common
   image: ryotaos:local
   init: true
   user: "${RYOTAOS_UID:-10001}:${RYOTAOS_GID:-10001}"
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  read_only: true
+  tmpfs:
+    - /tmp
   environment:
     RYOTAOS_DATA_ROOT: /data
     RYOTAOS_DATABASE: /data/jobs.db

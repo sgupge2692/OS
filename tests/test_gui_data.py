@@ -178,3 +178,31 @@ def test_pages_read_seeded_data(tmp_path):
         for name in ("study", "fitness", "career", "knowledge")
     }
     assert after == before
+
+
+def test_knowledge_filters_normalize_tag_and_escape_like(tmp_path):
+    cfg = settings(tmp_path)
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    knowledge = KnowledgeStore(data_root / "knowledge.db")
+    knowledge.add_source(
+        title="Percent",
+        content="達成率は 100% です。",
+        tags=["AI"],
+    )
+    knowledge.add_source(
+        title="Underscore",
+        content="snake_case の確認用。",
+        tags=["memo"],
+    )
+
+    assert [item["title"] for item in knowledge_page(cfg, tag="AI")["sources"]] == ["Percent"]
+    assert [item["title"] for item in knowledge_page(cfg, tag="#ＡＩ")["sources"]] == [
+        "Percent"
+    ]
+    assert [item["title"] for item in knowledge_page(cfg, query="%")["sources"]] == [
+        "Percent"
+    ]
+    assert [item["title"] for item in knowledge_page(cfg, query="_")["sources"]] == [
+        "Underscore"
+    ]

@@ -165,3 +165,11 @@ def test_health_not_found_and_bad_source(server):
 
     status, _, _ = request(gui, "GET", "/knowledge/source?id=unknown")
     assert status == 404
+
+
+def test_host_header_rejects_userinfo_and_malformed_values(server):
+    gui, _ = server
+    for host in ("evil@127.0.0.1", "["):
+        status, _, body = request(gui, "GET", "/", headers={"Host": host})
+        assert status == 403
+        assert "loopback" in body

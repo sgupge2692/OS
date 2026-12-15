@@ -333,3 +333,24 @@ def test_coding_cli_tests_failed_and_errors(tmp_path, capsys):
 
     assert main(["code", "plan", "--repo", str(repo)], settings=cfg) == 2
     assert "いずれか" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("target", [".git/config", "../outside.txt"])
+def test_validate_patch_rejects_unsafe_paths(tmp_path, target):
+    repo = init_repo(tmp_path)
+    patch = tmp_path / "unsafe.diff"
+    patch.write_text(
+        f"diff --git a/{target} b/{target}\n"
+        f"--- a/{target}\n"
+        f"+++ b/{target}\n"
+        "@@ -1 +1 @@\n"
+        "-old\n"
+        "+new\n",
+        encoding="utf-8",
+    )
+
+    info = validate_patch(repo, patch)
+
+    assert info.valid is False
+    assert target in info.files
+    assert any("安全でないパス" in error for error in info.errors)

@@ -1,8 +1,9 @@
 import sqlite3
+from datetime import UTC, datetime
 
 import pytest
 
-from core.career import CareerError, CareerStore
+from core.career import TIMEZONE, CareerError, CareerStore
 
 
 @pytest.fixture
@@ -484,3 +485,30 @@ def test_database_is_isolated_and_uses_user_version(tmp_path):
         } <= tables
     finally:
         conn.close()
+
+
+def test_date_fields_accept_datetime_without_time_component(store):
+    store.add_company(name="テスト株式会社")
+    application = store.add_application(
+        company="テスト株式会社",
+        role="エンジニア",
+        status="INTERESTED",
+        es_deadline=datetime(2026, 12, 20, 15, 30, tzinfo=TIMEZONE),
+        occurred_on=datetime(2026, 12, 15, 16, 30, tzinfo=UTC),
+    )
+
+    assert application.es_deadline == "2026-12-20"
+    events = store.list_status_events(application.id)
+    assert events[0].occurred_on == "2026-12-16"
+
+    updated, event = store.change_status(
+        application.id,
+        "APPLIED",
+        occurred_on=datetime(2026, 12, 17, 0, 30, tzinfo=TIMEZONE),
+    )
+    assert updated.applied_on == "2026-12-17"
+    assert event.occurred_on == "2026-12-17"
+
+    deadlines = store.deadlines(today="2026-12-15")
+    assert deadlines[0]["date"] == "2026-12-20"
+    assert deadlines[0]["days_left"] == 5

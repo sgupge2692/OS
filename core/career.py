@@ -160,6 +160,10 @@ def _parse_date(value: str | date | None, field_name: str, *, required: bool) ->
         if required:
             raise CareerError(f"{field_name} は必須です")
         return None
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            value = value.astimezone(TIMEZONE)
+        return value.date().isoformat()
     if isinstance(value, date):
         return value.isoformat()
     try:

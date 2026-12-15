@@ -24,9 +24,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate compose config
+        run: docker compose config --quiet
       - name: Build and test image
         run: docker build --target test -t ryotaos:test .
       - name: Build runtime image
         run: docker build --target runtime -t ryotaos:runtime .
       - name: Smoke test runtime
         run: docker run --rm ryotaos:runtime --help
+      - name: Verify non-root runtime
+        run: test "$(docker run --rm --entrypoint id ryotaos:runtime -u)" = "10001"

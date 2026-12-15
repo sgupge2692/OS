@@ -238,6 +238,14 @@ def _parse_patch(text: str) -> tuple[list[str], int, int]:
     return sorted(files), additions, deletions
 
 
+def _unsafe_patch_path(path: str) -> bool:
+    normalized = path.replace("\\", "/")
+    if "\x00" in normalized or normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+        return True
+    parts = normalized.split("/")
+    return ".." in parts or ".git" in parts
+
+
 def validate_patch(repo: Path, patch_path: str | Path) -> PatchInfo:
     path = Path(patch_path).expanduser().resolve()
     if not path.exists():
@@ -259,6 +267,16 @@ def validate_patch(repo: Path, patch_path: str | Path) -> PatchInfo:
             additions=additions,
             deletions=deletions,
             errors=["unified diff のファイルヘッダーが見つかりません"],
+        )
+    unsafe = [file_name for file_name in files if _unsafe_patch_path(file_name)]
+    if unsafe:
+        return PatchInfo(
+            path=str(path),
+            valid=False,
+            files=files,
+            additions=additions,
+            deletions=deletions,
+            errors=[f"安全でないパスが含まれています: {', '.join(unsafe)}"],
         )
     completed = _run(["git", "apply", "--check", "--", str(path)], cwd=repo)
     errors = []

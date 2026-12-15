@@ -741,9 +741,12 @@ class GuiHandler(BaseHTTPRequestHandler):
 
     def _host_allowed(self) -> bool:
         host = self.headers.get("Host")
-        if not host:
+        if not host or "@" in host:
             return False
-        hostname = urlsplit(f"//{host}").hostname
+        try:
+            hostname = urlsplit(f"//{host}").hostname
+        except ValueError:
+            return False
         return hostname in LOOPBACK_HOSTS
 
     def _handle(self, *, send_body: bool) -> None:
