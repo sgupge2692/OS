@@ -1,6 +1,7 @@
 import json
 
 from core.config import Settings
+from core.fitness import FitnessStore
 from core.skill import SkillContext
 from ryotaos.cli import main
 from skills.registry import build_registry
@@ -277,3 +278,38 @@ def test_fitness_skill_registered_and_runs(tmp_path):
         context=SkillContext(settings=cfg),
     )
     assert listed.outputs["exercises"][0]["name"] == "ベンチプレス"
+
+
+def test_fitness_cli_analytics_and_missing_db(tmp_path, capsys):
+    cfg = settings(tmp_path)
+    assert main(["fitness", "analytics", "--days", "14", "--today", TODAY], settings=cfg) == 0
+    out = capsys.readouterr().out
+    assert "フィットネス記録がありません" in out
+    assert not (cfg.data_root / "fitness.db").exists()
+
+    store = FitnessStore(cfg.data_root / "fitness.db")
+    store.add_exercise(name="ベンチプレス", muscle_group="chest")
+    store.log_set(
+        exercise="ベンチプレス",
+        performed_on=TODAY,
+        weight_kg=60,
+        reps=8,
+        kind="push",
+    )
+    assert (
+        main(
+            ["fitness", "analytics", "--days", "7", "--today", TODAY, "--json"],
+            settings=cfg,
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["available"] is True
+    assert report["totals"]["volume_kg"] == 480.0
+    assert report["by_exercise"][0]["exercise"] == "ベンチプレス"
+
+    assert main(["fitness", "analytics", "--days", "7", "--today", TODAY], settings=cfg) == 0
+    out = capsys.readouterr().out
+    assert "セッション: 1" in out
+    assert "ベンチプレス" in out
+    assert "推定1RMの最高記録" in out

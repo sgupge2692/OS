@@ -65,6 +65,15 @@ def test_route_read_only_intents(tmp_path):
     plan = a.route("筋トレ状況", today=TODAY)
     assert plan.intent == "fitness.status"
 
+    plan = a.route("フィットネス分析 14日", today=TODAY)
+    assert plan.intent == "fitness.analytics"
+    assert plan.skill == "health.fitness"
+    assert plan.read_only is True
+    assert plan.payload == {"action": "analytics", "days": 14, "today": "2026-12-15"}
+
+    plan = a.route("フィットネス分析", today=TODAY)
+    assert plan.payload["days"] == 28
+
     plan = a.route("ベンチプレスの目安", today=TODAY)
     assert plan.intent == "fitness.suggest"
     assert plan.payload == {"action": "suggest", "exercise": "ベンチプレス"}
@@ -181,6 +190,18 @@ def test_route_fitness_and_career_execution(tmp_path):
     result = a.handle("ベンチプレスの目安", today=TODAY)
     assert result.status == "ok"
     assert result.output["outputs"]["suggestion"]["weight_kg"] == 62.5
+
+    result = a.handle("フィットネス分析 7日", today=TODAY)
+    assert result.status == "ok"
+    analytics = result.output["outputs"]
+    assert analytics["available"] is True
+    assert analytics["totals"]["sessions"] == 1
+    assert analytics["by_exercise"][0]["exercise"] == "ベンチプレス"
+    from agents.explain import explain_result
+
+    explained = explain_result(result)
+    assert "セッション: 1" in explained
+    assert "ベンチプレス" in explained
 
     result = a.handle("就活の期限", today=TODAY)
     assert result.status == "ok"

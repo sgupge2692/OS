@@ -10,7 +10,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from core.config import load_settings  # noqa: E402
-from core.fitness import FitnessError, FitnessStore  # noqa: E402
+from core.fitness import FitnessError, FitnessStore, fitness_analytics  # noqa: E402
 from core.skill import SkillContext, SkillResult, skill  # noqa: E402
 
 ACTIONS = (
@@ -23,6 +23,7 @@ ACTIONS = (
     "wellness_log",
     "status",
     "suggest",
+    "analytics",
 )
 
 
@@ -38,7 +39,7 @@ def _store(context: SkillContext) -> FitnessStore:
     capabilities=("health", "fitness", "workout", "body", "progressive_overload"),
     risk_level="low",
     input_schema={
-        "action": "exercise_add/exercise_list/log/sets/body_log/body_list/wellness_log/status/suggest",
+        "action": "exercise_add/exercise_list/log/sets/body_log/body_list/wellness_log/status/suggest/analytics",
         "exercise": "種目名 / 種目ID（log・sets・suggest）",
         "reps": "回数（log）",
         "weight_kg": "重量 kg（log・body_log）",
@@ -59,12 +60,21 @@ def _store(context: SkillContext) -> FitnessStore:
         "wellness": "体調記録",
         "summary": "期間サマリ",
         "suggestion": "漸進的負荷の目安",
+        "analytics": "期間別のトレーニング分析",
     },
 )
 def run(payload: dict, context: SkillContext) -> SkillResult:
     action = payload.get("action")
     if action not in ACTIONS:
         raise FitnessError(f"不正な action です: {action}")
+    if action == "analytics":
+        settings = context.settings or load_settings()
+        report = fitness_analytics(
+            settings.data_root / "fitness.db",
+            days=int(payload.get("days", 28)),
+            today=payload.get("today"),
+        )
+        return SkillResult(outputs=report, warnings=list(report.get("warnings") or []))
     store = _store(context)
 
     if action == "exercise_add":

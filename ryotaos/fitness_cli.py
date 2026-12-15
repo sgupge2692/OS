@@ -7,7 +7,7 @@ import json
 from datetime import date
 
 from core.config import Settings
-from core.fitness import SESSION_KINDS, FitnessStore
+from core.fitness import SESSION_KINDS, FitnessStore, fitness_analytics
 
 
 def add_fitness_parser(sub: argparse._SubParsersAction) -> None:
@@ -83,6 +83,11 @@ def add_fitness_parser(sub: argparse._SubParsersAction) -> None:
     suggest.add_argument("exercise", help="種目名 / 種目ID")
     suggest.add_argument("--json", action="store_true", help="JSON で出力する")
 
+    analytics = fitness_sub.add_parser("analytics", help="期間別のトレーニング分析")
+    analytics.add_argument("--days", type=int, default=28, help="集計日数 (既定: 28)")
+    analytics.add_argument("--today", help="基準日 (既定: 今日)")
+    analytics.add_argument("--json", action="store_true", help="JSON で出力する")
+
 
 def _store(settings: Settings) -> FitnessStore:
     return FitnessStore(settings.data_root / "fitness.db")
@@ -94,7 +99,82 @@ def _fmt_weight(value: float | None, unit: str) -> str:
     return f"{value:g}kg"
 
 
+def _print_analytics(report: dict) -> None:
+    period = report["period"]
+    totals = report["totals"]
+    print(f"期間: {period['start']} 〜 {period['end']}（{period['days']}日）")
+    if not report.get("available"):
+        for warning in report.get("warnings") or []:
+            print(f"注意: {warning}")
+        return
+    print(
+        f"セッション: {totals['sessions']} / セット: {totals['working_sets']} / "
+        f"回数: {totals['reps']} / ボリューム: {totals['volume_kg']:g}kg"
+    )
+    print(
+        f"トレーニング日数: {totals['training_days']} "
+        f"（週あたり {totals['training_days_per_week']:g} 日）"
+    )
+    if totals.get("volume_change_pct") is not None:
+        print(f"ボリューム変化（前期間比）: {totals['volume_change_pct']:+.1f}%")
+    if report.get("by_muscle"):
+        print("部位別:")
+        for item in report["by_muscle"]:
+            print(
+                f"  - {item['muscle_group']}: {item['sets']}セット / "
+                f"{item['volume_kg']:g}kg"
+            )
+    if report.get("by_exercise"):
+        print("種目別:")
+        for item in report["by_exercise"][:5]:
+            best = (
+                f"{item['best_weight_kg']:g}kg"
+                if item.get("best_weight_kg") is not None
+                else "-"
+            )
+            print(
+                f"  - {item['exercise']}: {item['sets']}セット / "
+                f"{item['volume_kg']:g}kg / 最高 {best}"
+            )
+    if report.get("personal_records"):
+        print("推定1RMの最高記録:")
+        for item in report["personal_records"][:5]:
+            print(
+                f"  - {item['exercise']}: {item['weight_kg']:g}kg × {item['reps']}回 "
+                f"（推定 {item['estimated_1rm_kg']:g}kg, {item['performed_on']}）"
+            )
+    body = report.get("body") or {}
+    if body.get("weight_latest_kg") is not None:
+        change = body.get("weight_change_kg")
+        suffix = f"（変化 {change:+.2f}kg）" if change is not None else ""
+        print(f"体重: {body['weight_latest_kg']:g}kg{suffix}")
+    if body.get("body_fat_latest_pct") is not None:
+        change = body.get("body_fat_change_pct")
+        suffix = f"（変化 {change:+.2f}%）" if change is not None else ""
+        print(f"体脂肪率: {body['body_fat_latest_pct']:g}%{suffix}")
+    wellness = report.get("wellness") or {}
+    if wellness.get("avg_sleep_hours") is not None:
+        print(f"平均睡眠時間: {wellness['avg_sleep_hours']:g}時間")
+    if wellness.get("avg_fatigue") is not None:
+        print(f"平均疲労度: {wellness['avg_fatigue']:g}/10")
+    for item in report.get("highlights") or []:
+        print(f"- {item}")
+    for warning in report.get("warnings") or []:
+        print(f"注意: {warning}")
+
+
 def run_fitness(args, settings: Settings) -> int:
+    if args.fitness_command == "analytics":
+        report = fitness_analytics(
+            settings.data_root / "fitness.db",
+            days=args.days,
+            today=args.today,
+        )
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False))
+            return 0
+        _print_analytics(report)
+        return 0
     store = _store(settings)
 
     if args.fitness_command == "exercise":

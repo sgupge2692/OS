@@ -276,3 +276,99 @@ def test_database_is_isolated_and_uses_user_version(tmp_path):
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     finally:
         conn.close()
+
+
+def test_analytics_trends_records_and_readonly(tmp_path):
+    from core.fitness import fitness_analytics
+
+    db = tmp_path / "fitness.db"
+    store = FitnessStore(db)
+    store.add_exercise(name="ベンチプレス", muscle_group="chest")
+    store.add_exercise(name="スクワット", muscle_group="legs")
+    store.log_set(
+        exercise="ベンチプレス",
+        performed_on="2026-11-25",
+        weight_kg=50,
+        reps=8,
+        kind="push",
+    )
+    store.log_set(
+        exercise="ベンチプレス",
+        performed_on="2026-12-10",
+        weight_kg=60,
+        reps=8,
+        kind="push",
+        rpe=8,
+    )
+    store.log_set(
+        exercise="ベンチプレス",
+        performed_on="2026-12-10",
+        weight_kg=40,
+        reps=10,
+        kind="push",
+        is_warmup=True,
+    )
+    store.log_set(
+        exercise="スクワット",
+        performed_on="2026-12-12",
+        weight_kg=100,
+        reps=5,
+        kind="legs",
+        rpe=9.5,
+    )
+    store.log_body(measured_on="2026-12-01", weight_kg=71.0, body_fat_pct=19.0)
+    store.log_body(measured_on="2026-12-12", weight_kg=70.0, body_fat_pct=18.0)
+    store.log_wellness(logged_on="2026-12-10", sleep_hours=7.0, fatigue=5)
+    store.log_wellness(logged_on="2026-12-12", sleep_hours=6.0, fatigue=8)
+
+    before = db.read_bytes()
+    report = fitness_analytics(db, days=14, today="2026-12-14")
+    assert db.read_bytes() == before
+    assert report["available"] is True
+    assert report["period"]["start"] == "2026-12-01"
+    assert report["period"]["previous_start"] == "2026-11-17"
+    assert report["totals"]["sessions"] == 2
+    assert report["totals"]["working_sets"] == 2
+    assert report["totals"]["volume_kg"] == 980.0
+    assert report["totals"]["previous_volume_kg"] == 400.0
+    assert report["totals"]["volume_change_pct"] == 145.0
+    assert report["totals"]["training_days"] == 2
+    assert report["totals"]["training_days_per_week"] == 1.0
+    assert [item["muscle_group"] for item in report["by_muscle"]] == ["legs", "chest"]
+    assert report["by_exercise"][0]["exercise"] == "スクワット"
+
+    records = {item["exercise"]: item for item in report["personal_records"]}
+    assert records["ベンチプレス"]["weight_kg"] == 60
+    assert records["ベンチプレス"]["estimated_1rm_kg"] == 76.0
+    assert records["スクワット"]["weight_kg"] == 100
+
+    assert report["body"]["weight_change_kg"] == -1.0
+    assert report["body"]["body_fat_change_pct"] == -1.0
+    assert report["wellness"]["avg_sleep_hours"] == 6.5
+    assert report["wellness"]["avg_fatigue"] == 6.5
+    assert report["wellness"]["high_fatigue_days"] == 1
+    assert any("疲労度8以上" in warning for warning in report["warnings"])
+    assert any("RPE 9 以上" in warning for warning in report["warnings"])
+    assert any("+145.0%" in item for item in report["highlights"])
+
+    empty = fitness_analytics(tmp_path / "missing.db", days=14, today="2026-12-14")
+    assert empty["available"] is False
+    assert empty["warnings"] == ["フィットネス記録がありません"]
+    assert not (tmp_path / "missing.db").exists()
+
+    with pytest.raises(FitnessError, match="days"):
+        fitness_analytics(db, days=0, today="2026-12-14")
+
+
+def test_readonly_fitness_store_does_not_create_or_modify_db(tmp_path):
+    db = tmp_path / "fitness.db"
+    with pytest.raises(FitnessError, match="見つかりません"):
+        FitnessStore(db, readonly=True)
+    assert not db.exists()
+    writer = FitnessStore(db)
+    summary = writer.summary(days=7, today="2026-12-14")
+    assert summary["sessions"] == 0
+    before = db.read_bytes()
+    readonly = FitnessStore(db, readonly=True)
+    assert readonly.summary(days=7, today="2026-12-14")["warnings"]
+    assert db.read_bytes() == before

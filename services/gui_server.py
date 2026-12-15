@@ -731,6 +731,40 @@ def render_fitness(data: dict) -> str:
         _card("セット", _num(summary.get("sets")), "全期間"),
         _card("種目", _num(summary.get("exercises")), "登録数"),
     ]
+    analytics = data.get("analytics") or {}
+    analytics_totals = analytics.get("totals") or {}
+    change = analytics_totals.get("volume_change_pct")
+    change_label = f"{change:+.1f}%" if change is not None else "-"
+    cards.extend(
+        [
+            _card("28日ボリューム", f"{_num(analytics_totals.get('volume_kg'))} kg", f"前期間比 {change_label}"),
+            _card("28日セッション", _num(analytics_totals.get("sessions")), "トレーニング"),
+            _card(
+                "28日トレーニング日数",
+                _num(analytics_totals.get("training_days")),
+                f"週あたり {_num(analytics_totals.get('training_days_per_week'))} 日",
+            ),
+        ]
+    )
+    highlights = "".join(f"<li>{escape(str(item))}</li>" for item in analytics.get("highlights") or [])
+    if highlights:
+        highlights = f"<ul>{highlights}</ul>"
+    else:
+        highlights = '<p class="empty">分析できる記録がまだありません。</p>'
+    muscle = [
+        [item.get("muscle_group"), _num(item.get("sets")), _num(item.get("volume_kg"))]
+        for item in analytics.get("by_muscle") or []
+    ]
+    records = [
+        [
+            item.get("exercise"),
+            _num(item.get("weight_kg")),
+            _num(item.get("reps")),
+            _num(item.get("estimated_1rm_kg")),
+            item.get("performed_on"),
+        ]
+        for item in analytics.get("personal_records") or []
+    ]
     sets = [
         [
             row.get("performed_on"),
@@ -756,6 +790,11 @@ def render_fitness(data: dict) -> str:
     ]
     content = f"""
 <div class="grid">{''.join(cards)}</div>
+<h2>直近28日の分析</h2>
+<div class="section">{highlights}</div>
+<div class="section">{_table(["部位", "セット", "ボリューム(kg)"], muscle)}</div>
+<h2>推定1RMの最高記録</h2>
+<div class="section">{_table(["種目", "重量(kg)", "レップ", "推定1RM(kg)", "日付"], records)}</div>
 <h2>直近のセット</h2>
 <div class="section">{_table(["日付", "種目", "重量", "レップ", "RPE", "セット"], sets)}</div>
 <h2>身体測定</h2>

@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 SCHEMA_VERSION = 1
 SESSION_KINDS = ("push", "pull", "legs", "upper", "lower", "full", "cardio", "other")
@@ -336,13 +337,25 @@ class WellnessLog:
 
 
 class FitnessStore:
-    def __init__(self, database: str | Path):
+    def __init__(self, database: str | Path, *, readonly: bool = False):
         self.database = Path(database).expanduser()
+        self.readonly = readonly
+        if readonly:
+            if not self.database.exists():
+                raise FitnessError("Fitness DB が見つかりません")
+            return
         self.database.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
             self._migrate(conn)
 
     def _connect(self) -> sqlite3.Connection:
+        if self.readonly:
+            uri = f"file:{quote(str(self.database))}?mode=ro"
+            conn = sqlite3.connect(uri, timeout=10, uri=True)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA foreign_keys=ON")
+            return conn
         conn = sqlite3.connect(str(self.database), timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
@@ -892,6 +905,289 @@ class FitnessStore:
             "warnings": warnings,
         }
 
+    def analytics(self, *, days: int = 28, today: str | date | None = None) -> dict:
+        if days < 1 or days > 365:
+            raise FitnessError("days は 1〜365 で指定してください")
+        today_value = _parse_date(today or _today(), "today", required=True)
+        assert today_value is not None
+        today_date = date.fromisoformat(today_value)
+        since_date = today_date - timedelta(days=days - 1)
+        since = since_date.isoformat()
+        previous_end = since_date - timedelta(days=1)
+        previous_start = previous_end - timedelta(days=days - 1)
+
+        with self._connection() as conn:
+            set_rows = conn.execute(
+                """
+                SELECT ws.*, s.performed_on, e.name AS exercise_name,
+                       e.muscle_group, e.unit
+                FROM workout_sets ws
+                JOIN workout_sessions s ON s.id = ws.session_id
+                JOIN exercises e ON e.id = ws.exercise_id
+                WHERE ws.is_warmup = 0 AND s.performed_on >= ? AND s.performed_on <= ?
+                ORDER BY s.performed_on, ws.created_at, ws.rowid
+                """,
+                (previous_start.isoformat(), today_value),
+            ).fetchall()
+            session_rows = conn.execute(
+                """
+                SELECT * FROM workout_sessions
+                WHERE performed_on >= ? AND performed_on <= ?
+                ORDER BY performed_on, created_at, rowid
+                """,
+                (previous_start.isoformat(), today_value),
+            ).fetchall()
+            all_pr_rows = conn.execute(
+                """
+                SELECT ws.*, s.performed_on, e.name AS exercise_name,
+                       e.muscle_group, e.unit
+                FROM workout_sets ws
+                JOIN workout_sessions s ON s.id = ws.session_id
+                JOIN exercises e ON e.id = ws.exercise_id
+                WHERE ws.is_warmup = 0 AND ws.weight_kg IS NOT NULL
+                ORDER BY s.performed_on, ws.created_at, ws.rowid
+                """
+            ).fetchall()
+            body_rows = conn.execute(
+                """
+                SELECT * FROM body_metrics
+                WHERE measured_on >= ? AND measured_on <= ?
+                ORDER BY measured_on, created_at, rowid
+                """,
+                (since, today_value),
+            ).fetchall()
+            wellness_rows = conn.execute(
+                """
+                SELECT * FROM wellness_logs
+                WHERE logged_on >= ? AND logged_on <= ?
+                ORDER BY logged_on, created_at, rowid
+                """,
+                (since, today_value),
+            ).fetchall()
+
+        sets = [WorkoutSet.from_row(row) for row in set_rows]
+        sessions = [WorkoutSession.from_row(row) for row in session_rows]
+        current_sets = [item for item in sets if item.performed_on >= since]
+        previous_sets = [item for item in sets if item.performed_on < since]
+        current_sessions = [item for item in sessions if item.performed_on >= since]
+        previous_sessions = [item for item in sessions if item.performed_on < since]
+
+        def total_summary(items: list[WorkoutSet]) -> dict:
+            return {
+                "working_sets": len(items),
+                "reps": sum(item.reps for item in items),
+                "volume_kg": round(
+                    sum((item.weight_kg or 0.0) * item.reps for item in items), 1
+                ),
+            }
+
+        current_totals = total_summary(current_sets)
+        previous_totals = total_summary(previous_sets)
+
+        def percent_change(current: float, previous: float) -> float | None:
+            if previous <= 0:
+                return None
+            return round((current - previous) / previous * 100.0, 1)
+
+        training_dates = sorted({item.performed_on for item in current_sessions})
+        training_days = len(training_dates)
+        week_count = max(1, (days + 6) // 7)
+        buckets: list[dict] = []
+        for index in range(week_count):
+            bucket_start = since_date + timedelta(days=index * 7)
+            bucket_end = min(today_date, bucket_start + timedelta(days=6))
+            bucket_sets = [
+                item
+                for item in current_sets
+                if bucket_start.isoformat() <= item.performed_on <= bucket_end.isoformat()
+            ]
+            bucket_sessions = [
+                item
+                for item in current_sessions
+                if bucket_start.isoformat() <= item.performed_on <= bucket_end.isoformat()
+            ]
+            buckets.append(
+                {
+                    "week_start": bucket_start.isoformat(),
+                    "week_end": bucket_end.isoformat(),
+                    "sessions": len({item.id for item in bucket_sessions}),
+                    "working_sets": len(bucket_sets),
+                    "volume_kg": round(
+                        sum((item.weight_kg or 0.0) * item.reps for item in bucket_sets), 1
+                    ),
+                }
+            )
+
+        by_muscle_map: dict[str, dict] = {}
+        by_exercise_map: dict[str, dict] = {}
+        for item in current_sets:
+            muscle = item.muscle_group or "未設定"
+            muscle_entry = by_muscle_map.setdefault(
+                muscle, {"muscle_group": muscle, "sets": 0, "reps": 0, "volume_kg": 0.0}
+            )
+            muscle_entry["sets"] += 1
+            muscle_entry["reps"] += item.reps
+            muscle_entry["volume_kg"] += (item.weight_kg or 0.0) * item.reps
+            exercise_entry = by_exercise_map.setdefault(
+                item.exercise_name,
+                {
+                    "exercise": item.exercise_name,
+                    "muscle_group": item.muscle_group,
+                    "sets": 0,
+                    "reps": 0,
+                    "volume_kg": 0.0,
+                    "best_weight_kg": None,
+                    "estimated_1rm_kg": None,
+                },
+            )
+            exercise_entry["sets"] += 1
+            exercise_entry["reps"] += item.reps
+            exercise_entry["volume_kg"] += (item.weight_kg or 0.0) * item.reps
+            if item.weight_kg is not None:
+                estimated = item.weight_kg * (1 + item.reps / 30.0)
+                if (
+                    exercise_entry["best_weight_kg"] is None
+                    or item.weight_kg > exercise_entry["best_weight_kg"]
+                ):
+                    exercise_entry["best_weight_kg"] = item.weight_kg
+                if (
+                    exercise_entry["estimated_1rm_kg"] is None
+                    or estimated > exercise_entry["estimated_1rm_kg"]
+                ):
+                    exercise_entry["estimated_1rm_kg"] = round(estimated, 1)
+        by_muscle = sorted(
+            by_muscle_map.values(),
+            key=lambda item: (-item["volume_kg"], -item["sets"], item["muscle_group"]),
+        )
+        for item in by_muscle:
+            item["volume_kg"] = round(item["volume_kg"], 1)
+        by_exercise = sorted(
+            by_exercise_map.values(),
+            key=lambda item: (-item["volume_kg"], -item["sets"], item["exercise"]),
+        )[:10]
+        for item in by_exercise:
+            item["volume_kg"] = round(item["volume_kg"], 1)
+
+        pr_map: dict[str, dict] = {}
+        for row in all_pr_rows:
+            item = WorkoutSet.from_row(row)
+            if item.weight_kg is None:
+                continue
+            estimated = round(item.weight_kg * (1 + item.reps / 30.0), 1)
+            current = pr_map.get(item.exercise_name)
+            candidate = {
+                "exercise": item.exercise_name,
+                "muscle_group": item.muscle_group,
+                "weight_kg": item.weight_kg,
+                "reps": item.reps,
+                "estimated_1rm_kg": estimated,
+                "performed_on": item.performed_on,
+            }
+            if current is None or (estimated, item.weight_kg, item.reps) > (
+                current["estimated_1rm_kg"],
+                current["weight_kg"],
+                current["reps"],
+            ):
+                pr_map[item.exercise_name] = candidate
+        personal_records = sorted(
+            pr_map.values(), key=lambda item: (-item["estimated_1rm_kg"], item["exercise"])
+        )
+
+        weights = [row["weight_kg"] for row in body_rows if row["weight_kg"] is not None]
+        fats = [row["body_fat_pct"] for row in body_rows if row["body_fat_pct"] is not None]
+        body = {
+            "entries": len(body_rows),
+            "weight_start_kg": weights[0] if weights else None,
+            "weight_latest_kg": weights[-1] if weights else None,
+            "weight_change_kg": (
+                round(weights[-1] - weights[0], 2) if len(weights) >= 2 else None
+            ),
+            "body_fat_start_pct": fats[0] if fats else None,
+            "body_fat_latest_pct": fats[-1] if fats else None,
+            "body_fat_change_pct": (
+                round(fats[-1] - fats[0], 2) if len(fats) >= 2 else None
+            ),
+        }
+
+        sleeps = [row["sleep_hours"] for row in wellness_rows if row["sleep_hours"] is not None]
+        fatigues = [row["fatigue"] for row in wellness_rows if row["fatigue"] is not None]
+        wellness = {
+            "entries": len(wellness_rows),
+            "avg_sleep_hours": round(sum(sleeps) / len(sleeps), 1) if sleeps else None,
+            "avg_fatigue": round(sum(fatigues) / len(fatigues), 1) if fatigues else None,
+            "latest_fatigue": fatigues[-1] if fatigues else None,
+            "high_fatigue_days": sum(1 for value in fatigues if value >= 8),
+        }
+
+        high_rpe_sets = sum(1 for item in current_sets if item.rpe is not None and item.rpe >= HIGH_RPE)
+        warnings: list[str] = []
+        if not current_sessions:
+            warnings.append("この期間のトレーニング記録がありません")
+        if body["entries"] == 0:
+            warnings.append("この期間の体重・体脂肪の記録がありません")
+        elif body["weight_change_kg"] is None:
+            warnings.append("体重の推移を比較するには2件以上の記録が必要です")
+        if wellness["high_fatigue_days"] > 0:
+            warnings.append("疲労度8以上の記録があります。強度を落とすか休養を優先してください")
+        if high_rpe_sets > 0:
+            warnings.append("RPE 9 以上のセットがあります。回復と休養を優先してください")
+        if training_days >= min(days, 6):
+            warnings.append("トレーニング日数が多めです。休養日を検討してください")
+
+        highlights: list[str] = []
+        volume_change = percent_change(current_totals["volume_kg"], previous_totals["volume_kg"])
+        if volume_change is not None:
+            direction = "増加" if volume_change >= 0 else "減少"
+            highlights.append(f"総ボリュームは前期間比 {volume_change:+.1f}% {direction}")
+        sessions_change = percent_change(
+            float(len(current_sessions)), float(len(previous_sessions))
+        )
+        if sessions_change is not None:
+            highlights.append(f"セッション数は前期間比 {sessions_change:+.1f}%")
+        if personal_records:
+            best = personal_records[0]
+            highlights.append(
+                f"推定1RMの最高記録: {best['exercise']} {best['weight_kg']:g}kg × "
+                f"{best['reps']}回（推定 {best['estimated_1rm_kg']:g}kg）"
+            )
+        if body["weight_change_kg"] is not None:
+            highlights.append(f"体重は期間内で {body['weight_change_kg']:+.2f}kg")
+        if body["body_fat_change_pct"] is not None:
+            highlights.append(f"体脂肪率は期間内で {body['body_fat_change_pct']:+.2f}%")
+        if wellness["avg_sleep_hours"] is not None:
+            highlights.append(f"平均睡眠時間: {wellness['avg_sleep_hours']:g}時間")
+        if wellness["avg_fatigue"] is not None:
+            highlights.append(f"平均疲労度: {wellness['avg_fatigue']:g}/10")
+
+        return {
+            "available": True,
+            "period": {
+                "days": days,
+                "start": since,
+                "end": today_value,
+                "previous_start": previous_start.isoformat(),
+                "previous_end": previous_end.isoformat(),
+            },
+            "totals": {
+                **current_totals,
+                "sessions": len(current_sessions),
+                "training_days": training_days,
+                "training_days_per_week": round(training_days / (days / 7.0), 1),
+                "volume_change_pct": volume_change,
+                "sessions_change_pct": sessions_change,
+                "previous_volume_kg": previous_totals["volume_kg"],
+                "previous_sessions": len(previous_sessions),
+            },
+            "weekly": buckets,
+            "by_muscle": by_muscle,
+            "by_exercise": by_exercise,
+            "personal_records": personal_records,
+            "body": body,
+            "wellness": wellness,
+            "highlights": highlights,
+            "warnings": warnings,
+        }
+
     # -- 漸進的負荷 -------------------------------------------------------
 
     def suggest(self, *, exercise: str) -> dict:
@@ -999,3 +1295,58 @@ class FitnessStore:
             "history": history,
             "warnings": warnings,
         }
+
+
+def fitness_analytics(
+    database: str | Path,
+    *,
+    days: int = 28,
+    today: str | date | None = None,
+) -> dict:
+    if days < 1 or days > 365:
+        raise FitnessError("days は 1〜365 で指定してください")
+    today_value = _parse_date(today or _today(), "today", required=True)
+    assert today_value is not None
+    today_date = date.fromisoformat(today_value)
+    start_date = today_date - timedelta(days=days - 1)
+    path = Path(database).expanduser()
+    if not path.exists():
+        return {
+            "available": False,
+            "period": {"days": days, "start": start_date.isoformat(), "end": today_value},
+            "totals": {
+                "working_sets": 0,
+                "reps": 0,
+                "volume_kg": 0.0,
+                "sessions": 0,
+                "training_days": 0,
+                "training_days_per_week": 0.0,
+                "volume_change_pct": None,
+                "sessions_change_pct": None,
+                "previous_volume_kg": 0.0,
+                "previous_sessions": 0,
+            },
+            "weekly": [],
+            "by_muscle": [],
+            "by_exercise": [],
+            "personal_records": [],
+            "body": {
+                "entries": 0,
+                "weight_start_kg": None,
+                "weight_latest_kg": None,
+                "weight_change_kg": None,
+                "body_fat_start_pct": None,
+                "body_fat_latest_pct": None,
+                "body_fat_change_pct": None,
+            },
+            "wellness": {
+                "entries": 0,
+                "avg_sleep_hours": None,
+                "avg_fatigue": None,
+                "latest_fatigue": None,
+                "high_fatigue_days": 0,
+            },
+            "highlights": [],
+            "warnings": ["フィットネス記録がありません"],
+        }
+    return FitnessStore(path, readonly=True).analytics(days=days, today=today_value)

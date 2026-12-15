@@ -77,6 +77,50 @@ def _fitness_status(outputs: dict) -> list[str]:
     return lines
 
 
+def _fitness_analytics(outputs: dict) -> list[str]:
+    period = outputs.get("period") or {}
+    totals = outputs.get("totals") or {}
+    lines = [
+        f"期間: {period.get('start')} 〜 {period.get('end')}（{_num(period.get('days'))}日）",
+    ]
+    if not outputs.get("available"):
+        lines.extend(f"注意: {warning}" for warning in outputs.get("warnings") or [])
+        return lines
+    change = totals.get("volume_change_pct")
+    change_text = f"（前期間比 {change:+.1f}%）" if change is not None else ""
+    lines.append(
+        f"セッション: {_num(totals.get('sessions'))} / "
+        f"セット: {_num(totals.get('working_sets'))} / "
+        f"ボリューム: {_num(totals.get('volume_kg'))}kg{change_text}"
+    )
+    lines.append(
+        f"トレーニング日数: {_num(totals.get('training_days'))} 日"
+        f"（週あたり {_num(totals.get('training_days_per_week'))} 日）"
+    )
+    for item in (outputs.get("by_muscle") or [])[:5]:
+        lines.append(
+            f"- {item.get('muscle_group')}: {_num(item.get('sets'))} セット / "
+            f"{_num(item.get('volume_kg'))}kg"
+        )
+    for item in (outputs.get("personal_records") or [])[:3]:
+        lines.append(
+            f"最高記録: {item.get('exercise')} {_num(item.get('weight_kg'))}kg × "
+            f"{_num(item.get('reps'))}回（推定1RM {_num(item.get('estimated_1rm_kg'))}kg）"
+        )
+    body = outputs.get("body") or {}
+    if body.get("weight_latest_kg") is not None:
+        change_kg = body.get("weight_change_kg")
+        suffix = f"（変化 {change_kg:+.2f}kg）" if change_kg is not None else ""
+        lines.append(f"体重: {_num(body.get('weight_latest_kg'))}kg{suffix}")
+    wellness = outputs.get("wellness") or {}
+    if wellness.get("avg_sleep_hours") is not None:
+        lines.append(f"平均睡眠時間: {_num(wellness.get('avg_sleep_hours'))} 時間")
+    if wellness.get("avg_fatigue") is not None:
+        lines.append(f"平均疲労度: {_num(wellness.get('avg_fatigue'))}/10")
+    lines.extend(f"- {item}" for item in outputs.get("highlights") or [])
+    return lines
+
+
 def _fitness_suggest(outputs: dict) -> list[str]:
     exercise = (outputs.get("exercise") or {}).get("name") or "種目"
     suggestion = outputs.get("suggestion") or {}
@@ -195,6 +239,8 @@ def explain_result(result: AgentResult) -> str:
         lines = _study_analytics(outputs)
     elif intent == "study.status":
         lines = _study_status(outputs)
+    elif intent == "fitness.analytics":
+        lines = _fitness_analytics(outputs)
     elif intent == "fitness.status":
         lines = _fitness_status(outputs)
     elif intent == "fitness.suggest":
@@ -234,7 +280,7 @@ def explain_result(result: AgentResult) -> str:
     else:
         lines = [result.message]
 
-    if intent not in ("fitness.status", "fitness.suggest", "planning.carry"):
+    if intent not in ("fitness.analytics", "fitness.status", "fitness.suggest", "planning.carry"):
         warnings = (result.output or {}).get("warnings") or []
         lines.extend(f"注意: {warning}" for warning in warnings)
     return "\n".join(lines)

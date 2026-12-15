@@ -247,7 +247,7 @@ python3 -m ryotaos planning review list --kind daily
 - Skill Registry では `university.planning` として利用できる。`replan` と `analytics` は既存 Skill / 分析へ委譲する
 
 ### Fitness System (CLI)
-筋トレの種目・セット、体重・体脂肪率、睡眠・疲労を記録し、種目ごとの漸進的負荷の目安を表示する。`jobs.db` / `study.db` とは分離した `data/fitness.db` に保存する。
+筋トレの種目・セット、体重・体脂肪率、睡眠・疲労を記録し、種目ごとの漸進的負荷の目安と期間別の分析を表示する。`jobs.db` / `study.db` とは分離した `data/fitness.db` に保存する。
 ```bash
 python3 -m ryotaos fitness exercise add ベンチプレス --muscle-group chest
 python3 -m ryotaos fitness exercise list
@@ -258,11 +258,15 @@ python3 -m ryotaos fitness body list
 python3 -m ryotaos fitness wellness log --sleep 7 --fatigue 5
 python3 -m ryotaos fitness status --days 7
 python3 -m ryotaos fitness suggest ベンチプレス
+python3 -m ryotaos fitness analytics --days 28
+python3 -m ryotaos fitness analytics --days 28 --json
 ```
 - 種目、日付ごとのセッション区分（`push` / `pull` / `legs` / `upper` / `lower` / `full` / `cardio` / `other`）、セット、重量、回数、RPE、ウォームアップを記録する
 - `status` は期間別のセッション数、セット数、レップ、ボリューム、部位別、体重・体脂肪率の変化、体調を表示する
 - `suggest` は決定論的な目安を返す。前回 8 回以上なら上半身 +2.5kg / 脚 +5kg、8 回未満なら同じ重量で回数 +1、自重種目は回数 +1、RPE 9 以上は据え置き
 - 高 RPE・疲労度 8 以上・連続 6 日以上は休養を促す警告を出す。提案は医療的助言ではなく、痛みや不調があれば中止する前提
+- `analytics` は前期間とのセッション/ボリューム比較、週別推移、部位別・種目別集計、全期間の推定1RM最高記録（Epley）、体重・体脂肪率の変化、睡眠・疲労平均を返す。ウォームアップは集計から除外する
+- `analytics` は読み取り専用で、DBが無い場合は作成せず「記録がありません」を返す。集計は決定的で外部API・LLMを使わない
 - 外部 API・LLM 不使用。既存記録の上書き・削除はせず追記のみ
 - Skill Registry では `health.fitness` として利用できる
 
@@ -354,6 +358,7 @@ python3 -m ryotaos agent ask "今日のTODO"
 python3 -m ryotaos agent ask "学習状況"
 python3 -m ryotaos agent ask "「数学」を45分勉強した" --execute
 python3 -m ryotaos agent ask "筋トレ状況"
+python3 -m ryotaos agent ask "フィットネス分析 14日"
 python3 -m ryotaos agent ask "ベンチプレスの目安"
 python3 -m ryotaos agent ask "「ベンチプレス」を60kgで8回記録" --execute
 python3 -m ryotaos agent ask "就活の期限"
