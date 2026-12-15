@@ -23,6 +23,7 @@
     python -m ryotaos knowledge export --out ~/vault/inbox
     python -m ryotaos code plan --task "バグ修正" --patch fix.diff
     python -m ryotaos code apply --task "バグ修正" --patch fix.diff
+    python -m ryotaos gui --port 8765
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from ryotaos.agent_cli import add_agent_parser, run_agent
 from ryotaos.career_cli import add_career_parser, run_career
 from ryotaos.coding_cli import add_coding_parser, run_coding
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
+from ryotaos.gui_cli import GuiError, add_gui_parser, run_gui
 from ryotaos.knowledge_cli import add_knowledge_parser, run_knowledge
 from ryotaos.planning_cli import add_planning_parser, run_planning
 from ryotaos.study_cli import add_study_parser, run_study
@@ -112,6 +114,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_agent_parser(sub)
     add_knowledge_parser(sub)
     add_coding_parser(sub)
+    add_gui_parser(sub)
 
     skills = sub.add_parser("skills", help="Skill 一覧")
     skills_sub = skills.add_subparsers(dest="skills_command", required=True)
@@ -346,6 +349,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_knowledge(args, settings)
         if args.command == "code":
             return run_coding(args, settings)
+        if args.command == "gui":
+            return run_gui(args, settings)
     except (
         ConfigError,
         PipelineError,
@@ -354,6 +359,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
         CareerError,
         KnowledgeError,
         CodingError,
+        GuiError,
     ) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2

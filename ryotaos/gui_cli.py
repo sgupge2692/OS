@@ -1,0 +1,65 @@
+"""読み取り専用ローカル GUI の CLI。"""
+
+from __future__ import annotations
+
+import argparse
+
+from core.config import Settings
+from core.gui_data import snapshot
+from services.gui_server import LOOPBACK_HOSTS, create_server
+
+
+class GuiError(Exception):
+    """GUI 起動の検証失敗。"""
+
+
+def add_gui_parser(sub: argparse._SubParsersAction) -> None:
+    gui = sub.add_parser("gui", help="ローカル専用の読み取り専用 GUI を起動する")
+    gui.add_argument("--host", default="127.0.0.1", help="loopback ホスト（既定: 127.0.0.1）")
+    gui.add_argument("--port", type=int, default=8765, help="ポート（既定: 8765 / 0 で自動）")
+    gui.add_argument(
+        "--check",
+        action="store_true",
+        help="サーバーを起動せず、データ読み取りと設定だけ検証する",
+    )
+
+
+def run_gui(args: argparse.Namespace, settings: Settings) -> int:
+    host = args.host.strip()
+    if host not in LOOPBACK_HOSTS:
+        raise GuiError(
+            "GUI は loopback ホストでのみ起動できます "
+            f"（指定: {host} / 許可: {', '.join(sorted(LOOPBACK_HOSTS))}）"
+        )
+    if not 0 <= args.port <= 65535:
+        raise GuiError(f"ポートが不正です: {args.port}")
+
+    if args.check:
+        result = snapshot(settings)
+        errors = list(result["dashboard"].get("errors", []))
+        for name in ("study", "fitness", "career", "knowledge", "planning"):
+            if result[name].get("error"):
+                errors.append(f"{name}: {result[name]['error']}")
+        if errors:
+            raise GuiError("データ読み取りに失敗しました: " + " / ".join(errors))
+        databases = ", ".join(
+            f"{name}={'あり' if info['available'] else '未作成'}"
+            for name, info in result["dashboard"]["databases"].items()
+        )
+        print(f"GUI OK: http://{host}:{args.port} / {databases}")
+        return 0
+
+    try:
+        server = create_server(settings, host, args.port)
+    except OSError as exc:
+        raise GuiError(f"GUI を起動できません: {exc}") from exc
+    actual_host, actual_port = server.server_address[:2]
+    print(f"RyotaOS GUI（読み取り専用）: http://{actual_host}:{actual_port}", flush=True)
+    print("終了するには Ctrl+C を押してください。", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print()
+    finally:
+        server.server_close()
+    return 0

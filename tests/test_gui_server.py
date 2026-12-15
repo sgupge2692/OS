@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import http.client
+import threading
+from urllib.parse import urlencode
+
+import pytest
+
+from core.config import Settings
+from core.knowledge import KnowledgeStore
+from core.study import StudyStore
+from services.gui_server import create_server
+
+
+def settings(tmp_path):
+    return Settings(
+        repo_root=tmp_path,
+        data_root=tmp_path / "data",
+        downloads_dir=tmp_path / "Downloads",
+        courses_file=tmp_path / "courses.json",
+        database=tmp_path / "data" / "jobs.db",
+        log_file=tmp_path / "logs" / "ryotaos.log",
+    )
+
+
+@pytest.fixture
+def server(tmp_path):
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    StudyStore(data_root / "study.db").add_session(
+        studied_on="2026-12-15", course="os", minutes=45, material="教科書"
+    )
+    knowledge = KnowledgeStore(data_root / "knowledge.db")
+    source = knowledge.add_source(
+        title="機械学習の基礎",
+        content="機械学習はデータから学ぶ。深層学習はその一部。",
+        kind="article",
+        tags=["ai"],
+    )
+    knowledge.add_source(
+        title="<script>alert(1)</script>",
+        content="危険なタイトルの確認用。",
+        kind="note",
+    )
+
+    gui = create_server(settings(tmp_path), "127.0.0.1", 0)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield gui, source["id"]
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
+
+
+def request(server, method, path, headers=None):
+    host, port = server.server_address[:2]
+    connection = http.client.HTTPConnection(host, port, timeout=5)
+    try:
+        if method in ("GET", "HEAD"):
+            connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            connection.putheader("Host", headers.get("Host") if headers else f"{host}:{port}")
+            connection.putheader("Accept-Encoding", "identity")
+            connection.endheaders()
+        else:
+            connection.request(method, path, headers=headers or {})
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read().decode("utf-8")
+    finally:
+        connection.close()
+
+
+def test_dashboard_and_pages(server):
+    gui, source_id = server
+    status, headers, body = request(gui, "GET", "/")
+    assert status == 200
+    assert "概要" in body
+    assert "学習時間" in body
+    assert "読み取り専用" in body
+    assert "default-src 'none'" in headers["Content-Security-Policy"]
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Cache-Control"] == "no-store"
+
+    status, _, body = request(gui, "GET", "/study")
+    assert status == 200
+    assert "教科書" in body
+
+    status, _, body = request(gui, "GET", f"/knowledge?{urlencode({'q': '機械学習'})}")
+    assert status == 200
+    assert "機械学習の基礎" in body
+    assert f"/knowledge/source?id={source_id}" in body
+
+    status, _, body = request(gui, "GET", f"/knowledge?{urlencode({'tag': 'ai'})}")
+    assert status == 200
+    assert "機械学習の基礎" in body
+    assert "危険なタイトル" not in body
+
+    status, _, body = request(gui, "GET", f"/knowledge/source?id={source_id}")
+    assert status == 200
+    assert "深層学習" in body
+    assert "機械学習の基礎" in body
+
+    status, _, body = request(gui, "GET", "/fitness")
+    assert status == 200
+    assert "fitness.db" in body
+
+    status, _, body = request(gui, "GET", "/career")
+    assert status == 200
+    assert "career.db" in body
+
+    status, _, body = request(gui, "GET", "/planning")
+    assert status == 200
+    assert "計画" in body
+
+
+def test_html_is_escaped(server):
+    gui, _ = server
+    status, _, body = request(gui, "GET", "/knowledge")
+    assert status == 200
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+    assert "<script>alert(1)</script>" not in body
+
+
+def test_head_and_read_only_methods(server):
+    gui, _ = server
+    status, headers, body = request(gui, "HEAD", "/")
+    assert status == 200
+    assert int(headers["Content-Length"]) > 0
+    assert body == ""
+
+    status, headers, body = request(gui, "POST", "/study")
+    assert status == 405
+    assert headers["Allow"] == "GET, HEAD"
+    assert "読み取り専用" in body
+
+    status, _, _ = request(gui, "DELETE", "/knowledge")
+    assert status == 405
+
+
+def test_host_header_must_be_loopback(server):
+    gui, _ = server
+    status, _, body = request(gui, "GET", "/", headers={"Host": "evil.example"})
+    assert status == 403
+    assert "loopback" in body
+
+
+def test_create_server_rejects_remote_bind(tmp_path):
+    with pytest.raises(ValueError, match="loopback"):
+        create_server(settings(tmp_path), "0.0.0.0", 0)
+
+
+def test_health_not_found_and_bad_source(server):
+    gui, _ = server
+    status, _, body = request(gui, "GET", "/healthz")
+    assert status == 200
+    assert body == "ok\n"
+
+    status, _, body = request(gui, "GET", "/missing")
+    assert status == 404
+    assert "ページが見つかりません" in body
+
+    status, _, _ = request(gui, "GET", "/knowledge/source")
+    assert status == 400
+
+    status, _, _ = request(gui, "GET", "/knowledge/source?id=unknown")
+    assert status == 404
