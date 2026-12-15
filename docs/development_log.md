@@ -338,3 +338,30 @@
 - SQLite integrity と FD 数
 - 復旧待ちジョブの有無
 - データ削除・上書きの有無
+
+### #83 Main Agent × GUI 読み取り専用連携
+
+- 変更: `agents/main_agent.py`, `agents/explain.py`, `core/agent_log.py`, `core/skill_validation.py`, `services/gui_server.py`, `ryotaos/agent_cli.py`, `tests/test_agent_gui.py`, `tests/test_skill.py`
+- 機能: GUI `/assistant` から自然言語で既存 Skill を読み取り実行。意図・Skill・payload・確信度・日本語説明を表示。書き込みはプレビュー表示のみで実行しない。
+- 安全: `readonly_only=True` で書き込みを拒否。Skill 実行前に action・型・長さ・入れ子を検証。実行ログはローカル JSONL に限定し、payload は保存しない。
+- テスト: ruff 成功、pytest 303 passed
+- PR: #84
+- マージ: Squash `566f4f0`
+- 注意: Approval-first Write 実装前のため、書き込み・認証・確認トークンは未実装。書き込みフェーズは別Issueとする。
+
+### #85 Daily Assistant
+
+- 変更: `agents/daily_assistant.py`, `ryotaos/daily_cli.py`, `skills/personal/daily.py`, `services/gui_server.py`, `agents/main_agent.py`, `agents/explain.py`, `tests/test_daily_assistant.py`, `tests/test_agent_gui.py`, `tests/test_main_agent.py`
+- 機能: 今日の学習・復習・試験・課題・就活の期限/面接/TODOを横断し、期限切れ・今日・重要度・見積時間で優先順位を付与。GUI `/daily`、CLI `ryotaos daily`、Main Agent「今日のまとめ」から利用可能。
+- 安全: DB未作成時にDBを作成しない。読み取り前後でDBハッシュ不変。筋トレ予定・開発Issue・目標は未登録として表示し、生成しない。
+- テスト: ruff 成功、pytest 307 passed
+- PR: #86
+- マージ: Squash `f9aa395`
+- 注意: 筋トレ予定・開発Issue・目標の実データ連携は未実装。書き込みは行わない。
+
+### #87 Approval-first GUI Write 設計レビュー
+
+- 変更: `docs/approval_first_gui_write_review.md`, `docs/current_status.md`
+- 内容: 認証・セッション・CSRF・承認トークン・二重実行・TOCTOU・クラッシュ復旧・監査・Docker/loopback・操作レジストリの不足を重大度付きで整理。
+- 結論: Write foundation は実装可能だが、認証方式・書き込み有効化・保持期間・許可操作のユーザー承認前に書き込みを実装しない。
+- テスト: ドキュメントのみ
