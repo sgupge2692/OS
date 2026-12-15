@@ -310,6 +310,22 @@ python3 -m ryotaos agent ask "今日のまとめ"
 - GUI の `/daily` と、Main Agent の `今日のまとめ` から同じサマリを利用できる
 - Skill Registry では `daily.summary` として利用できる
 
+### Smart Notifications (CLI / GUI / Agent)
+学習・就活の期限、試験、面接を横断し、重大度付きの通知候補を読み取り専用で表示する。外部通知・メール送信・既読保存は行わない。
+```bash
+python3 -m ryotaos notify
+python3 -m ryotaos notify --days 7 --limit 20
+python3 -m ryotaos notify --today 2026-12-15 --json
+python3 -m ryotaos agent ask "通知"
+python3 -m ryotaos agent ask "7日以内のアラート"
+```
+- 期限切れは `critical`、当日・3日以内は `high`、7日以内は `medium`、それ以降は `low`
+- 種別（課題・タスク・試験・面接・ES期限・復習）、期限、残り日数、理由、推奨アクションを表示する
+- 学習タスクと課題など同じ内容の重複を1件にまとめる
+- DB が無い場合は作成しない。既存 DB は読み取り専用で開く
+- GUI の `/notifications` で確認できる。外部への通知送信は行わない
+- Skill Registry では `personal.notifications` として利用できる
+
 ### Exam Question Generator (CLI / GUI / Agent)
 ノートと過去問から、出典・解答・解説付きの試験問題をローカル決定論で生成する。外部 API / LLM / DB 書き込みは使わない。
 ```bash
@@ -330,7 +346,7 @@ python3 -m ryotaos agent ask "「OS」の試験問題を作って"
 - Skill Registry では `university.exam` として利用できる
 
 ### Main Agent (CLI)
-既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
+既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・通知候補・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
 ```bash
 python3 -m ryotaos agent intents
 python3 -m ryotaos agent route "今日のTODO"
@@ -348,6 +364,7 @@ python3 -m ryotaos agent ask "今日のTODO" --json
 python3 -m ryotaos agent ask "知識を検索「機械学習」"
 python3 -m ryotaos agent ask "ナレッジ一覧"
 python3 -m ryotaos agent ask "今日のまとめ"
+python3 -m ryotaos agent ask "通知"
 python3 -m ryotaos agent ask "「OS」の試験問題を作って"
 ```
 - 読み取り操作は即時実行し、書き込み操作は `--execute` を付けた場合のみ実行する
@@ -411,7 +428,7 @@ python3 -m ryotaos gui                 # http://127.0.0.1:8765
 python3 -m ryotaos gui --port 8899
 python3 -m ryotaos gui --check         # サーバーを起動せずデータ読み取りだけ検証
 ```
-- ページ: ダッシュボード / 今日 / アシスタント / 試験問題 / 学習 / フィットネス / 就活 / 知識 / 計画
+- ページ: ダッシュボード / 今日 / 通知 / アシスタント / 試験問題 / 学習 / フィットネス / 就活 / 知識 / 計画
 - ダッシュボード: 今日のTODO、学習計画と進捗、Study Analytics、Fitness、Career、講義ジョブ、Watcher状態、RyotaOSバージョン
 - Watcher状態は macOS の launchd を読み取る。Docker / 非 macOS では「確認対象外」と表示する
 - 知識は一覧・全文検索・タグ絞り込み・詳細表示に対応

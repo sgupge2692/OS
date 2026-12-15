@@ -29,6 +29,7 @@ BUILTIN_SKILL_MODULES = (
     "skills.career.career_analytics",
     "skills.knowledge.knowledge_base",
     "skills.personal.daily",
+    "skills.personal.notifications",
 )
 
 

@@ -226,6 +226,20 @@ def _build_daily_summary(match: re.Match[str], text: str, today: date, overrides
     }, [], []
 
 
+def _build_notifications(match: re.Match[str], text: str, today: date, overrides: dict):
+    payload: dict = {
+        "action": "list",
+        "today": _base_date(text, today, overrides).isoformat(),
+    }
+    days = re.search(r"(\d+)\s*日以内", text)
+    if days:
+        payload["days"] = int(days.group(1))
+    limit = re.search(r"(\d+)\s*件", text)
+    if limit:
+        payload["limit"] = int(limit.group(1))
+    return payload, [], []
+
+
 def _build_exam_generate(match: re.Match[str], text: str, today: date, overrides: dict):
     course = overrides.get("course") or _quoted(text)
     if not course:
@@ -682,6 +696,14 @@ RULES: tuple[Rule, ...] = (
         _build_knowledge_stats,
     ),
     _rule(
+        "notifications.list",
+        r"通知|アラート|リマインダー|通知候補",
+        "personal.notifications",
+        True,
+        "期限・面接・試験の通知候補を重大度付きで表示する",
+        _build_notifications,
+    ),
+    _rule(
         "planning.add_task",
         r"(タスク|TODO).*(追加|登録|作成)",
         "university.planning",
@@ -709,6 +731,7 @@ EXAMPLES = (
     "知識を検索「機械学習」",
     "ナレッジ一覧",
     "「OS」の試験問題を作って",
+    "通知",
 )
 
 
