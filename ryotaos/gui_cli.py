@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 from core.config import Settings
 from core.gui_data import snapshot
-from services.gui_server import LOOPBACK_HOSTS, create_server
+from services.gui_server import CONTAINER_BIND_HOSTS, LOOPBACK_HOSTS, create_server
 
 
 class GuiError(Exception):
@@ -22,14 +23,26 @@ def add_gui_parser(sub: argparse._SubParsersAction) -> None:
         action="store_true",
         help="サーバーを起動せず、データ読み取りと設定だけ検証する",
     )
+    gui.add_argument(
+        "--allow-container-bind",
+        action="store_true",
+        help="Docker 用に 0.0.0.0 / :: へ bind する（Host 制限は維持）",
+    )
 
 
 def run_gui(args: argparse.Namespace, settings: Settings) -> int:
     host = args.host.strip()
-    if host not in LOOPBACK_HOSTS:
+    container_bind = args.allow_container_bind and host in CONTAINER_BIND_HOSTS
+    if host not in LOOPBACK_HOSTS and not container_bind:
         raise GuiError(
             "GUI は loopback ホストでのみ起動できます "
             f"（指定: {host} / 許可: {', '.join(sorted(LOOPBACK_HOSTS))}）"
+        )
+    if container_bind:
+        print(
+            "警告: コンテナ用に非 loopback へ bind します。"
+            "公開ポートは 127.0.0.1 に限定し、Host 制限を維持してください。",
+            file=sys.stderr,
         )
     if not 0 <= args.port <= 65535:
         raise GuiError(f"ポートが不正です: {args.port}")
@@ -50,7 +63,12 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
         return 0
 
     try:
-        server = create_server(settings, host, args.port)
+        server = create_server(
+            settings,
+            host,
+            args.port,
+            allow_container_bind=args.allow_container_bind,
+        )
     except OSError as exc:
         raise GuiError(f"GUI を起動できません: {exc}") from exc
     actual_host, actual_port = server.server_address[:2]
