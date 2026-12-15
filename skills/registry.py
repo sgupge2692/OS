@@ -23,6 +23,9 @@ BUILTIN_SKILL_MODULES = (
     "skills.university.study_analytics",
     "skills.university.planning",
     "skills.health.fitness",
+    "skills.career.application_tracker",
+    "skills.career.interview_manager",
+    "skills.career.career_analytics",
 )
 
 

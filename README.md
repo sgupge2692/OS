@@ -266,6 +266,37 @@ python3 -m ryotaos fitness suggest ベンチプレス
 - 外部 API・LLM 不使用。既存記録の上書き・削除はせず追記のみ
 - Skill Registry では `health.fitness` として利用できる
 
+### Career System (CLI)
+就職活動の企業情報、応募、選考ステータスと履歴、ES提出期限、面接日程、質問・逆質問、企業研究メモ、TODO、活動分析を `data/career.db` に保存する。
+```bash
+python3 -m ryotaos career company add テスト株式会社 --industry IT --location 東京 --notes "研究メモ"
+python3 -m ryotaos career company list --query IT
+python3 -m ryotaos career company edit テスト株式会社 --location 大阪
+python3 -m ryotaos career company show テスト株式会社
+python3 -m ryotaos career applications add テスト株式会社 エンジニア --status APPLIED --es-deadline 2026-12-20 --date 2026-12-14
+python3 -m ryotaos career applications list --status INTERVIEW
+python3 -m ryotaos career applications status <APP_ID> INTERVIEW --date 2026-12-15 --note "一次面接へ"
+python3 -m ryotaos career applications history <APP_ID>
+python3 -m ryotaos career applications show <APP_ID>
+python3 -m ryotaos career interview add <APP_ID> --scheduled "2026-12-20 14:00" --round 1次
+python3 -m ryotaos career interview list --upcoming
+python3 -m ryotaos career interview complete <INTERVIEW_ID>
+python3 -m ryotaos career question add <APP_ID> "評価制度は？" --kind reverse --interview <INTERVIEW_ID>
+python3 -m ryotaos career question answer <QUESTION_ID> --answer "面接で確認する"
+python3 -m ryotaos career task add "ESを添削する" --application <APP_ID> --due 2026-12-18 --priority high --minutes 60
+python3 -m ryotaos career deadlines --days 14
+python3 -m ryotaos career summary --days 30
+```
+- 選考ステータスは `INTERESTED` / `APPLIED` / `DOCUMENT_SCREENING` / `APTITUDE_TEST` / `INTERVIEW` / `OFFER` / `REJECTED` / `WITHDRAWN`
+- ステータス変更は `status_events` に履歴として残し、初回登録も履歴化する
+- 企業は正規化名、応募は企業×職種で重複登録を防止する。既存データは削除せず更新のみ
+- 日付は `YYYY-MM-DD`、面接日時は Asia/Tokyo の ISO 8601（`+09:00`）で保存・表示する
+- 面接の質問（`asked`）と逆質問（`reverse`）を回答・状態つきで管理する
+- `deadlines` は ES期限・面接・TODOを期限順に表示し、`summary` はステータス別件数、面接、期限切れ、TODO、停滞応募、警告、推奨アクションを返す
+- TODOは Planning System と揃えた `due_on` / `priority` / `estimated_minutes` を持ち、`--json` で連携可能。DB間の自動書き込みはしない
+- 個人情報はローカルのみ。外部 API への自動送信はしない
+- Skill Registry では `career.applications` / `career.interviews` / `career.analytics` として利用できる
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
