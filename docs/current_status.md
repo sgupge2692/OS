@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-15  
-基準コミット: `01236e6`（#92 Smart Notifications 文書更新後）
+基準コミット: `db0176e`（#95 Knowledge Search 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
