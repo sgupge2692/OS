@@ -134,6 +134,21 @@
 
 ## 2026-12-15
 
+### #70 Docker パッケージング（CLI/GUI）
+
+- 変更: `Dockerfile`, `compose.yaml`, `.dockerignore`, `.github/workflows/ci.yml`, `services/gui_server.py`, `ryotaos/gui_cli.py`
+- 構成: Python 3.12 slim の `runtime` / `test` マルチステージ。git 入り、非 root（uid/gid 10001）。データ・ログ・個人設定は `.dockerignore` で除外
+- Compose: CLI 用 `ryotaos`、GUI 用 `gui` プロファイル。`./data` / `./logs` を bind、`./config` は読み取り専用。UID/GID を環境変数でホストに合わせられる
+- GUI: `--allow-container-bind` を追加。`0.0.0.0` / `::` のみ許可し、通常時は loopback のみ。ホスト公開は `127.0.0.1`、Host 制限は維持
+- CI: Docker test イメージで ruff + pytest、runtime イメージで `--help` を実行
+- テスト: ruff 成功、pytest 284 passed。同一サイズ・同一 mtime のテストファイルが Docker 上で fingerprint 衝突するため、テストデータのサイズを分離
+- 統合スモーク: `docker build --target test` 内で 284 passed、runtime `--help`、`docker compose run --rm ryotaos gui --check`、GUI コンテナの `/` 200 と `/healthz` ok
+- PR: #71
+- マージ: Squash `3d67022`
+- main 検証: ruff 成功、pytest 284 passed
+- 運用影響: なし。既存データは変更せず、コンテナは明示実行時のみ
+- 注意: 講義パイプライン（mlx-whisper / ffmpeg）と `gh` はイメージに含まない。GUI の外部公開は行わない
+
 ### #67 読み取り専用ローカルGUI（学習・フィットネス・就活・知識・計画）
 
 - 変更: `core/gui_data.py`, `services/gui_server.py`, `ryotaos/gui_cli.py`, `ryotaos/cli.py`, GUIテスト
