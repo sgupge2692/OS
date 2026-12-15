@@ -116,6 +116,22 @@
 - 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
 - 注意: 優先度・見積時間が未設定の既存タスクは `normal` / 未設定として扱う。繰越上限を超える期限切れタスクは警告として残る
 
+### #52 Fitness System（記録と漸進的負荷）
+
+- 変更: `core/fitness.py`, `ryotaos/fitness_cli.py`, `skills/health/fitness.py`, `ryotaos/cli.py`, `skills/registry.py`
+- 機能: 種目マスタ、ワークアウト記録（区分・セット・重量・回数・RPE・ウォームアップ）、体重・体脂肪率、睡眠・疲労、期間別サマリ、体重変化、漸進的負荷の目安
+- 漸進的負荷: 前回 8 回以上 → 上半身 +2.5kg / 脚 +5kg、8 回未満 → 同じ重量で回数 +1、自重 → 回数 +1、RPE 9 以上 → 据え置き
+- 安全: 高 RPE・疲労度 8 以上・連続 6 日以上で休養を促す警告。断定・医療的助言はしない
+- DB: `data/fitness.db` を新設（`jobs.db` / `study.db` と分離、`user_version` 1）。追記のみ
+- 出力: `fitness exercise/log/sets/body/wellness/status/suggest`、`health.fitness` Skill
+- テスト: ruff 成功、pytest 220 passed
+- 統合スモーク: 種目追加→セット記録→身体・体調記録→status→suggest。`fitness.db` の `user_version` 1 / integrity ok、`jobs.db` / `study.db` 未作成、`skills specs` が `health.fitness` を返す
+- PR: #53
+- マージ: Squash `fb851e5`
+- main 検証: ruff 成功、pytest 220 passed
+- 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
+- 注意: カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフは未実装
+
 ### #35 SQLite 接続リーク修正
 
 - 背景: Watcher が 8 本処理した時点で `Too many open files`
