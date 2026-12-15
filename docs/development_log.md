@@ -1,6 +1,6 @@
 # RyotaOS 開発履歴
 
-最終更新: 2026-12-14
+最終更新: 2026-12-15
 
 この文書は、Issue ごとの変更・テスト・PR・マージ・運用影響を記録する。
 個人情報、絶対パス、実際の講義ファイル名は記載しない。
@@ -100,6 +100,21 @@
 - 運用影響: なし。読み取り専用のため Watcher / 講義ジョブは再起動不要
 - 注意: 意味理解に基づく苦手判定は行わない。記録不足は警告として表示する
 
+
+### #49 Planning System（日次・週次計画・レビュー）
+
+- 変更: `core/planning.py`, `ryotaos/planning_cli.py`, `skills/university/planning.py`, `core/study.py`, `ryotaos/cli.py`, `skills/registry.py`
+- 機能: 今日/今後7日の TODO、優先度・見積時間、日ごとの学習可能時間、繰越、日次/週次レビュー、明日の候補、推奨アクション
+- 繰越: 翌日以降へ最大 3 件/日・合計 10 件。移動履歴を `task_moves` に保存。計画タスクは `study plan replan` に委譲
+- DB: `study.db` を v2→v3 へ列・テーブル追加のみで移行（`tasks.priority` / `tasks.estimated_minutes` / `planning_capacity` / `planning_reviews` / `task_moves`）
+- 出力: `planning today/week/task/capacity/carry/review`、`university.planning` Skill
+- テスト: ruff 成功、pytest 207 passed
+- 統合スモーク: v3 migration / integrity ok、`planning today/week/carry/review` と `study analytics` の併用、`jobs.db` 未作成
+- PR: #50
+- マージ: Squash `5098ea9`
+- main 検証: ruff 成功、pytest 207 passed
+- 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
+- 注意: 優先度・見積時間が未設定の既存タスクは `normal` / 未設定として扱う。繰越上限を超える期限切れタスクは警告として残る
 
 ### #35 SQLite 接続リーク修正
 

@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
-最終更新: 2026-12-14  
-基準コミット: `ccb6d9b`（#46 までマージ後）
+最終更新: 2026-12-15  
+基準コミット: `5098ea9`（#49 までマージ後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「処理済み講義を使った学習の継続」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析は実装済み。外部カレンダーや意味理解に基づく分析との連携が次の課題である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画は実装済み。外部カレンダーや意味理解に基づく分析との連携が次の課題である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 187 passed |
+| テスト | `pytest` 207 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest）成功 |
 | ブランチ運用 | Issue ごとに `feature/<issue>-<slug>` |
@@ -31,10 +31,11 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/state.py`: SQLite ジョブストア。状態、出力、警告、エラー、試行回数、fingerprint 重複排除。
 - `core/logging.py`: ローテーション付きファイルログ。
 - `core/skill.py` / `core/registry.py`: Skill 契約、登録、一覧、例外の構造化実行。
-- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`。
+- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
+- `core/planning.py` / `ryotaos/planning_cli.py`: 日次/週次 TODO、優先度、見積時間、日別学習可能時間、繰越、日次/週次レビュー。
 
 ### Skills
 
@@ -47,6 +48,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `skills/university/study_planner.py`: 学習計画の Skill。`university.plan` として登録。
 - `skills/university/anki_generator.py`: 要約/ノートから Anki 候補 TSV を生成。`university.anki` として登録。
 - `skills/university/study_analytics.py`: 学習分析 Skill。`university.analytics` として登録。
+- `skills/university/planning.py`: 日次/週次計画とレビューの Skill。`university.planning` として登録。`replan` は `study_planner`、`analytics` は `study_analytics` へ委譲。
 
 ### Services
 
@@ -63,7 +65,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー
 - SQLite 接続の close 回帰テスト
 - 実 ffmpeg を使ったスモーク確認済み（一時ディレクトリ）
 - 実講義データを使ったテスト fixture は持たない（個人情報保護）
@@ -77,6 +79,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | ジョブ | 状態と出力を記録 | 自動リトライ、失敗通知、同時実行制御 |
 | 学習記録 | 学習時間・ページ・タスク・試験日を記録し、期間別に分析 | 可視化、バックアップ自動化 |
 | 学習計画 | 試験日から日別計画・復習日・今日のタスクを生成 | カレンダー連携、遅延の自動再計画、複数教材の同時最適化 |
+| 計画・レビュー | 日次/週次 TODO、優先度、見積時間、繰越、日次/週次レビューを保存 | 習慣、ポモドーロ、月次レビュー、カレンダー連携、GUI |
 | Anki | 要約/ノートから Q/A・cloze 候補を TSV 出力 | AnkiConnect 連携、意味理解に基づく問題生成 |
 | 監視 | ポーリングで安定判定 | fswatch イベント、停止/再開の CLI 状態表示 |
 | Skill 呼び出し | Registry と `skills specs` を実装 | 既存 Skill の移行、Agent からの実行 |
@@ -94,7 +97,6 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### その他
 
-- Planning System（TODO、日次/週次/月次レビュー、習慣、ポモドーロ）
 - Fitness System
 - Career System
 - Knowledge Management（PDF/記事/YouTube 要約、Obsidian、検索）
@@ -124,7 +126,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 5. ジョブの自動リトライと同時実行制御は未実装。
 6. `courses.json` の `Tp` パターンは設定依存。別科目の可能性がある場合は見直しが必要。
 7. Skill Registry は実装済みだが、既存 Skill の移行と Agent からの実行は未完了。
-8. 学習データのスキーマは `user_version` で管理。保存期間・バックアップ方針は未決定。
+8. 学習データのスキーマは `user_version` で管理（現在 v3）。保存期間・バックアップ方針は未決定。
 9. SQLite 接続リークは修正済み。長時間稼働の FD 監視を継続する。
 10. 学習データのバックアップは手動。`study.db` の定期コピー方針を決める必要がある。
 
