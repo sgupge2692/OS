@@ -132,6 +132,21 @@
 - 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
 - 注意: カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフは未実装
 
+### #64 Coding Agent（dry-runオーケストレーション）
+
+- 変更: `agents/coding_agent.py`, `ryotaos/coding_cli.py`, `ryotaos/cli.py`
+- 機能: リポジトリ状態、ブランチ名生成、unified diff検証、テストコマンド推定、plan/apply/status、Issue読み取り
+- CLI: `code plan`（読み取り専用）/ `code apply`（明示時のみ）/ `code status`
+- 安全: シェル実行なし、git許可コマンドのみ、dirty/base不在/ブランチ重複/パッチ不正/テスト失敗で停止。commit/push/PR/merge/force-push/削除は行わない
+- Issue: `gh issue view` の読み取りのみ。gh未導入・未認証時はエラー
+- テスト: ruff 成功、pytest 272 passed
+- 統合スモーク: 一時Gitリポジトリで plan→apply→テスト成功、ブランチ作成・ファイル変更・未commitを確認
+- PR: #65
+- マージ: Squash `9d8fef8`
+- main 検証: ruff 成功、pytest 272 passed
+- 運用影響: なし。リポジトリ操作は明示実行時のみ
+- 注意: コード生成は行わない。`--test` は任意コマンド。テスト失敗時は変更をworktreeに残す。自動commit/push/PRは未実装
+
 ### #61 Knowledge Management（ローカル取り込み・検索・Obsidian書き出し）
 
 - 変更: `core/knowledge.py`, `ryotaos/knowledge_cli.py`, `skills/knowledge/knowledge_base.py`, `ryotaos/cli.py`, `skills/registry.py`, `agents/main_agent.py`
