@@ -42,6 +42,7 @@ from core.knowledge import KnowledgeError
 from core.logging import setup_logging
 from core.state import JobStore
 from core.study import StudyError
+from core.version import __version__
 from ryotaos.agent_cli import add_agent_parser, run_agent
 from ryotaos.career_cli import add_career_parser, run_career
 from ryotaos.coding_cli import add_coding_parser, run_coding
@@ -62,6 +63,7 @@ SUCCESS_STATUSES = ("DONE", "READY")
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ryotaos", description="RyotaOS CLI")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--settings", type=Path, help="設定ファイル (既定: config/settings.json)")
     sub = parser.add_subparsers(dest="command", required=True)
 
