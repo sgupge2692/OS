@@ -406,5 +406,7 @@
 - 機能: 前期間とのセッション/ボリューム比較、週別推移、部位別・種目別集計、全期間の推定1RM最高記録（Epley）、体重・体脂肪率の変化、睡眠・疲労平均、ハイライト・警告を返す。CLI `fitness analytics`、Skill `health.fitness` action `analytics`、Main Agent「フィットネス分析」、GUI `/fitness` の28日分析に対応。
 - 安全: 読み取り専用。DB未作成時は作成せず記録なしを返す。ウォームアップ除外、外部API・LLMなし。推定1RMは目安であり医療的助言ではない。
 - テスト: ruff 成功、pytest 330 passed。前期間比較、PR、readonly、DB未作成、CLI/Skill/Main Agent/GUIを確認。
-- PR: 作成予定
+- PR: #99
+- マージ: Squash `4db17c7`
+- main 検証: ruff 成功、pytest 330 passed
 - 注意: 週別推移は7日バケット。体重・体脂肪は期間内の最初と最後の記録を比較する。
