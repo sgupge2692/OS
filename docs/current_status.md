@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-15  
-基準コミット: `953bb38`（#55 までマージ後）
+基準コミット: `1968fbc`（#58 までマージ後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「処理済み講義を使った学習の継続」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理は実装済み。次は Skill Registry を使った Main Agent の自然言語ルーティングが課題である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティングは実装済み。次は Knowledge Management が課題である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 235 passed |
+| テスト | `pytest` 242 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest）成功 |
 | ブランチ運用 | Issue ごとに `feature/<issue>-<slug>` |
@@ -31,13 +31,17 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/state.py`: SQLite ジョブストア。状態、出力、警告、エラー、試行回数、fingerprint 重複排除。
 - `core/logging.py`: ローテーション付きファイルログ。
 - `core/skill.py` / `core/registry.py`: Skill 契約、登録、一覧、例外の構造化実行。
-- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest`、`career company/applications/interview/question/task/deadlines/summary`。
+- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents`。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
 - `core/planning.py` / `ryotaos/planning_cli.py`: 日次/週次 TODO、優先度、見積時間、日別学習可能時間、繰越、日次/週次レビュー。
 - `core/fitness.py` / `ryotaos/fitness_cli.py`: 種目・セット・体重・体脂肪率・睡眠・疲労の記録と、期間サマリ・漸進的負荷の目安。
 - `core/career.py` / `ryotaos/career_cli.py`: 企業・応募・選考履歴・ES期限・面接・質問・TODO・就活分析。
+
+### Agents
+
+- `agents/main_agent.py`: 自然言語を既存 Skill に振り分ける決定論的ルーター。読み取りは即時実行、書き込みは `--execute` で承認。外部API・LLM不使用。
 
 ### Skills
 
@@ -72,7 +76,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録、就活管理
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録、就活管理、Main Agent ルーティング
 - SQLite 接続の close 回帰テスト
 - 実 ffmpeg を使ったスモーク確認済み（一時ディレクトリ）
 - 実講義データを使ったテスト fixture は持たない（個人情報保護）
@@ -92,6 +96,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | Skill 呼び出し | Registry と `skills specs` を実装 | 既存 Skill の移行、Agent からの実行 |
 | フィットネス | 種目・セット・体重・体脂肪率・睡眠・疲労を記録し、期間サマリと漸進的負荷の目安を表示 | カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフ |
 | 就活 | 企業・応募・選考履歴・ES期限・面接・質問・TODO・期間分析 | ES本文、自己分析、OB/OG、SPI計画、カレンダー連携 |
+| Main Agent | 自然言語を学習・計画・フィットネス・就活の Skill にルーティング。読み取り即時/書き込み承認、スロット確認 | 複数ステップ分解、長期記憶、LLM意図判定、承認UI、GUI |
 | ログ | ファイル出力 | 構造化ログ、個人情報マスキング、ジョブ相関 ID |
 
 ## 5. 未実装
@@ -107,7 +112,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 ### その他
 
 - Knowledge Management（PDF/記事/YouTube 要約、Obsidian、検索）
-- Main Agent（自然言語ルーティング、タスク分解、承認フロー）
+- Main Agent の複数ステップ分解、長期記憶、LLM意図判定
 - Coding Agent（Issue から PR）
 - GUI、Docker、配布
 
@@ -132,11 +137,12 @@ University System の中核パイプラインと常駐監視は実装済みで�
 4. 完了判定はヒューリスティック。処理前の ffprobe 検証で補う。
 5. ジョブの自動リトライと同時実行制御は未実装。
 6. `courses.json` の `Tp` パターンは設定依存。別科目の可能性がある場合は見直しが必要。
-7. Skill Registry は実装済みだが、既存 Skill の移行と Agent からの実行は未完了。
+7. Skill Registry と Main Agent の単一ステップ実行は実装済み。既存 Skill の移行、複数ステップ分解、長期記憶は未完了。
 8. 学習データのスキーマは `user_version` で管理（現在 v3）。保存期間・バックアップ方針は未決定。
 9. SQLite 接続リークは修正済み。長時間稼働の FD 監視を継続する。
 10. 学習データのバックアップは手動。`study.db` の定期コピー方針を決める必要がある。
 11. 就活データは個人情報を含む。`career.db` はローカルのみで、外部送信は行わない。保存期間・バックアップ方針は未決定。
+12. Main Agent の意図判定はキーワードベース。表現によっては未対応・誤判定があり得るため、`agent route` で事前確認できる。削除・外部送信・任意シェル実行は行わない。
 
 ## 8. 更新ルール
 
