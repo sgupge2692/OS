@@ -134,6 +134,21 @@
 
 ## 2026-12-15
 
+### #76 リリースバージョニングと GHCR 公開フロー
+
+- 変更: `core/version.py`, `ryotaos/__init__.py`, `ryotaos/cli.py`, `Dockerfile`, `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `README.md`, `tests/test_release.py`
+- バージョン: `core/version.py` の `__version__`（0.1.0）を唯一の源にし、`pyproject.toml` と Dockerfile の既定値をテストで同期
+- CLI: `ryotaos --version` / `python -m ryotaos --version` を追加
+- Docker: runtime / test に OCI ラベル（title / description / version）を付与。test ステージでリリース設定テストも実行
+- リリース: `v*` タグ時のみ version 検証 → test イメージ実行 → GHCR へ runtime を push。安定版のみ `latest`
+- CI: runtime の `--version` と OCI ラベルを検証。compose 設定と非 root 検証は継続
+- テスト: ruff 成功、pytest 292 passed（+3）。Docker test image 内でも 292 passed
+- 検証: runtime `--version` = `ryotaos 0.1.0`、OCI label = `0.1.0`、compose 実行、タグ一致・不一致、workflow YAML 構文
+- PR: #77
+- マージ: Squash `4e3e43c`
+- main 検証: ruff 成功、pytest 292 passed
+- 運用影響: 実際の GHCR 公開は `v*` タグ push まで発生しない。公開範囲は GitHub Packages 設定、イメージは linux/amd64 のみ
+
 ### #73 直近機能のハードニングとレビュー
 
 - 対象: Career / Knowledge / Coding Agent / GUI / Docker

@@ -219,11 +219,20 @@ SQLite / Files / External Tools
 - `.dockerignore`: 個人データ、ログ、仮想環境、`config/settings.json` を除外
 - GUI: `--allow-container-bind` で `0.0.0.0` / `::` のみ許可。Host 制限・loopback 公開ポートは維持
 - CI: Docker test イメージで ruff + pytest、runtime イメージで `--help` を実行
-- 未実装: レジストリ配布、GUI の書き込み・認証、講義パイプラインのコンテナ対応（mlx-whisper / ffmpeg）
+- 未実装: GUI の書き込み・認証、講義パイプラインのコンテナ対応（mlx-whisper / ffmpeg）
+
+### #76 リリースバージョニングと GHCR 公開フロー（実装済み）
+
+- `core/version.py` を唯一のバージョン源にし、`--version` を追加
+- `pyproject.toml` / Dockerfile の既定値同期をテスト
+- runtime イメージに OCI ラベルを付与
+- `v*` タグ時のみ、version 検証 → test イメージ実行 → GHCR 公開
+- 安定版のみ `latest` を更新。通常 push / PR では公開しない
+- 未実装: GHCR への実公開、マルチアーキテクチャ、GitHub Release、署名
 
 ### 以降
 
-- 配布（レジストリ・バージョニング）と GUI の書き込み・認証。
+- GUI の書き込み・認証、マルチアーキテクチャ配布。
 - 各領域で「記録 → 分析 → 提案」の順に実装する。
 
 ## 5. データ設計の原則
