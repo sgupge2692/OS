@@ -37,6 +37,12 @@ def test_route_read_only_intents(tmp_path):
     cfg = settings(tmp_path)
     a = agent(cfg)
 
+    plan = a.route("今日のまとめ", today=TODAY)
+    assert plan.intent == "daily.summary"
+    assert plan.skill == "daily.summary"
+    assert plan.read_only is True
+    assert plan.payload == {"action": "summary", "today": "2026-12-15"}
+
     plan = a.route("今日のTODO", today=TODAY)
     assert plan.intent == "planning.today"
     assert plan.skill == "university.planning"
@@ -117,6 +123,10 @@ def test_route_write_intents_and_slots(tmp_path):
 def test_handle_executes_read_only_and_confirms_writes(tmp_path):
     cfg = settings(tmp_path)
     a = agent(cfg)
+
+    result = a.handle("今日のまとめ", today=TODAY)
+    assert result.status == "ok"
+    assert result.output["outputs"]["summary"]["date"] == "2026-12-15"
 
     result = a.handle("今日のTODO", today=TODAY)
     assert result.status == "ok"

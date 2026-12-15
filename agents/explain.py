@@ -152,6 +152,12 @@ def explain_result(result: AgentResult) -> str:
         ] or ["面接予定はありません。"]
     elif intent in ("knowledge.search", "knowledge.list"):
         lines = _knowledge_rows(outputs)
+    elif intent == "daily.summary":
+        briefing = outputs.get("briefing")
+        if briefing:
+            lines = [briefing]
+        else:
+            lines = ["今日の横断サマリを取得しました。"]
     elif intent == "planning.carry":
         lines = [f"繰越: {len(outputs.get('moved') or [])} 件"]
         lines.extend(

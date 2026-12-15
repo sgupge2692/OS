@@ -61,6 +61,21 @@ def test_assistant_page_and_examples(gui):
     assert "default-src 'none'" in headers["Content-Security-Policy"]
 
 
+def test_daily_page_and_assistant_summary(gui):
+    server, _ = gui
+    status, _, body = get(server, "/daily")
+    assert status == 200
+    assert "今日の学習" in body
+    assert "優先して確認すること" in body
+    assert "未登録" in body
+
+    status, _, body = get(server, "/assistant?q=%E4%BB%8A%E6%97%A5%E3%81%AE%E3%81%BE%E3%81%A8%E3%82%81")
+    assert status == 200
+    assert "実行済み" in body
+    assert "daily.summary" in body
+    assert "今日の学習" in body
+
+
 def test_assistant_reads_existing_skill(gui):
     server, cfg = gui
     status, _, body = get(server, "/assistant?q=%E5%AD%A6%E7%BF%92%E7%8A%B6%E6%B3%81")

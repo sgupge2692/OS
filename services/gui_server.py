@@ -14,6 +14,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
+from agents.daily_assistant import DailyAssistant
 from agents.explain import explain_result
 from agents.main_agent import EXAMPLES, MainAgent
 from core.config import Settings
@@ -35,6 +36,7 @@ CONTAINER_BIND_HOSTS = {"0.0.0.0", "::"}
 
 NAV = (
     ("/", "概要"),
+    ("/daily", "今日"),
     ("/assistant", "アシスタント"),
     ("/study", "学習"),
     ("/fitness", "フィットネス"),
@@ -1023,6 +1025,97 @@ AGENT_STATUS_TONES = {
 }
 
 
+DAILY_KIND_LABELS = {
+    "task": "タスク",
+    "plan": "計画",
+    "review": "復習",
+    "exam": "試験",
+    "assignment": "課題",
+    "interview": "面接",
+    "career_deadline": "ES期限",
+}
+
+
+def render_daily(settings: Settings) -> str:
+    data = DailyAssistant(settings).build()
+    metrics = data.get("metrics") or {}
+    cards = [
+        _card("優先項目", len(data.get("priority") or []), "期限・重要度で並べ替え"),
+        _card("今日の学習", _num(metrics.get("today_items")), f"予定 {_num(metrics.get('planned_minutes'))} 分"),
+        _card("課題締切", _num(metrics.get("open_assignments")), "7日以内"),
+        _card("試験", _num(metrics.get("upcoming_exams")), "30日以内"),
+        _card("面接", _num(metrics.get("upcoming_interviews")), "予定のみ"),
+    ]
+    priority_rows = [
+        [
+            DAILY_KIND_LABELS.get(item.get("kind"), item.get("kind")),
+            item.get("title"),
+            item.get("due_on") or item.get("date") or "-",
+            "期限切れ" if item.get("overdue") else _days_left(None, item.get("days_left")),
+            _num(item.get("score")),
+        ]
+        for item in data.get("priority") or []
+    ]
+    section_parts = []
+    for section in data.get("sections") or []:
+        if not section.get("available"):
+            section_parts.append(
+                f'<div class="section"><div class="split"><strong>{escape(str(section.get("label")))}</strong>'
+                f'{_badge("未登録", "warn")}</div>'
+                f'<p class="muted">{escape(str(section.get("reason") or "データがありません"))}</p></div>'
+            )
+            continue
+        rows = [
+            [
+                DAILY_KIND_LABELS.get(item.get("kind"), item.get("kind")),
+                item.get("title"),
+                item.get("due_on") or item.get("date") or "-",
+                _num(item.get("estimated_minutes")),
+            ]
+            for item in section.get("items") or []
+        ]
+        section_parts.append(
+            f'<h3>{escape(str(section.get("label")))}</h3>'
+            f'<div class="section">{_table(["種別", "内容", "期限", "見積(分)"], rows)}</div>'
+        )
+    recommendations = "".join(
+        f"<li>{escape(str(item))}</li>" for item in data.get("recommendations") or []
+    )
+    warnings = "".join(
+        f"<li>{escape(str(item))}</li>" for item in data.get("warnings") or []
+    )
+    recommendations_html = (
+        f'<h2>提案</h2><div class="section"><ul class="recommend">{recommendations}</ul></div>'
+        if recommendations
+        else ""
+    )
+    warnings_html = (
+        f'<h2>注意</h2><div class="section"><ul class="recommend">{warnings}</ul></div>'
+        if warnings
+        else ""
+    )
+    daily_query = quote("今日のまとめ", safe="")
+    content = f"""
+<div class="dash-hero">
+  <div>
+    <p class="sub">学習・課題・試験・就活などを横断し、今日の優先事項をまとめています。</p>
+    <div class="metric-inline">
+      <span>基準日 <strong>{escape(str(data.get("date")))}</strong></span>
+      <span>未登録の項目は生成せず、そのまま表示します。</span>
+    </div>
+  </div>
+  <a class="pill" href="/assistant?q={daily_query}">アシスタントで聞く</a>
+</div>
+<div class="grid">{''.join(cards)}</div>
+<h2>優先して確認すること</h2>
+<div class="section">{_table(["種別", "内容", "期限", "残り", "スコア"], priority_rows)}</div>
+{''.join(section_parts)}
+{recommendations_html}
+{warnings_html}
+"""
+    return _page("今日", "/daily", content)
+
+
 def render_assistant(settings: Settings, query: str) -> str:
     query = query.strip()[:500]
     examples = " ".join(
@@ -1122,6 +1215,8 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str]:
         return 204, "text/plain; charset=utf-8", ""
     if path == "/":
         return 200, "text/html; charset=utf-8", render_dashboard(dashboard(settings))
+    if path == "/daily":
+        return 200, "text/html; charset=utf-8", render_daily(settings)
     if path == "/assistant":
         term = (query.get("q") or [""])[0][:500]
         return 200, "text/html; charset=utf-8", render_assistant(settings, term)
