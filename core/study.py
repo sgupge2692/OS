@@ -553,13 +553,25 @@ class TaskMove:
 
 
 class StudyStore:
-    def __init__(self, database: str | Path):
+    def __init__(self, database: str | Path, *, readonly: bool = False):
         self.database = Path(database).expanduser()
+        self.readonly = readonly
+        if readonly:
+            if not self.database.exists():
+                raise StudyError(f"学習DBが見つかりません: {self.database}")
+            return
         self.database.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
             self._migrate(conn)
 
     def _connect(self) -> sqlite3.Connection:
+        if self.readonly:
+            uri = f"{self.database.resolve().as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=10)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA foreign_keys=ON")
+            return conn
         conn = sqlite3.connect(str(self.database), timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")

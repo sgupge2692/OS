@@ -13,7 +13,15 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from core.career import STATUSES as CAREER_STATUSES
 from core.config import Settings
+from core.planning import build_agenda
+from core.state import ACTIVE_STATUSES
+from core.state import STATUSES as JOB_STATUSES
+from core.study import StudyError, StudyStore
+from core.study_analytics import analyze
+from core.version import __version__
+from services.downloads_watcher import watcher_status
 
 TIMEZONE = ZoneInfo("Asia/Tokyo")
 DATABASES = ("study", "fitness", "career", "knowledge")
@@ -26,6 +34,7 @@ def _readonly(path: Path):
         return
     connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA query_only=ON")
     try:
         yield connection
     finally:
@@ -72,16 +81,124 @@ def _availability(settings: Settings) -> dict:
     return result
 
 
+def _study_sections(settings: Settings, day: date) -> dict:
+    path = settings.data_root / "study.db"
+    result = {
+        "available": False,
+        "error": None,
+        "agenda": None,
+        "analytics": None,
+        "plans": [],
+    }
+    if not path.exists():
+        return result
+    result["available"] = True
+    try:
+        store = StudyStore(path, readonly=True)
+        agenda = build_agenda(store, today=day.isoformat(), days=1)
+        analytics = analyze(store, days=7, today=day)
+        plans = []
+        for plan in store.list_plans(active_only=True, limit=20):
+            data = plan.plan
+            total_pages = int(
+                data.get("total_pages") or (plan.end_page - plan.start_page + 1)
+            )
+            current_page = data.get("current_page")
+            progress_pct = None
+            if current_page is not None and total_pages > 0:
+                completed = min(
+                    max(int(current_page) - plan.start_page + 1, 0), total_pages
+                )
+                progress_pct = round(completed / total_pages * 100, 1)
+            plans.append(
+                {
+                    "id": plan.id,
+                    "course": plan.course,
+                    "material": plan.material,
+                    "start_page": plan.start_page,
+                    "end_page": plan.end_page,
+                    "exam_on": plan.exam_on,
+                    "days_left": (date.fromisoformat(plan.exam_on) - day).days,
+                    "current_page": current_page,
+                    "total_pages": total_pages,
+                    "remaining_pages": int(data.get("remaining_pages", 0) or 0),
+                    "scheduled_pages": int(data.get("scheduled_pages", 0) or 0),
+                    "shortfall_pages": int(data.get("shortfall_pages", 0) or 0),
+                    "study_days": int(data.get("study_days", 0) or 0),
+                    "review_days": int(data.get("review_days", 0) or 0),
+                    "progress_pct": progress_pct,
+                }
+            )
+        plans.sort(key=lambda item: (item["exam_on"], item["course"], item["material"] or ""))
+        result.update(agenda=agenda, analytics=analytics, plans=plans)
+    except (StudyError, sqlite3.Error, ValueError) as exc:
+        result["error"] = str(exc)
+    return result
+
+
+def _jobs(settings: Settings) -> dict:
+    path = settings.database
+    result = {
+        "available": False,
+        "error": None,
+        "counts": {status: 0 for status in JOB_STATUSES},
+        "active": 0,
+        "attention": 0,
+        "recent": [],
+    }
+    if not path.exists():
+        return result
+    result["available"] = True
+    try:
+        with _readonly(path) as connection:
+            for row in _rows(
+                connection,
+                "SELECT status, COUNT(*) AS count FROM jobs GROUP BY status",
+            ):
+                if row["status"] in result["counts"]:
+                    result["counts"][row["status"]] = int(row["count"])
+            result["recent"] = [
+                {
+                    "id": row["id"],
+                    "status": row["status"],
+                    "course_id": row["course_id"],
+                    "source_name": Path(row["source_path"]).name,
+                    "updated_at": row["updated_at"],
+                    "attempts": row["attempts"],
+                    "error": row["error"],
+                }
+                for row in _rows(
+                    connection,
+                    """
+                    SELECT id, status, course_id, source_path, updated_at, attempts, error
+                    FROM jobs ORDER BY updated_at DESC, created_at DESC, rowid DESC
+                    LIMIT 6
+                    """,
+                )
+            ]
+    except sqlite3.Error as exc:
+        result["error"] = str(exc)
+    result["active"] = sum(result["counts"][status] for status in ACTIVE_STATUSES)
+    result["attention"] = result["counts"]["FAILED"] + result["counts"]["NEEDS_REVIEW"]
+    return result
+
+
 def dashboard(settings: Settings, *, today: str | None = None) -> dict:
     day = date.fromisoformat(today) if today else date.fromisoformat(_today())
     day_text = day.isoformat()
     start7 = (day - timedelta(days=6)).isoformat()
     end14 = (day + timedelta(days=14)).isoformat()
-    data: dict = {"today": day_text, "databases": _availability(settings), "errors": []}
+    data: dict = {
+        "today": day_text,
+        "version": __version__,
+        "databases": _availability(settings),
+        "errors": [],
+    }
 
     try:
         with _readonly(settings.data_root / "study.db") as study:
             data["study"] = {
+                "available": (settings.data_root / "study.db").exists(),
                 "sessions_7d": _one(
                     study,
                     """
@@ -114,6 +231,7 @@ def dashboard(settings: Settings, *, today: str | None = None) -> dict:
     try:
         with _readonly(settings.data_root / "fitness.db") as fitness:
             data["fitness"] = {
+                "available": (settings.data_root / "fitness.db").exists(),
                 "exercises": _one(fitness, "SELECT COUNT(*) AS count FROM exercises"),
                 "sets_7d": _one(
                     fitness,
@@ -139,6 +257,17 @@ def dashboard(settings: Settings, *, today: str | None = None) -> dict:
                     ORDER BY logged_on DESC, created_at DESC LIMIT 1
                     """,
                 ),
+                "recent_sets": _rows(
+                    fitness,
+                    """
+                    SELECT w.performed_on, e.name AS exercise, s.weight_kg,
+                           s.reps, s.rpe, s.set_index
+                    FROM workout_sets s
+                    JOIN workout_sessions w ON w.id = s.session_id
+                    JOIN exercises e ON e.id = s.exercise_id
+                    ORDER BY w.performed_on DESC, s.created_at DESC LIMIT 6
+                    """,
+                ),
                 "version": _version(fitness),
             }
     except sqlite3.Error as exc:
@@ -148,6 +277,7 @@ def dashboard(settings: Settings, *, today: str | None = None) -> dict:
     try:
         with _readonly(settings.data_root / "career.db") as career:
             data["career"] = {
+                "available": (settings.data_root / "career.db").exists(),
                 "companies": _one(career, "SELECT COUNT(*) AS count FROM companies"),
                 "applications": _one(
                     career,
@@ -183,8 +313,44 @@ def dashboard(settings: Settings, *, today: str | None = None) -> dict:
                     career,
                     "SELECT COUNT(*) AS count FROM career_tasks WHERE status = 'open'",
                 ),
+                "status_counts": [],
+                "upcoming_deadlines": _rows(
+                    career,
+                    """
+                    SELECT a.es_deadline, c.name AS company, a.role, a.status
+                    FROM applications a JOIN companies c ON c.id = a.company_id
+                    WHERE a.es_deadline IS NOT NULL AND a.es_deadline >= ?
+                    ORDER BY a.es_deadline LIMIT 6
+                    """,
+                    (day_text,),
+                ),
+                "upcoming_interviews": _rows(
+                    career,
+                    """
+                    SELECT i.scheduled_at, i.round, i.format,
+                           c.name AS company, a.role
+                    FROM interviews i
+                    JOIN applications a ON a.id = i.application_id
+                    JOIN companies c ON c.id = a.company_id
+                    WHERE i.status = 'scheduled'
+                      AND substr(i.scheduled_at, 1, 10) >= ?
+                    ORDER BY i.scheduled_at LIMIT 6
+                    """,
+                    (day_text,),
+                ),
                 "version": _version(career),
             }
+            counts = {
+                row["status"]: int(row["count"])
+                for row in _rows(
+                    career,
+                    "SELECT status, COUNT(*) AS count FROM applications GROUP BY status",
+                )
+            }
+            data["career"]["status_counts"] = [
+                {"status": status, "count": counts.get(status, 0)}
+                for status in CAREER_STATUSES
+            ]
     except sqlite3.Error as exc:
         data["career"] = {"error": str(exc)}
         data["errors"].append(f"career.db: {exc}")
@@ -192,6 +358,7 @@ def dashboard(settings: Settings, *, today: str | None = None) -> dict:
     try:
         with _readonly(settings.data_root / "knowledge.db") as knowledge:
             data["knowledge"] = {
+                "available": (settings.data_root / "knowledge.db").exists(),
                 "sources": _one(
                     knowledge,
                     """
@@ -321,6 +488,38 @@ def dashboard(settings: Settings, *, today: str | None = None) -> dict:
         data["errors"].append(f"upcoming: {exc}")
     upcoming.sort(key=lambda item: (item["date"], item["time"], item["title"]))
     data["upcoming"] = upcoming[:12]
+
+    study_sections = _study_sections(settings, day)
+    agenda = study_sections.get("agenda") or {}
+    agenda_day = (agenda.get("days") or [{}])[0]
+    data["today_todos"] = {
+        "available": study_sections["available"],
+        "error": study_sections["error"],
+        "items": agenda.get("today_items", []),
+        "planned_minutes": agenda_day.get("planned_minutes", 0),
+        "completed_minutes": agenda_day.get("completed_minutes", 0),
+        "available_minutes": agenda_day.get("available_minutes", 0),
+        "overbooked": agenda_day.get("overbooked", False),
+        "unscheduled_count": len(agenda.get("unscheduled", [])),
+        "warnings": agenda.get("warnings", []),
+    }
+    data["study_analytics"] = (
+        {"available": True, **study_sections["analytics"]}
+        if study_sections.get("analytics")
+        else {"available": False, "error": study_sections["error"]}
+    )
+    data["study_plans"] = {
+        "available": study_sections["available"],
+        "error": study_sections["error"],
+        "items": study_sections.get("plans", []),
+    }
+    if study_sections["error"]:
+        data["errors"].append(f"study dashboard: {study_sections['error']}")
+
+    data["jobs"] = _jobs(settings)
+    if data["jobs"].get("error"):
+        data["errors"].append(f"jobs.db: {data['jobs']['error']}")
+    data["watcher"] = watcher_status(settings)
     return data
 
 

@@ -19,8 +19,11 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
+import sys
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 from core.config import Settings, load_settings
@@ -30,6 +33,79 @@ logger = logging.getLogger("ryotaos.watcher")
 
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".m4v", ".webm"}
 TEMP_SUFFIXES = {".crdownload", ".download", ".part", ".tmp"}
+WATCHER_LABEL = "com.ryotaos.downloads-watcher"
+WATCHER_LOG_NAME = "downloads_watcher.log"
+
+
+def watcher_status(
+    settings: Settings,
+    *,
+    platform: str | None = None,
+    runner: Callable[..., subprocess.CompletedProcess] | None = None,
+) -> dict:
+    """launchd の Watcher 状態を読み取る。状態確認以外の操作はしない。"""
+    platform_value = sys.platform if platform is None else platform
+    log_path = settings.log_file.parent / WATCHER_LOG_NAME
+    result = {
+        "label": WATCHER_LABEL,
+        "supported": platform_value == "darwin",
+        "loaded": False,
+        "state": "確認対象外",
+        "pid": None,
+        "last_exit": None,
+        "detail": "",
+        "log_updated_at": (
+            datetime.fromtimestamp(log_path.stat().st_mtime).isoformat(timespec="minutes")
+            if log_path.exists()
+            else None
+        ),
+    }
+    if platform_value != "darwin":
+        result["detail"] = "macOS launchd 以外では稼働状態を確認できません。"
+        return result
+
+    command = ["launchctl", "print", f"gui/{os.getuid()}/{WATCHER_LABEL}"]
+    run = runner or subprocess.run
+    try:
+        completed = run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        result["state"] = "確認失敗"
+        result["detail"] = str(exc)
+        return result
+
+    if completed.returncode != 0:
+        result["state"] = "未登録"
+        result["detail"] = (completed.stderr or "").strip()[:200]
+        return result
+
+    result["loaded"] = True
+    for line in completed.stdout.splitlines():
+        name, separator, value = line.partition(" = ")
+        if not separator:
+            continue
+        key = name.strip()
+        value = value.strip()
+        if key == "state":
+            result["state"] = value
+        elif key == "pid":
+            try:
+                result["pid"] = int(value)
+            except ValueError:
+                result["pid"] = value
+        elif key == "last exit code":
+            try:
+                result["last_exit"] = int(value)
+            except ValueError:
+                result["last_exit"] = value
+    if result["state"] == "確認対象外":
+        result["state"] = "不明"
+    return result
 
 
 def is_candidate(path: Path) -> bool:

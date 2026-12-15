@@ -78,9 +78,17 @@ def test_dashboard_and_pages(server):
     assert "概要" in body
     assert "学習時間" in body
     assert "読み取り専用" in body
+    assert "1. 今日のTODO" in body
+    assert "3. Study Analytics" in body
+    assert "6. 講義処理ジョブ" in body
+    assert "7. Watcher稼働状態" in body
+    assert "8. RyotaOSバージョン" in body
+    assert "RyotaOS v" in body
     assert "default-src 'none'" in headers["Content-Security-Policy"]
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["Cache-Control"] == "no-store"
+    assert headers["Permissions-Policy"] == "geolocation=(), camera=(), microphone=()"
+    assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
 
     status, _, body = request(gui, "GET", "/study")
     assert status == 200
