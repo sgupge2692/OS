@@ -385,6 +385,23 @@ python3 -m ryotaos gui --check         # サーバーを起動せずデータ読
 - 全データを HTML エスケープし、CSP / nosniff / no-store / frame 拒否を付与
 - 読み取り専用のため、GUI からの登録・更新・削除はできない
 
+### Docker (CLI / GUI)
+CLI と読み取り専用 GUI をコンテナで実行する。個人データはイメージに含めず、ホストの `./data` を bind mount する。
+```bash
+mkdir -p data logs
+docker compose build
+docker compose run --rm ryotaos study status
+docker compose run --rm ryotaos gui --check
+RYOTAOS_UID=$(id -u) RYOTAOS_GID=$(id -g) docker compose --profile gui up gui
+```
+- GUI は `http://127.0.0.1:8765`。ホスト側の公開ポートは既定で `127.0.0.1` のみ
+- `./data` / `./logs` を書き込み可能で mount し、`./config` は読み取り専用で mount する
+- コンテナは非 root（既定 uid/gid 10001）。Linux では `RYOTAOS_UID` / `RYOTAOS_GID` をホストに合わせる
+- GUI はコンテナ内でのみ `0.0.0.0` に bind する（`--allow-container-bind`）。Host ヘッダーは loopback のみ許可し、外部公開しない
+- `docker build --target test .` でイメージ内の ruff + pytest を実行する。CI でも test / runtime イメージをビルドする
+- 講義パイプライン（mlx-whisper / ffmpeg）は Linux コンテナの対象外。`gh` CLI も含めない
+- データ・ログ・`config/settings.json` は `.dockerignore` でイメージから除外する
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
