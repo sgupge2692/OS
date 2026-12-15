@@ -322,7 +322,7 @@ def test_batch_continues_after_unknown(settings):
     good = settings.downloads_dir / "Tp9-2026-3.mp4"
     good.write_bytes(b"video")
     bad = settings.downloads_dir / "謎.mp4"
-    bad.write_bytes(b"video")
+    bad.write_bytes(b"unknown video")
     convert_fn, transcribe_fn, _ = make_fakes()
 
     results = lp.process_batch(

@@ -27,6 +27,7 @@ from core.gui_data import (
 
 LOGGER = logging.getLogger("ryotaos.gui")
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+CONTAINER_BIND_HOSTS = {"0.0.0.0", "::"}
 
 NAV = (
     ("/", "概要"),
@@ -812,8 +813,15 @@ class GuiServerV6(GuiServer):
     address_family = socket.AF_INET6
 
 
-def create_server(settings: Settings, host: str = "127.0.0.1", port: int = 8765) -> GuiServer:
-    if host not in LOOPBACK_HOSTS:
+def create_server(
+    settings: Settings,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    *,
+    allow_container_bind: bool = False,
+) -> GuiServer:
+    container_bind = allow_container_bind and host in CONTAINER_BIND_HOSTS
+    if host not in LOOPBACK_HOSTS and not container_bind:
         raise ValueError(f"loopback ホスト以外では起動できません: {host}")
     if not (0 <= port <= 65535):
         raise ValueError(f"port が不正です: {port}")
@@ -822,8 +830,14 @@ def create_server(settings: Settings, host: str = "127.0.0.1", port: int = 8765)
     return server_class((host, port), handler)
 
 
-def serve(settings: Settings, host: str = "127.0.0.1", port: int = 8765) -> int:
-    server = create_server(settings, host, port)
+def serve(
+    settings: Settings,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    *,
+    allow_container_bind: bool = False,
+) -> int:
+    server = create_server(settings, host, port, allow_container_bind=allow_container_bind)
     actual_host, actual_port = server.server_address[:2]
     print(f"RyotaOS GUI（読み取り専用）: http://{actual_host}:{actual_port}", flush=True)
     print("終了するには Ctrl+C を押してください。", flush=True)

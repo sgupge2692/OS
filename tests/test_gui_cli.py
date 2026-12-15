@@ -47,3 +47,27 @@ def test_gui_rejects_remote_host_and_invalid_port(tmp_path, capsys):
 
     assert main(["gui", "--port", "70000", "--check"], settings=cfg) == 2
     assert "ポートが不正" in capsys.readouterr().err
+
+
+def test_gui_allows_container_bind_only_for_wildcard(tmp_path, capsys):
+    cfg = settings(tmp_path)
+
+    assert (
+        main(
+            ["gui", "--host", "0.0.0.0", "--allow-container-bind", "--check"],
+            settings=cfg,
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "GUI OK" in captured.out
+    assert "警告" in captured.err
+
+    assert (
+        main(
+            ["gui", "--host", "192.168.1.10", "--allow-container-bind", "--check"],
+            settings=cfg,
+        )
+        == 2
+    )
+    assert "loopback" in capsys.readouterr().err

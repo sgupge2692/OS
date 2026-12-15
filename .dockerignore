@@ -1,0 +1,21 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.ruff_cache
+.DS_Store
+
+# 個人データ・ログ・個人設定はイメージに含めない
+data
+logs
+*.log
+config/settings.json
+
+# 実行に不要な文書
+docs
+RyotaOS_MASTER_SPEC.md
+memory
+scripts

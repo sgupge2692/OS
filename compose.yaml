@@ -1,0 +1,46 @@
+name: ryotaos
+
+x-common: &common
+  build:
+    context: .
+    target: runtime
+  image: ryotaos:local
+  init: true
+  user: "${RYOTAOS_UID:-10001}:${RYOTAOS_GID:-10001}"
+  environment:
+    RYOTAOS_DATA_ROOT: /data
+    RYOTAOS_DATABASE: /data/jobs.db
+    RYOTAOS_LOG_FILE: /logs/ryotaos.log
+    RYOTAOS_COURSES_FILE: /app/config/courses.json
+  volumes:
+    - ./data:/data
+    - ./logs:/logs
+    - ./config:/app/config:ro
+
+services:
+  ryotaos:
+    <<: *common
+    command: ["--help"]
+
+  gui:
+    <<: *common
+    profiles: ["gui"]
+    command:
+      - gui
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8765"
+      - --allow-container-bind
+    ports:
+      - "${RYOTAOS_GUI_BIND:-127.0.0.1}:${RYOTAOS_GUI_PORT:-8765}:8765"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

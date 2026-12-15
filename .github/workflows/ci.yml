@@ -19,3 +19,14 @@ jobs:
         run: ruff check .
       - name: Test
         run: pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test image
+        run: docker build --target test -t ryotaos:test .
+      - name: Build runtime image
+        run: docker build --target runtime -t ryotaos:runtime .
+      - name: Smoke test runtime
+        run: docker run --rm ryotaos:runtime --help
