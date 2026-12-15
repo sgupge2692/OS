@@ -190,6 +190,14 @@ SQLite / Files / External Tools
 - 個人データ: ローカルのみ。URL/YouTube の自動取得・外部送信なし
 - 未実装: YouTube/URL 自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UIでの編集
 
+### #92 Smart Notifications（実装済み）
+
+- 入力: 学習タスク、復習、試験、就活ES期限、面接、就活TODO
+- 出力: 重大度・期限・残り日数・理由・推奨アクション付きの通知候補
+- 方式: 読み取り専用。外部通知・メール送信・既読保存は行わない
+- CLI: `notify`、Skill: `personal.notifications`、Main Agent: 「通知」、GUI: `/notifications`
+- 未実装: OS通知・メール配信、既読・スヌーズ、配信履歴
+
 ### #89 Exam Question Generator（実装済み）
 
 - 入力: Markdown ノート、`Q:/A:/解説:` 形式の過去問

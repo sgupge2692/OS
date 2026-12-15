@@ -18,6 +18,7 @@
     python -m ryotaos career deadlines
     python -m ryotaos daily
     python -m ryotaos exam generate operating_system
+    python -m ryotaos notify
     python -m ryotaos agent ask "今日のTODO"
     python -m ryotaos agent ask "「数学」を45分勉強した" --execute
     python -m ryotaos knowledge add --title "メモ" --content "本文" --tag memo
@@ -43,6 +44,7 @@ from core.exam_generator import ExamError
 from core.fitness import FitnessError
 from core.knowledge import KnowledgeError
 from core.logging import setup_logging
+from core.notifications import NotificationError
 from core.state import JobStore
 from core.study import StudyError
 from core.version import __version__
@@ -54,6 +56,7 @@ from ryotaos.exam_cli import add_exam_parser, run_exam
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
 from ryotaos.gui_cli import GuiError, add_gui_parser, run_gui
 from ryotaos.knowledge_cli import add_knowledge_parser, run_knowledge
+from ryotaos.notify_cli import add_notify_parser, run_notify
 from ryotaos.planning_cli import add_planning_parser, run_planning
 from ryotaos.study_cli import add_study_parser, run_study
 from services.lecture_pipeline import (
@@ -121,6 +124,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_agent_parser(sub)
     add_daily_parser(sub)
     add_exam_parser(sub)
+    add_notify_parser(sub)
     add_knowledge_parser(sub)
     add_coding_parser(sub)
     add_gui_parser(sub)
@@ -358,6 +362,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_daily(args, settings)
         if args.command == "exam":
             return run_exam(args, settings)
+        if args.command == "notify":
+            return run_notify(args, settings)
         if args.command == "knowledge":
             return run_knowledge(args, settings)
         if args.command == "code":
@@ -373,6 +379,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
         KnowledgeError,
         CodingError,
         ExamError,
+        NotificationError,
         GuiError,
     ) as e:
         print(f"エラー: {e}", file=sys.stderr)

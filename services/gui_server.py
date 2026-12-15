@@ -36,6 +36,7 @@ from core.gui_data import (
     planning_page,
     study_page,
 )
+from core.notifications import NotificationEngine
 from skills.registry import build_registry
 
 LOGGER = logging.getLogger("ryotaos.gui")
@@ -45,6 +46,7 @@ CONTAINER_BIND_HOSTS = {"0.0.0.0", "::"}
 NAV = (
     ("/", "概要"),
     ("/daily", "今日"),
+    ("/notifications", "通知"),
     ("/assistant", "アシスタント"),
     ("/exam", "試験問題"),
     ("/study", "学習"),
@@ -1125,6 +1127,55 @@ def render_daily(settings: Settings) -> str:
     return _page("今日", "/daily", content)
 
 
+def render_notifications(settings: Settings) -> str:
+    data = NotificationEngine(settings).build()
+    counts = data.get("counts") or {}
+    severity = counts.get("by_severity") or {}
+    cards = [
+        _card("通知候補", _num(counts.get("total")), f"{data.get('horizon_days')}日以内"),
+        _card("緊急", _num(severity.get("critical")), "期限切れ"),
+        _card("高", _num(severity.get("high")), "今日〜3日以内"),
+        _card("中", _num(severity.get("medium")), "7日以内"),
+    ]
+    tones = {"critical": "danger", "high": "warn", "medium": "warn", "low": ""}
+    rows = [
+        [
+            _badge(alert.get("severity_label"), tones.get(alert.get("severity"), "")),
+            alert.get("kind_label"),
+            alert.get("title"),
+            alert.get("due_on"),
+            alert.get("reason"),
+            alert.get("action"),
+        ]
+        for alert in data.get("alerts") or []
+    ]
+    warnings = "".join(
+        f"<li>{escape(str(warning))}</li>" for warning in data.get("warnings") or []
+    )
+    warnings_html = (
+        f'<h2>注意</h2><div class="section"><ul class="recommend">{warnings}</ul></div>'
+        if warnings
+        else ""
+    )
+    content = f"""
+<div class="dash-hero">
+  <div>
+    <p class="sub">学習・就活の期限、試験、面接を横断し、重大度順に通知候補を並べています。</p>
+    <div class="metric-inline">
+      <span>基準日 <strong>{escape(str(data.get('date')))}</strong></span>
+      <span>読み取り専用・保存なし</span>
+    </div>
+  </div>
+  <a class="pill" href="/daily">今日のまとめ</a>
+</div>
+<div class="grid">{''.join(cards)}</div>
+<h2>通知候補</h2>
+<div class="section">{_table(["重大度", "種別", "内容", "期限", "理由", "アクション"], rows)}</div>
+{warnings_html}
+"""
+    return _page("通知", "/notifications", content)
+
+
 def render_assistant(settings: Settings, query: str) -> str:
     query = query.strip()[:500]
     examples = " ".join(
@@ -1341,6 +1392,8 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str]:
         return 200, "text/html; charset=utf-8", render_dashboard(dashboard(settings))
     if path == "/daily":
         return 200, "text/html; charset=utf-8", render_daily(settings)
+    if path == "/notifications":
+        return 200, "text/html; charset=utf-8", render_notifications(settings)
     if path == "/assistant":
         term = (query.get("q") or [""])[0][:500]
         return 200, "text/html; charset=utf-8", render_assistant(settings, term)

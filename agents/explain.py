@@ -113,6 +113,30 @@ def _knowledge_rows(outputs: dict) -> list[str]:
     return lines
 
 
+def _notifications(outputs: dict) -> list[str]:
+    data = outputs.get("notifications") or {}
+    counts = data.get("counts") or {}
+    severity = counts.get("by_severity") or {}
+    lines = [
+        f"通知候補 {data.get('date')}（{data.get('horizon_days')}日以内）: "
+        f"{counts.get('total', 0)} 件",
+        f"緊急 {severity.get('critical', 0)} / 高 {severity.get('high', 0)} / "
+        f"中 {severity.get('medium', 0)} / 低 {severity.get('low', 0)}",
+    ]
+    alerts = data.get("alerts") or []
+    if not alerts:
+        lines.append("期限の近い通知候補はありません。")
+    for alert in alerts[:8]:
+        due = alert.get("due_on") or "期限なし"
+        lines.append(
+            f"[{alert.get('severity_label')}] {alert.get('kind_label')}: "
+            f"{alert.get('title')} / {due}（{alert.get('reason')}）"
+        )
+    if len(alerts) > 8:
+        lines.append(f"ほか {len(alerts) - 8} 件。`notify` で全文を表示できます。")
+    return lines
+
+
 def _exam_generate(outputs: dict) -> list[str]:
     exam = outputs.get("exam") or {}
     questions = exam.get("questions") or []
@@ -181,6 +205,8 @@ def explain_result(result: AgentResult) -> str:
             lines = ["今日の横断サマリを取得しました。"]
     elif intent == "exam.generate":
         lines = _exam_generate(outputs)
+    elif intent == "notifications.list":
+        lines = _notifications(outputs)
     elif intent == "planning.carry":
         lines = [f"繰越: {len(outputs.get('moved') or [])} 件"]
         lines.extend(
