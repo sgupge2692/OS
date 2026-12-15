@@ -190,9 +190,20 @@ SQLite / Files / External Tools
 - 個人データ: ローカルのみ。URL/YouTube の自動取得・外部送信なし
 - 未実装: YouTube/URL 自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UI
 
+### #64 Coding Agent（dry-runオーケストレーション、実装済み）
+
+- 入力: タスク文字列/ファイル、GitHub Issue（任意）、unified diff、テストコマンド、base ブランチ
+- 出力: リポジトリ状態、ブランチ名、パッチ検証、テスト計画、手順、警告、次のコマンド
+- CLI: `code plan`（読み取り専用）/ `code apply`（明示実行）/ `code status`
+- `apply`: クリーンな worktree でブランチ作成 → パッチ適用 → テスト実行。commit/push/PR/merge は行わない
+- 安全: シェル実行なし、git の許可コマンドのみ、dirty/base不在/ブランチ重複/パッチ不正/テスト失敗で停止
+- Issue: `gh issue view` による読み取りのみ。gh 未導入・未認証時はエラー
+- コード生成: 行わない。パッチはユーザー提供の unified diff
+- 未実装: LLMコード生成、自動commit/push/PR、複数パッチ、レビュー、GUI
+
 ### 以降
 
-- Coding Agent、GUI/Docker。
+- GUI/Docker。
 - 各領域で「記録 → 分析 → 提案」の順に実装する。
 
 ## 5. データ設計の原則

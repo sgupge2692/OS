@@ -21,6 +21,8 @@
     python -m ryotaos knowledge add --title "メモ" --content "本文" --tag memo
     python -m ryotaos knowledge search 機械学習
     python -m ryotaos knowledge export --out ~/vault/inbox
+    python -m ryotaos code plan --task "バグ修正" --patch fix.diff
+    python -m ryotaos code apply --task "バグ修正" --patch fix.diff
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from agents.coding_agent import CodingError
 from core.career import CareerError
 from core.config import ConfigError, Settings, load_settings
 from core.fitness import FitnessError
@@ -40,6 +43,7 @@ from core.state import JobStore
 from core.study import StudyError
 from ryotaos.agent_cli import add_agent_parser, run_agent
 from ryotaos.career_cli import add_career_parser, run_career
+from ryotaos.coding_cli import add_coding_parser, run_coding
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
 from ryotaos.knowledge_cli import add_knowledge_parser, run_knowledge
 from ryotaos.planning_cli import add_planning_parser, run_planning
@@ -107,6 +111,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     add_agent_parser(sub)
     add_knowledge_parser(sub)
+    add_coding_parser(sub)
 
     skills = sub.add_parser("skills", help="Skill 一覧")
     skills_sub = skills.add_subparsers(dest="skills_command", required=True)
@@ -339,7 +344,17 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_agent(args, settings)
         if args.command == "knowledge":
             return run_knowledge(args, settings)
-    except (ConfigError, PipelineError, StudyError, FitnessError, CareerError, KnowledgeError) as e:
+        if args.command == "code":
+            return run_coding(args, settings)
+    except (
+        ConfigError,
+        PipelineError,
+        StudyError,
+        FitnessError,
+        CareerError,
+        KnowledgeError,
+        CodingError,
+    ) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2
 
