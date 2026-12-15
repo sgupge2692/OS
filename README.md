@@ -297,6 +297,32 @@ python3 -m ryotaos career summary --days 30
 - 個人情報はローカルのみ。外部 API への自動送信はしない
 - Skill Registry では `career.applications` / `career.interviews` / `career.analytics` として利用できる
 
+### Main Agent (CLI)
+既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
+```bash
+python3 -m ryotaos agent intents
+python3 -m ryotaos agent route "今日のTODO"
+python3 -m ryotaos agent ask "今日のTODO"
+python3 -m ryotaos agent ask "学習状況"
+python3 -m ryotaos agent ask "「数学」を45分勉強した" --execute
+python3 -m ryotaos agent ask "筋トレ状況"
+python3 -m ryotaos agent ask "ベンチプレスの目安"
+python3 -m ryotaos agent ask "「ベンチプレス」を60kgで8回記録" --execute
+python3 -m ryotaos agent ask "就活の期限"
+python3 -m ryotaos agent ask "就活の状況"
+python3 -m ryotaos agent ask "面接予定"
+python3 -m ryotaos agent ask "就活TODOを「ESを添削する」で追加" --execute
+python3 -m ryotaos agent ask "今日のTODO" --json
+```
+- 読み取り操作は即時実行し、書き込み操作は `--execute` を付けた場合のみ実行する
+- 必須情報が不足する場合は実行せず、確認質問を返す（例: 科目名、学習時間、種目、回数）
+- 意図を特定できない場合は対応例を返す
+- `agent route` は実行計画（意図・Skill・payload）だけを表示する
+- `agent intents` で対応する意図・Skill・読み取り/書き込みを確認できる
+- 日付は `今日` / `明日` / `12/20` / `2026-12-20` などに対応し、`--today` で基準日を固定できる
+- 個人情報はローカルのみ。外部送信・削除・任意シェル実行は行わない
+- 現時点では単一ステップのルーティングのみ。複数ステップのタスク分解は未実装
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv

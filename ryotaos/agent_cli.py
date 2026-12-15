@@ -1,0 +1,131 @@
+"""Main Agent の CLI。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import date
+
+from agents.main_agent import EXAMPLES, RULES, AgentResult, MainAgent, RoutePlan
+from core.config import Settings
+from skills.registry import build_registry
+
+
+def _add_common_options(parser: argparse.ArgumentParser, *, execute: bool) -> None:
+    parser.add_argument("text", help="自然言語の指示")
+    if execute:
+        parser.add_argument("--execute", action="store_true", help="書き込み操作を実行する")
+    parser.add_argument("--today", help="基準日 YYYY-MM-DD")
+    parser.add_argument("--date", help="記録日・期限 YYYY-MM-DD")
+    parser.add_argument("--course", help="科目名")
+    parser.add_argument("--exercise", help="種目名")
+    parser.add_argument("--title", help="タスク・TODO内容")
+    parser.add_argument("--application", help="応募ID")
+    parser.add_argument("--company", help="企業名")
+    parser.add_argument("--minutes", type=int, help="学習時間（分）")
+    parser.add_argument("--reps", type=int, help="回数")
+    parser.add_argument("--weight", type=float, help="重量 kg")
+    parser.add_argument("--json", action="store_true", help="JSON で出力する")
+
+
+def add_agent_parser(sub: argparse._SubParsersAction) -> None:
+    agent = sub.add_parser("agent", help="Main Agent（自然言語ルーティング）")
+    agent_sub = agent.add_subparsers(dest="agent_command", required=True)
+
+    ask = agent_sub.add_parser("ask", help="自然言語で問い合わせる")
+    _add_common_options(ask, execute=True)
+
+    route = agent_sub.add_parser("route", help="実行計画だけを表示する")
+    _add_common_options(route, execute=False)
+
+    intents = agent_sub.add_parser("intents", help="対応する意図の一覧")
+    intents.add_argument("--json", action="store_true", help="JSON で出力する")
+
+
+def _overrides(args: argparse.Namespace) -> dict:
+    values = {
+        "date": args.date,
+        "course": args.course,
+        "exercise": args.exercise,
+        "title": args.title,
+        "application": args.application,
+        "company": args.company,
+        "minutes": args.minutes,
+        "reps": args.reps,
+        "weight": args.weight,
+    }
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def _print_plan(plan: RoutePlan) -> None:
+    if plan.intent is None:
+        print("意図: 不明")
+        print("例: " + " / ".join(EXAMPLES[:6]))
+        return
+    kind = "読み取り" if plan.read_only else "書き込み"
+    print(f"意図: {plan.intent}")
+    print(f"Skill: {plan.skill} ({kind})")
+    print(f"説明: {plan.description}")
+    print(f"Payload: {json.dumps(plan.payload, ensure_ascii=False)}")
+    for question in plan.questions:
+        print(f"確認: {question}")
+
+
+def _print_result(result: AgentResult) -> None:
+    if result.status == "ok":
+        print(result.message)
+        output = result.output or {}
+        warnings = output.get("warnings") or []
+        for warning in warnings:
+            print(f"警告: {warning}")
+        print(json.dumps(output.get("outputs", {}), ensure_ascii=False, indent=2))
+        return
+    print(result.message)
+    for question in result.plan.questions:
+        print(f"確認: {question}")
+    if result.status == "needs_confirmation":
+        print(f"対象: {result.plan.skill} / {json.dumps(result.plan.payload, ensure_ascii=False)}")
+
+
+def run_agent(args: argparse.Namespace, settings: Settings) -> int:
+    if args.agent_command == "intents":
+        if args.json:
+            print(
+                json.dumps(
+                    [
+                        {
+                            "intent": rule.intent,
+                            "skill": rule.skill,
+                            "read_only": rule.read_only,
+                            "description": rule.description,
+                        }
+                        for rule in RULES
+                    ],
+                    ensure_ascii=False,
+                )
+            )
+            return 0
+        print(f"{'INTENT':24} {'SKILL':24} {'TYPE':6} DESCRIPTION")
+        for rule in RULES:
+            kind = "read" if rule.read_only else "write"
+            print(f"{rule.intent:24} {rule.skill:24} {kind:6} {rule.description}")
+        return 0
+
+    today = date.fromisoformat(args.today) if args.today else None
+    overrides = _overrides(args)
+    agent = MainAgent(build_registry(), settings)
+
+    if args.agent_command == "route":
+        plan = agent.route(args.text, today=today, overrides=overrides)
+        if args.json:
+            print(json.dumps(plan.to_dict(), ensure_ascii=False))
+        else:
+            _print_plan(plan)
+        return 0
+
+    result = agent.handle(args.text, execute=args.execute, today=today, overrides=overrides)
+    if args.json:
+        print(json.dumps(result.to_dict(), ensure_ascii=False))
+    else:
+        _print_result(result)
+    return 2 if result.status == "error" else 0

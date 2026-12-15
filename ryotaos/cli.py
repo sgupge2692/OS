@@ -16,6 +16,8 @@
     python -m ryotaos fitness suggest ベンチプレス
     python -m ryotaos career applications list
     python -m ryotaos career deadlines
+    python -m ryotaos agent ask "今日のTODO"
+    python -m ryotaos agent ask "「数学」を45分勉強した" --execute
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from core.fitness import FitnessError
 from core.logging import setup_logging
 from core.state import JobStore
 from core.study import StudyError
+from ryotaos.agent_cli import add_agent_parser, run_agent
 from ryotaos.career_cli import add_career_parser, run_career
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
 from ryotaos.planning_cli import add_planning_parser, run_planning
@@ -96,6 +99,8 @@ def _build_parser() -> argparse.ArgumentParser:
     watcher_sub.add_parser("stop", help="launchd から解除する")
     watcher_sub.add_parser("status", help="launchd の状態を表示する")
     watcher_sub.add_parser("logs", help="監視ログを追う")
+
+    add_agent_parser(sub)
 
     skills = sub.add_parser("skills", help="Skill 一覧")
     skills_sub = skills.add_subparsers(dest="skills_command", required=True)
@@ -324,6 +329,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_fitness(args, settings)
         if args.command == "career":
             return run_career(args, settings)
+        if args.command == "agent":
+            return run_agent(args, settings)
     except (ConfigError, PipelineError, StudyError, FitnessError, CareerError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2
