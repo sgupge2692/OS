@@ -230,9 +230,26 @@ SQLite / Files / External Tools
 - 安定版のみ `latest` を更新。通常 push / PR では公開しない
 - 未実装: GHCR への実公開、マルチアーキテクチャ、GitHub Release、署名
 
+### #79 読み取り専用ダッシュボード（実装済み）
+
+- `/` に今日のTODO、学習計画と進捗、Study Analytics、Fitness、Career、講義ジョブ、Watcher状態、version を集約
+- `StudyStore(readonly=True)` と既存 `build_agenda` / `study_analytics.analyze` を再利用
+- `jobs.db` は読み取り専用SQLで集計。WatcherはmacOS launchdを読み取り、非対応環境は明示
+- 日本語UI、レスポンシブCSS、loopback/Host制限を維持。認証変更なし
+- テスト: pytest 297 passed、Docker test image 297 passed、compose GUI表示確認
+
+### #81 Approval-first GUI Write 設計（設計済み）
+
+- `docs/approval_first_gui_write.md` に入力 → プレビュー → 承認 → 実行 → 結果確認を定義
+- 操作allowlist、Low/Medium/Highのリスク分類、操作状態 machine、承認トークン、監査ログ、二重実行防止
+- CSRF、Origin/Referer、Host制限、loopback限定、個人データ外部送信なし
+- 書き込み有効化・認証変更・破壊的操作・初回リリース公開はユーザー承認必須
+- 実装は未着手。次フェーズは操作レコードと状態機械（書き込み無効）を別Issueで実装
+
 ### 以降
 
-- GUI の書き込み・認証、マルチアーキテクチャ配布。
+- GUI Write の実装判断（認証方式の承認が必要）、マルチアーキテクチャ配布。
+- Main Agent との自然言語連携を GUI Write 完了後の次候補としてIssue化する。
 - 各領域で「記録 → 分析 → 提案」の順に実装する。
 
 ## 5. データ設計の原則

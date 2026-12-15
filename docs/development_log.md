@@ -134,6 +134,29 @@
 
 ## 2026-12-15
 
+### #79 読み取り専用ダッシュボード
+
+- 変更: `core/gui_data.py`, `core/study.py`, `services/gui_server.py`, `services/downloads_watcher.py`, `README.md`, tests
+- GUI: `/` に今日のTODO、学習計画と進捗、Study Analytics、Fitness、Career、講義ジョブ、Watcher状態、version を追加
+- 再利用: `core.planning.build_agenda` / `core.study_analytics.analyze` / `StudyStore(readonly=True)`
+- 安全: SQLite `mode=ro` + `query_only`、DB未作成時に非作成、jobs.dbのsourceはbasenameのみ、loopback/Host制限を維持
+- Watcher: macOS launchd の state/pid/last exit を読み取り。非macOS/Dockerは「確認対象外」
+- テスト: ruff 成功、pytest 297 passed（+5）。DBハッシュ不変、readonly書き込み拒否、Watcher解析を追加
+- Docker: test image 297 passed、compose GUI の8セクション/version表示と `/healthz` を確認
+- PR: #80
+- マージ: Squash `63d187e`
+- 運用影響: なし。認証方式・DBスキーマは変更せず、読み取り専用を維持
+
+### #81 Approval-first GUI Write 設計
+
+- 変更: `docs/approval_first_gui_write.md`, `docs/current_status.md`, `docs/development_plan.md`
+- 設計: 入力 → プレビュー → 承認 → 実行 → 結果確認、操作状態 machine、allowlist、監査ログ
+- リスク: Low/Medium/High を定義。認証変更・外部公開・破壊的データ操作・初回リリース公開はユーザー承認必須
+- セキュリティ: CSRF、Origin/Referer、Host制限、loopback限定、承認トークン一度限り、二重実行防止
+- テスト方針: 状態遷移、TTL/再利用、CSRF、ロールバック、二重実行、UI導線
+- PR: #82
+- 運用影響: 設計のみ。書き込み・認証・DB変更は行わない
+
 ### #76 リリースバージョニングと GHCR 公開フロー
 
 - 変更: `core/version.py`, `ryotaos/__init__.py`, `ryotaos/cli.py`, `Dockerfile`, `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `README.md`, `tests/test_release.py`
