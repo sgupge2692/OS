@@ -26,6 +26,7 @@ BUILTIN_SKILL_MODULES = (
     "skills.career.application_tracker",
     "skills.career.interview_manager",
     "skills.career.career_analytics",
+    "skills.knowledge.knowledge_base",
 )
 
 

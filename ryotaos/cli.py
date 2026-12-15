@@ -18,6 +18,9 @@
     python -m ryotaos career deadlines
     python -m ryotaos agent ask "今日のTODO"
     python -m ryotaos agent ask "「数学」を45分勉強した" --execute
+    python -m ryotaos knowledge add --title "メモ" --content "本文" --tag memo
+    python -m ryotaos knowledge search 機械学習
+    python -m ryotaos knowledge export --out ~/vault/inbox
 """
 
 from __future__ import annotations
@@ -31,12 +34,14 @@ from pathlib import Path
 from core.career import CareerError
 from core.config import ConfigError, Settings, load_settings
 from core.fitness import FitnessError
+from core.knowledge import KnowledgeError
 from core.logging import setup_logging
 from core.state import JobStore
 from core.study import StudyError
 from ryotaos.agent_cli import add_agent_parser, run_agent
 from ryotaos.career_cli import add_career_parser, run_career
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
+from ryotaos.knowledge_cli import add_knowledge_parser, run_knowledge
 from ryotaos.planning_cli import add_planning_parser, run_planning
 from ryotaos.study_cli import add_study_parser, run_study
 from services.lecture_pipeline import (
@@ -101,6 +106,7 @@ def _build_parser() -> argparse.ArgumentParser:
     watcher_sub.add_parser("logs", help="監視ログを追う")
 
     add_agent_parser(sub)
+    add_knowledge_parser(sub)
 
     skills = sub.add_parser("skills", help="Skill 一覧")
     skills_sub = skills.add_subparsers(dest="skills_command", required=True)
@@ -331,7 +337,9 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_career(args, settings)
         if args.command == "agent":
             return run_agent(args, settings)
-    except (ConfigError, PipelineError, StudyError, FitnessError, CareerError) as e:
+        if args.command == "knowledge":
+            return run_knowledge(args, settings)
+    except (ConfigError, PipelineError, StudyError, FitnessError, CareerError, KnowledgeError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2
 
