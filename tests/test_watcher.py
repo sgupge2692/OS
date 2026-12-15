@@ -243,3 +243,47 @@ def test_pipeline_exception_does_not_stop_scan(settings):
     )
     assert watcher.scan() == []
     assert calls == ["a.mp4", "b.mp4"]
+
+
+def test_watcher_status_on_non_darwin_is_explicit(settings):
+    settings.log_file.parent.mkdir(parents=True)
+    (settings.log_file.parent / dw.WATCHER_LOG_NAME).write_text("log\n", encoding="utf-8")
+
+    result = dw.watcher_status(settings, platform="linux")
+
+    assert result["supported"] is False
+    assert result["state"] == "確認対象外"
+    assert "launchd" in result["detail"]
+    assert result["log_updated_at"] is not None
+
+
+def test_watcher_status_parses_launchd_state(settings):
+    def runner(command, **kwargs):
+        assert command[-1] == f"gui/{dw.os.getuid()}/{dw.WATCHER_LABEL}"
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            stdout="state = running\npid = 4242\nlast exit code = 0\n",
+            stderr="",
+        )
+
+    result = dw.watcher_status(settings, platform="darwin", runner=runner)
+
+    assert result["supported"] is True
+    assert result["loaded"] is True
+    assert result["state"] == "running"
+    assert result["pid"] == 4242
+    assert result["last_exit"] == 0
+
+
+def test_watcher_status_unregistered(settings):
+    def runner(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command, 1, stdout="", stderr="Could not find service"
+        )
+
+    result = dw.watcher_status(settings, platform="darwin", runner=runner)
+
+    assert result["loaded"] is False
+    assert result["state"] == "未登録"
+    assert "Could not find" in result["detail"]

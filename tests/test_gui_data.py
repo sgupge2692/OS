@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
+
+import pytest
 
 from core.career import CareerStore
 from core.config import Settings
@@ -16,7 +19,9 @@ from core.gui_data import (
     study_page,
 )
 from core.knowledge import KnowledgeStore
-from core.study import StudyStore
+from core.state import JobStore
+from core.study import StudyError, StudyStore
+from core.version import __version__
 
 
 def settings(tmp_path):
@@ -206,3 +211,91 @@ def test_knowledge_filters_normalize_tag_and_escape_like(tmp_path):
     assert [item["title"] for item in knowledge_page(cfg, query="_")["sources"]] == [
         "Underscore"
     ]
+
+
+def test_dashboard_aggregates_all_required_sections(tmp_path, monkeypatch):
+    cfg = settings(tmp_path)
+    seed(tmp_path)
+    study = StudyStore(cfg.data_root / "study.db")
+    study.add_task(
+        course="operating_system",
+        title="本日分",
+        due_on="2026-12-15",
+        estimated_minutes=30,
+    )
+    study.add_plan(
+        course="operating_system",
+        material="教科書",
+        start_page=1,
+        end_page=100,
+        exam_on="2026-12-20",
+        daily_minutes=60,
+        difficulty="normal",
+        plan={
+            "current_page": 10,
+            "total_pages": 100,
+            "remaining_pages": 90,
+            "scheduled_pages": 80,
+            "shortfall_pages": 10,
+            "study_days": 5,
+            "review_days": 1,
+        },
+    )
+
+    jobs = JobStore(cfg.database)
+    done, _ = jobs.create_job("/private/lectures/Tp1.mp4", "fp-1", status="CONVERTING")
+    jobs.update(done.id, status="DONE")
+    jobs.create_job("/private/lectures/Tp2.mp4", "fp-2", status="FAILED", course_id="os")
+
+    monkeypatch.setattr(
+        "core.gui_data.watcher_status",
+        lambda _settings: {
+            "label": "com.ryotaos.downloads-watcher",
+            "supported": True,
+            "loaded": True,
+            "state": "running",
+            "pid": 123,
+            "last_exit": 0,
+            "detail": "",
+            "log_updated_at": "2026-12-15T10:00",
+        },
+    )
+
+    data = dashboard(cfg, today="2026-12-15")
+
+    assert data["errors"] == []
+    assert data["version"] == __version__
+    assert data["today_todos"]["available"] is True
+    assert [item["title"] for item in data["today_todos"]["items"]] == ["本日分"]
+    assert data["study_analytics"]["available"] is True
+    assert data["study_analytics"]["totals"]["minutes"] == 45
+    assert data["study_plans"]["items"][0]["progress_pct"] == 10.0
+    assert data["fitness"]["recent_sets"][0]["exercise"] == "ベンチプレス"
+    assert {"status": "APPLIED", "count": 1} in data["career"]["status_counts"]
+    assert data["career"]["upcoming_deadlines"][0]["company"] == "テスト株式会社"
+    assert data["jobs"]["available"] is True
+    assert data["jobs"]["counts"]["DONE"] == 1
+    assert data["jobs"]["counts"]["FAILED"] == 1
+    assert data["jobs"]["attention"] == 1
+    assert data["jobs"]["recent"][0]["source_name"].startswith("Tp")
+    assert "/private/lectures" not in str(data["jobs"]["recent"])
+    assert data["watcher"]["state"] == "running"
+    assert data["watcher"]["pid"] == 123
+
+
+def test_study_store_readonly_does_not_create_or_modify(tmp_path):
+    path = tmp_path / "data" / "study.db"
+    with pytest.raises(StudyError):
+        StudyStore(path, readonly=True)
+
+    writer = StudyStore(path)
+    writer.add_session(studied_on="2026-12-15", course="os", minutes=45)
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    store = StudyStore(path, readonly=True)
+    assert store.summary()["sessions"] == 1
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        store.add_task(course="os", title="書き込み不可")
+
+    after = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert after == before

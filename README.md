@@ -377,7 +377,9 @@ python3 -m ryotaos gui                 # http://127.0.0.1:8765
 python3 -m ryotaos gui --port 8899
 python3 -m ryotaos gui --check         # サーバーを起動せずデータ読み取りだけ検証
 ```
-- ページ: 概要 / 学習 / フィットネス / 就活 / 知識 / 計画
+- ページ: ダッシュボード / 学習 / フィットネス / 就活 / 知識 / 計画
+- ダッシュボード: 今日のTODO、学習計画と進捗、Study Analytics、Fitness、Career、講義ジョブ、Watcher状態、RyotaOSバージョン
+- Watcher状態は macOS の launchd を読み取る。Docker / 非 macOS では「確認対象外」と表示する
 - 知識は一覧・全文検索・タグ絞り込み・詳細表示に対応
 - SQLite は `mode=ro` で接続し、DB が無い場合は作成しない
 - GET/HEAD のみ。POST/PUT/PATCH/DELETE は 405

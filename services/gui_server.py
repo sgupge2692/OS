@@ -132,6 +132,55 @@ footer {
   color: var(--muted); font-size: .8rem; border-top: 1px solid var(--line);
 }
 .split { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+.dash-hero {
+  display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  align-items: end; border-bottom: 1px solid var(--line); padding-bottom: 18px;
+}
+.dash-hero .sub { margin: 4px 0 0; }
+.pill {
+  display: inline-block; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid #375c42; color: var(--accent-2); font-size: .8rem;
+}
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+.dash-grid > .section { min-width: 0; }
+.section-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+.section-head h2 { margin: 0; }
+.metric-inline {
+  display: flex; flex-wrap: wrap; gap: 10px; color: var(--muted);
+  font-size: .84rem; margin-bottom: 12px;
+}
+.metric-inline strong { color: var(--text); }
+.badge {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); font-size: .75rem; white-space: nowrap;
+}
+.badge.ok { color: var(--accent-2); border-color: #375c42; }
+.badge.warn { color: var(--warn); border-color: #5c4a25; }
+.badge.danger { color: var(--danger); border-color: #5c2b2b; }
+.todo-item { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.todo-item:last-child { border-bottom: none; }
+.todo-title { font-weight: 600; }
+.todo-meta { color: var(--muted); font-size: .8rem; display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+.overdue { color: var(--danger); }
+.progress { height: 7px; background: var(--panel-2); border-radius: 999px; overflow: hidden; min-width: 110px; }
+.progress > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.bars { display: grid; gap: 7px; }
+.bar-row { display: grid; grid-template-columns: 54px 1fr 64px; gap: 8px; align-items: center; font-size: .8rem; }
+.bar-track { height: 8px; background: var(--panel-2); border-radius: 999px; overflow: hidden; }
+.bar-track > span { display: block; height: 100%; background: var(--accent-2); border-radius: 999px; }
+.recommend { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: .86rem; }
+.recommend li { margin: 4px 0; }
+.version-box { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; }
+.version-box .value { font-size: 1.4rem; font-weight: 700; }
+.watcher-state { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+details summary { cursor: pointer; color: var(--muted); }
+@media (max-width: 720px) {
+  main { padding: 20px 14px 36px; }
+  .header-inner { padding: 12px 14px; gap: 10px; }
+  .dash-grid { grid-template-columns: 1fr; }
+  .bar-row { grid-template-columns: 44px 1fr 54px; }
+  th, td { padding: 8px 7px; }
+}
 """
 
 
@@ -239,76 +288,351 @@ def _db_rows(data: dict) -> list[list]:
     return rows
 
 
+JOB_STATUS_LABELS = {
+    "DISCOVERED": "検出",
+    "WAITING_FOR_DOWNLOAD": "ダウンロード待ち",
+    "READY": "処理待ち",
+    "CONVERTING": "変換中",
+    "TRANSCRIBING": "文字起こし中",
+    "ORGANIZING": "整理中",
+    "DONE": "完了",
+    "FAILED": "失敗",
+    "NEEDS_REVIEW": "要確認",
+}
+CAREER_STATUS_LABELS = {
+    "INTERESTED": "興味あり",
+    "APPLIED": "応募済み",
+    "DOCUMENT_SCREENING": "書類選考",
+    "APTITUDE_TEST": "適性検査",
+    "INTERVIEW": "面接",
+    "OFFER": "内定",
+    "REJECTED": "不採用",
+    "WITHDRAWN": "辞退",
+}
+PRIORITY_LABELS = {"high": "高", "normal": "中", "low": "低"}
+TODO_STATUS_LABELS = {
+    "planned": "計画",
+    "open": "未完了",
+    "done": "完了",
+    "cancelled": "取消",
+}
+
+
+def _badge(value, tone: str = "") -> Html:
+    css = f"badge {tone}".strip()
+    return Html(f'<span class="{css}">{escape(str(value))}</span>')
+
+
+def _progress(pct) -> Html:
+    if pct is None:
+        return Html('<span class="muted">未記録</span>')
+    value = max(0.0, min(float(pct), 100.0))
+    return Html(
+        f'<div class="progress"><span style="width:{value:.1f}%"></span></div>'
+        f'<span class="muted">{value:.1f}%</span>'
+    )
+
+
+def _watcher_tone(watcher: dict) -> str:
+    if watcher.get("state") == "running":
+        return "ok"
+    if watcher.get("supported"):
+        return "danger"
+    return "warn"
+
+
+def _days_left(value, days) -> str:
+    if days is None:
+        return "-"
+    if days < 0:
+        return "終了"
+    if days == 0:
+        return "今日"
+    return f"{days}日後"
+
+
 def render_dashboard(data: dict) -> str:
-    study = data.get("study", {})
-    fitness = data.get("fitness", {})
-    career = data.get("career", {})
-    knowledge = data.get("knowledge", {})
-
-    def count(section: dict, key: str, field: str = "count") -> str:
-        item = section.get(key)
-        if not isinstance(item, dict):
-            return "-"
-        return _num(item.get(field))
-
-    cards = [
-        _card(
-            "学習時間（7日）",
-            f"{count(study, 'sessions_7d', 'minutes')} 分",
-            f"{count(study, 'sessions_7d')} セッション",
-        ),
-        _card("未完了の学習TODO", count(study, "tasks_open"), "open のみ"),
-        _card("試験（14日以内）", count(study, "exams_upcoming"), "登録済みの試験"),
-        _card("進行中の学習計画", count(study, "plans_active"), "active のみ"),
-        _card(
-            "トレーニング（7日）",
-            f"{count(fitness, 'sets_7d')} セット",
-            f"{count(fitness, 'sets_7d', 'reps')} レップ",
-        ),
-        _card(
-            "最新の体重",
-            _num(fitness.get("latest_body", {}).get("weight_kg"))
-            if isinstance(fitness.get("latest_body"), dict)
-            else "-",
-            "kg",
-        ),
-        _card(
-            "就活の応募",
-            count(career, "applications", "total"),
-            f"進行中 {count(career, 'applications', 'active')} 件",
-        ),
-        _card("ES期限（14日以内）", count(career, "deadlines_14d"), "未提出を含む"),
-        _card("面接（14日以内）", count(career, "interviews_14d"), "scheduled のみ"),
-        _card(
-            "知識ソース",
-            count(knowledge, "sources"),
-            f"タグ {count(knowledge, 'tags')} 件 / 要約 {count(knowledge, 'with_summary')} 件",
-        ),
-    ]
+    todo = data.get("today_todos") or {}
+    analytics = data.get("study_analytics") or {}
+    plans = data.get("study_plans") or {}
+    fitness = data.get("fitness") or {}
+    career = data.get("career") or {}
+    jobs = data.get("jobs") or {}
+    watcher = data.get("watcher") or {}
+    version = data.get("version") or "-"
 
     errors = data.get("errors") or []
     error_html = "".join(_error_box(f"読み取りエラー: {message}") for message in errors)
 
-    upcoming_rows = [
-        [
-            item.get("date"),
-            item.get("time") or "-",
-            item.get("kind"),
-            item.get("title"),
-            item.get("source"),
-        ]
-        for item in data.get("upcoming", [])
+    todo_rows = []
+    for item in todo.get("items", []):
+        kind = "計画" if item.get("source") == "plan" else "タスク"
+        if item.get("kind") == "review":
+            kind = "計画・復習"
+        due = item.get("due_on") or "-"
+        if item.get("overdue"):
+            due = Html(f'<span class="overdue">{escape(str(due))} 期限切れ</span>')
+        status = TODO_STATUS_LABELS.get(item.get("status"), item.get("status"))
+        todo_rows.append(
+            [
+                item.get("course"),
+                kind,
+                item.get("title"),
+                due,
+                PRIORITY_LABELS.get(item.get("priority"), item.get("priority")),
+                _badge(status),
+                _num(item.get("estimated_minutes")),
+            ]
+        )
+    todo_note = (
+        f'<div class="metric-inline">'
+        f'予定 <strong>{_num(todo.get("planned_minutes"))} 分</strong>'
+        f' / 完了 <strong>{_num(todo.get("completed_minutes"))} 分</strong>'
+        f' / 可能 <strong>{_num(todo.get("available_minutes"))} 分</strong>'
+        f'</div>'
+    )
+    if todo.get("overbooked"):
+        todo_note += '<div class="error">今日の予定が学習可能時間を超えています。</div>'
+    if todo.get("unscheduled_count"):
+        todo_note += (
+            f'<p class="muted">空き時間に収まらないタスク: '
+            f'{todo.get("unscheduled_count")} 件</p>'
+        )
+    if todo.get("warnings"):
+        todo_note += '<details><summary>計画の警告</summary><ul class="recommend">' + "".join(
+            f"<li>{escape(str(warning))}</li>" for warning in todo["warnings"]
+        ) + "</ul></details>"
+
+    plan_rows = []
+    for plan in plans.get("items", []):
+        pages = f'{_num(plan.get("current_page"))} / {_num(plan.get("end_page"))}'
+        shortfall = _num(plan.get("shortfall_pages"))
+        if plan.get("shortfall_pages"):
+            shortfall = Html(f'<span class="overdue">{escape(str(shortfall))}</span>')
+        plan_rows.append(
+            [
+                plan.get("course"),
+                plan.get("material"),
+                plan.get("exam_on"),
+                _days_left(plan.get("exam_on"), plan.get("days_left")),
+                pages,
+                _progress(plan.get("progress_pct")),
+                shortfall,
+            ]
+        )
+
+    totals = analytics.get("totals") or {}
+    study_cards = [
+        _card("学習時間（7日）", f"{_num(totals.get('minutes'))} 分", f"{_num(totals.get('sessions'))} セッション"),
+        _card("学習日数", f"{_num(totals.get('study_days'))} 日", f"連続 {_num(totals.get('streak_days'))} 日"),
+        _card("読んだページ", f"{_num(totals.get('pages'))} ページ", "7日間"),
+        _card(
+            "1日平均",
+            f"{_num(totals.get('avg_minutes_per_study_day'))} 分",
+            "学習した日のみ",
+        ),
     ]
+    daily = analytics.get("daily") or []
+    max_minutes = max((int(item.get("minutes", 0)) for item in daily), default=0) or 1
+    bars = []
+    for item in daily:
+        minutes = int(item.get("minutes", 0))
+        width = max(0.0, min(minutes / max_minutes * 100, 100.0))
+        bars.append(
+            f'<div class="bar-row"><span>{escape(str(item.get("date", ""))[5:])}</span>'
+            f'<div class="bar-track"><span style="width:{width:.1f}%"></span></div>'
+            f'<span>{minutes} 分</span></div>'
+        )
+    course_rows = [
+        [
+            item.get("course"),
+            f"{_num(item.get('minutes'))} 分",
+            _num(item.get("sessions")),
+            f"{_num(item.get('pages'))} p",
+            f"{_num(item.get('share'))}%",
+        ]
+        for item in analytics.get("by_course", [])
+    ]
+    bars_html = "".join(bars) or '<p class="empty">記録はありません</p>'
+    recommendations = analytics.get("recommendations") or []
+    recommend_html = (
+        '<ul class="recommend">'
+        + "".join(f"<li>{escape(str(item))}</li>" for item in recommendations)
+        + "</ul>"
+        if recommendations
+        else ""
+    )
+
+    fitness_cards = [
+        _card(
+            "トレーニング（7日）",
+            f"{_num(fitness.get('sets_7d', {}).get('count'))} セット",
+            f"{_num(fitness.get('sets_7d', {}).get('reps'))} レップ",
+        ),
+        _card(
+            "最新の体重",
+            f"{_num(fitness.get('latest_body', {}).get('weight_kg'))} kg",
+            f"体脂肪 {_num(fitness.get('latest_body', {}).get('body_fat_pct'))}%",
+        ),
+        _card(
+            "睡眠",
+            f"{_num(fitness.get('latest_wellness', {}).get('sleep_hours'))} 時間",
+            f"疲労度 {_num(fitness.get('latest_wellness', {}).get('fatigue'))}",
+        ),
+    ]
+    set_rows = [
+        [
+            row.get("performed_on"),
+            row.get("exercise"),
+            _num(row.get("weight_kg")),
+            _num(row.get("reps")),
+            _num(row.get("rpe")),
+        ]
+        for row in fitness.get("recent_sets", [])
+    ]
+
+    applications = career.get("applications") or {}
+    career_cards = [
+        _card("応募", _num(applications.get("total")), f"進行中 {_num(applications.get('active'))}"),
+        _card("ES期限（14日）", _num(career.get("deadlines_14d", {}).get("count")), "未提出を含む"),
+        _card("面接（14日）", _num(career.get("interviews_14d", {}).get("count")), "予定のみ"),
+        _card("就活TODO", _num(career.get("tasks_open", {}).get("count")), "未完了"),
+    ]
+    career_status_rows = [
+        [CAREER_STATUS_LABELS.get(item.get("status"), item.get("status")), _num(item.get("count"))]
+        for item in career.get("status_counts", [])
+    ]
+    career_deadline_rows = [
+        [row.get("es_deadline"), row.get("company"), row.get("role"), row.get("status")]
+        for row in career.get("upcoming_deadlines", [])
+    ]
+    career_interview_rows = [
+        [
+            row.get("scheduled_at"),
+            row.get("company"),
+            row.get("role"),
+            row.get("round"),
+            row.get("format"),
+        ]
+        for row in career.get("upcoming_interviews", [])
+    ]
+
+    job_counts = jobs.get("counts") or {}
+    total_jobs = sum(int(value) for value in job_counts.values())
+    job_cards = [
+        _card("処理中", _num(jobs.get("active")), "実行待ちを含む"),
+        _card("要対応", _num(jobs.get("attention")), "失敗・要確認"),
+        _card("完了", _num(job_counts.get("DONE")), "全期間"),
+        _card("全ジョブ", _num(total_jobs), "jobs.db"),
+    ]
+    job_rows = [
+        [
+            _badge(JOB_STATUS_LABELS.get(row.get("status"), row.get("status"))),
+            row.get("course_id"),
+            row.get("source_name"),
+            _num(row.get("attempts")),
+            row.get("updated_at"),
+            _short(row.get("error"), 80),
+        ]
+        for row in jobs.get("recent", [])
+    ]
+
+    watcher_state = watcher.get("state") or "不明"
+    watcher_html = f"""
+<div class="watcher-state">
+  {_badge(watcher_state, _watcher_tone(watcher))}
+  <span class="muted">launchd: {escape(str(watcher.get('label') or '-'))}</span>
+</div>
+<div class="metric-inline">
+  <span>PID <strong>{_num(watcher.get('pid'))}</strong></span>
+  <span>最終終了コード <strong>{_num(watcher.get('last_exit'))}</strong></span>
+  <span>最終ログ更新 <strong>{_text(watcher.get('log_updated_at'))}</strong></span>
+</div>
+<p class="muted">{escape(str(watcher.get('detail') or '状態を読み取りました。'))}</p>
+"""
+
+    plan_html = (
+        _table(["科目", "教材", "試験日", "残り", "ページ", "進捗", "不足"], plan_rows)
+        if plans.get("available")
+        else '<p class="empty">study.db はまだありません。</p>'
+    )
+    analytics_html = (
+        f'<div class="grid">{"".join(study_cards)}</div>'
+        f'<h3>日別の学習時間</h3><div class="bars">{bars_html}</div>'
+        f'<h3>科目別</h3>{_table(["科目", "時間", "回数", "ページ", "割合"], course_rows)}'
+        f"{recommend_html}"
+        if analytics.get("available")
+        else '<p class="empty">study.db はまだありません。</p>'
+    )
+    fitness_html = (
+        f'<div class="grid">{"".join(fitness_cards)}</div>'
+        f'<h3>直近のセット</h3>{_table(["日付", "種目", "重量", "レップ", "RPE"], set_rows)}'
+        if fitness.get("available", True) and not fitness.get("error")
+        else '<p class="empty">fitness.db はまだありません。</p>'
+    )
+    career_html = (
+        f'<div class="grid">{"".join(career_cards)}</div>'
+        f'<h3>選考状況</h3>{_table(["状態", "件数"], career_status_rows)}'
+        f'<h3>ES期限</h3>{_table(["期限", "企業", "職種", "状態"], career_deadline_rows)}'
+        f'<h3>面接</h3>{_table(["日時", "企業", "職種", "回", "形式"], career_interview_rows)}'
+        if career.get("available", True) and not career.get("error")
+        else '<p class="empty">career.db はまだありません。</p>'
+    )
+    jobs_html = (
+        f'<div class="grid">{"".join(job_cards)}</div>'
+        f'<h3>直近のジョブ</h3>{_table(["状態", "科目", "ファイル", "試行", "更新", "エラー"], job_rows)}'
+        if jobs.get("available")
+        else '<p class="empty">jobs.db はまだありません。</p>'
+    )
+    db_summary = " / ".join(
+        f"{escape(name)} {'あり' if info.get('available') else '未作成'}"
+        for name, info in (data.get("databases") or {}).items()
+    )
 
     content = f"""
 {error_html}
-<div class="grid">{''.join(cards)}</div>
-<h2>直近の予定（14日以内）</h2>
-<div class="section">{_table(["日付", "時刻", "種別", "内容", "由来"], upcoming_rows)}</div>
-<h2>データベース</h2>
-<div class="section">{_table(["DB", "状態", "schema", "パス"], _db_rows(data))}</div>
+<div class="dash-hero">
+  <div>
+    <p class="sub">今日の判断材料をローカルデータから集計しています。</p>
+    <div class="metric-inline">
+      <span>基準日 <strong>{escape(str(data.get('today')))}</strong></span>
+      <span>DB: {db_summary}</span>
+    </div>
+  </div>
+  <span class="pill">RyotaOS v{escape(str(version))}</span>
+</div>
+
+<h2>1. 今日のTODO</h2>
+<div class="section">
+  {todo_note}
+  {_table(["科目", "種別", "内容", "期限", "優先度", "状態", "見積(分)"], todo_rows)}
+</div>
+
+<h2>2. 学習計画と進捗</h2>
+<div class="section">{plan_html}</div>
+
+<h2>3. Study Analytics</h2>
+<div class="section">{analytics_html}</div>
+
+<h2>4. Fitness記録</h2>
+<div class="section">{fitness_html}</div>
+
+<h2>5. Career選考状況</h2>
+<div class="section">{career_html}</div>
+
+<h2>6. 講義処理ジョブ</h2>
+<div class="section">{jobs_html}</div>
+
+<h2>7. Watcher稼働状態</h2>
+<div class="section">{watcher_html}</div>
+
+<h2>8. RyotaOSバージョン</h2>
+<div class="section version-box">
+  <div><div class="label muted">アプリケーション</div><div class="value">v{escape(str(version))}</div></div>
+  <div class="muted">読み取り専用 / 個人データの外部送信なし</div>
+</div>
 """
-    return _page("概要", "/", content)
+    return _page("ダッシュボード", "/", content)
 
 
 def render_study(data: dict) -> str:
@@ -792,6 +1116,8 @@ class GuiHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
