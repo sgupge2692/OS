@@ -384,5 +384,7 @@
 - 機能: 学習タスク、復習、試験、就活ES期限、面接、就活TODOから通知候補を生成。重大度 critical/high/medium/low、期限、残り日数、理由、推奨アクションを付与。CLI `notify`、Skill `personal.notifications`、Main Agent「通知」、GUI `/notifications` に対応。
 - 安全: DB未作成時は作成しない。既存DBは読み取り専用。外部通知・メール送信・外部API・既読/スヌーズ保存なし。
 - テスト: ruff 成功、pytest 324 passed。重複排除、期限順、Horizon、DBハッシュ不変、CLI JSON、Main Agent、GUI を確認。
-- PR: 作成予定
+- PR: #93
+- マージ: Squash `b8be72a`
+- main 検証: ruff 成功、pytest 324 passed
 - 注意: アプリ内の通知候補のみ。OS通知や永続的な既読管理は未実装。
