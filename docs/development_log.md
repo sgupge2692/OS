@@ -388,3 +388,12 @@
 - マージ: Squash `b8be72a`
 - main 検証: ruff 成功、pytest 324 passed
 - 注意: アプリ内の通知候補のみ。OS通知や永続的な既読管理は未実装。
+
+### #95 Knowledge Search 出典付き抜粋回答
+
+- 変更: `core/knowledge.py`, `ryotaos/knowledge_cli.py`, `skills/knowledge/knowledge_base.py`, `agents/main_agent.py`, `agents/explain.py`, `tests/test_knowledge.py`, `tests/test_knowledge_cli.py`, `tests/test_main_agent.py`, `README.md`
+- 機能: `KnowledgeStore.ask` が既存検索の候補本文・要約を文単位でスコアリングし、質問語に合う抜粋回答と出典（ID・タイトル・種別・タグ・URL）を返す。CLI `knowledge ask`、Skill `knowledge.base` の `ask`、Main Agent「知識に質問「...」」に対応。
+- 安全: 外部LLM・埋め込み・外部APIなし。回答文は既存ソースの文のみ。`readonly=True` で検索・一覧・統計・回答・詳細表示がDBを作成・更新しない。DBなしではエラー。
+- テスト: ruff 成功、pytest 327 passed。回答の引用、スコア、タグ絞り込み、readonly、DB未作成、CLI、Main Agent を確認。
+- PR: 作成予定
+- 注意: 抽出回答は文単位で、複数文の推論・要約の再生成は行わない。日本語の助詞付き質問はトークン分割でフォールバックする。

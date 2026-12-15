@@ -256,3 +256,64 @@ def test_summarize_text_deterministic():
     assert first == second
     assert first
     assert summarize_text("短い本文") == "短い本文"
+
+
+def test_readonly_store_does_not_create_or_modify_db(tmp_path):
+    db = tmp_path / "knowledge.db"
+    with pytest.raises(KnowledgeError, match="見つかりません"):
+        KnowledgeStore(db, readonly=True)
+    assert not db.exists()
+
+    writer = KnowledgeStore(db)
+    source = writer.add_source(title="メモ", content="本文です。", tags=["memo"])
+    before = db.read_bytes()
+    readonly = KnowledgeStore(db, readonly=True)
+    assert readonly.search("本文")[0]["id"] == source["id"]
+    assert readonly.list_sources()[0]["id"] == source["id"]
+    assert readonly.stats()["total"] == 1
+    assert db.read_bytes() == before
+
+
+def test_ask_returns_extractive_answer_with_citations(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    target = store.add_source(
+        title="機械学習の基礎",
+        content=(
+            "機械学習はデータからパターンを学ぶ。"
+            "深層学習は機械学習の一部である。"
+            "カレーは玉ねぎを炒めて作る。"
+        ),
+        summary="機械学習の概要。",
+        tags=["AI"],
+        source_url="https://example.com/ml",
+    )
+    store.add_source(title="料理メモ", content="カレーの作り方。玉ねぎを炒める。", tags=["food"])
+
+    answer = store.ask("深層学習とは")
+    assert answer["found"] is True
+    assert "深層学習は機械学習の一部である" in answer["answer"]
+    assert answer["matches"][0]["source_id"] == target["id"]
+    assert answer["citations"] == [
+        {
+            "id": target["id"],
+            "title": "機械学習の基礎",
+            "kind": "note",
+            "tags": ["ai"],
+            "source_url": "https://example.com/ml",
+        }
+    ]
+    assert answer["searched"] >= 1
+    assert all(match["sentence"] in answer["answer"] for match in answer["matches"])
+
+    fallback = store.ask("機械学習 深層学習")
+    assert fallback["found"] is True
+    assert fallback["citations"][0]["id"] == target["id"]
+
+    missing = store.ask("宇宙飛行士")
+    assert missing["found"] is False
+    assert missing["answer"] == ""
+    assert missing["matches"] == []
+    assert missing["citations"] == []
+
+    with pytest.raises(KnowledgeError, match="質問"):
+        store.ask("  ")

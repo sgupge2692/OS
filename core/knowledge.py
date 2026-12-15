@@ -23,6 +23,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 SCHEMA_VERSION = 1
 
@@ -324,13 +325,25 @@ def _extract_pdf_text(path: Path) -> str:
 
 
 class KnowledgeStore:
-    def __init__(self, database: str | Path):
+    def __init__(self, database: str | Path, *, readonly: bool = False):
         self.database = Path(database).expanduser()
+        self.readonly = readonly
+        if readonly:
+            if not self.database.exists():
+                raise KnowledgeError("Knowledge DB が見つかりません")
+            return
         self.database.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
             self._migrate(conn)
 
     def _connect(self) -> sqlite3.Connection:
+        if self.readonly:
+            uri = f"file:{quote(str(self.database))}?mode=ro"
+            conn = sqlite3.connect(uri, timeout=10, uri=True)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA foreign_keys=ON")
+            return conn
         conn = sqlite3.connect(str(self.database), timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
@@ -672,6 +685,131 @@ class KnowledgeStore:
                 item["rank"] = float(row["rank"]) if row["rank"] is not None else 0.0
                 results.append(item)
             return results
+
+    def ask(
+        self,
+        query: str,
+        *,
+        tag: str | None = None,
+        kind: str | None = None,
+        limit: int = 3,
+    ) -> dict:
+        if limit < 1:
+            raise KnowledgeError("limit は 1 以上で指定してください")
+        cleaned = (query or "").strip()
+        if not cleaned:
+            raise KnowledgeError("質問を指定してください")
+        normalized_query = unicodedata.normalize("NFKC", cleaned).casefold()
+        raw_terms = [term for term in normalized_query.split() if term]
+        tokens = [
+            token.casefold()
+            for token in _TOKEN_RE.findall(unicodedata.normalize("NFKC", cleaned))
+            if token.casefold() not in _STOPWORDS
+        ]
+        terms = list(dict.fromkeys([*raw_terms, *tokens])) or [normalized_query]
+        candidates = self.search(cleaned, tag=tag, kind=kind, limit=max(limit * 3, 6))
+        if not candidates:
+            for token in sorted(tokens, key=len, reverse=True):
+                candidates = self.search(token, tag=tag, kind=kind, limit=max(limit * 3, 6))
+                if candidates:
+                    break
+        matches: list[dict] = []
+        for candidate in candidates[: max(limit * 2, 6)]:
+            source = self.get_source(candidate["id"])
+            title = str(source.get("title") or "")
+            title_text = title.casefold()
+            tag_text = " ".join(source.get("tags") or []).casefold()
+            summary_text = _plain_text(str(source.get("summary") or ""))
+            content_text = _plain_text(str(source.get("content") or ""))
+            sentences: list[str] = []
+            for part in _SENTENCE_SPLIT.split(content_text):
+                sentence = part.strip()
+                if sentence and sentence not in sentences:
+                    sentences.append(sentence)
+            if summary_text:
+                for part in _SENTENCE_SPLIT.split(summary_text):
+                    sentence = part.strip()
+                    if sentence and sentence not in sentences:
+                        sentences.append(sentence)
+            summary_source = summary_text.casefold()
+            for sentence in sentences:
+                lowered = sentence.casefold()
+                matched = [term for term in terms if term in lowered]
+                if not matched:
+                    continue
+                score = 3.0 * len(matched) + 2.0 * sum(lowered.count(term) for term in matched)
+                if cleaned.casefold() in lowered:
+                    score += 4.0
+                if any(term in title_text for term in matched):
+                    score += 2.0
+                if any(term in tag_text for term in matched):
+                    score += 1.0
+                if summary_source and sentence.casefold() in summary_source:
+                    score += 1.0
+                if len(sentence) < 8:
+                    score -= 1.0
+                matches.append(
+                    {
+                        "sentence": sentence,
+                        "source_id": source["id"],
+                        "title": title,
+                        "kind": source["kind"],
+                        "tags": source.get("tags") or [],
+                        "source_url": source.get("source_url"),
+                        "score": round(score, 3),
+                    }
+                )
+        matches.sort(key=lambda item: (-item["score"], len(item["sentence"])))
+        selected: list[dict] = []
+        seen: set[str] = set()
+        for match in matches:
+            key = re.sub(r"\s+", " ", match["sentence"]).strip().casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            selected.append(match)
+            if len(selected) >= limit:
+                break
+        if not selected and candidates:
+            for candidate in candidates[:limit]:
+                summary = str(candidate.get("summary") or "").strip()
+                snippet = summary or str(candidate.get("snippet") or "").strip()
+                if not snippet:
+                    continue
+                selected.append(
+                    {
+                        "sentence": snippet,
+                        "source_id": candidate["id"],
+                        "title": candidate.get("title") or "",
+                        "kind": candidate.get("kind") or "",
+                        "tags": candidate.get("tags") or [],
+                        "source_url": candidate.get("source_url"),
+                        "score": 0.0,
+                    }
+                )
+        citations: list[dict] = []
+        seen_sources: set[str] = set()
+        for match in selected:
+            if match["source_id"] in seen_sources:
+                continue
+            seen_sources.add(match["source_id"])
+            citations.append(
+                {
+                    "id": match["source_id"],
+                    "title": match["title"],
+                    "kind": match["kind"],
+                    "tags": match["tags"],
+                    "source_url": match["source_url"],
+                }
+            )
+        return {
+            "query": cleaned,
+            "found": bool(selected),
+            "answer": " ".join(match["sentence"] for match in selected) if selected else "",
+            "matches": selected,
+            "citations": citations,
+            "searched": len(candidates),
+        }
 
     def stats(self) -> dict:
         with self._connection() as conn:
