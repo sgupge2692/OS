@@ -370,6 +370,21 @@ python3 -m ryotaos code plan --task-file task.md --patch fix.diff --json
 - git は読み取り・適用の許可コマンドのみ、シェル実行なし（引数リスト）。テストコマンドは `--test` で明示指定する
 - テストコマンドは `pyproject.toml` / `pytest.ini` / `tox.ini` / `tests/` / `package.json` / `Cargo.toml` / `go.mod` から推定する
 
+### Read-only GUI (CLI)
+学習・フィットネス・就活・知識・計画のローカルデータを、ブラウザから読み取り専用で確認する。標準ライブラリのみで動作し、外部通信・JavaScript・CDN は使わない。
+```bash
+python3 -m ryotaos gui                 # http://127.0.0.1:8765
+python3 -m ryotaos gui --port 8899
+python3 -m ryotaos gui --check         # サーバーを起動せずデータ読み取りだけ検証
+```
+- ページ: 概要 / 学習 / フィットネス / 就活 / 知識 / 計画
+- 知識は一覧・全文検索・タグ絞り込み・詳細表示に対応
+- SQLite は `mode=ro` で接続し、DB が無い場合は作成しない
+- GET/HEAD のみ。POST/PUT/PATCH/DELETE は 405
+- loopback（`127.0.0.1` / `localhost` / `::1`）でのみ起動し、Host ヘッダーも loopback のみ許可する
+- 全データを HTML エスケープし、CSP / nosniff / no-store / frame 拒否を付与
+- 読み取り専用のため、GUI からの登録・更新・削除はできない
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv

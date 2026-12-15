@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-15  
-基準コミット: `9d8fef8`（#64 までマージ後）
+基準コミット: `0679930`（#67 までマージ後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「処理済み講義を使った学習の継続」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run は実装済み。次は GUI/Docker が課題である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI は実装済み。次は Docker が課題である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 272 passed |
+| テスト | `pytest` 283 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest）成功 |
 | ブランチ運用 | Issue ごとに `feature/<issue>-<slug>` |
@@ -31,7 +31,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/state.py`: SQLite ジョブストア。状態、出力、警告、エラー、試行回数、fingerprint 重複排除。
 - `core/logging.py`: ローテーション付きファイルログ。
 - `core/skill.py` / `core/registry.py`: Skill 契約、登録、一覧、例外の構造化実行。
-- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents`、`knowledge add/import/list/search/show/edit/tag/tags/stats/export`、`code plan/apply/status`。
+- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents`、`knowledge add/import/list/search/show/edit/tag/tags/stats/export`、`code plan/apply/status`、`gui`（読み取り専用ローカル GUI）。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
@@ -39,6 +39,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/fitness.py` / `ryotaos/fitness_cli.py`: 種目・セット・体重・体脂肪率・睡眠・疲労の記録と、期間サマリ・漸進的負荷の目安。
 - `core/career.py` / `ryotaos/career_cli.py`: 企業・応募・選考履歴・ES期限・面接・質問・TODO・就活分析。
 - `core/knowledge.py` / `ryotaos/knowledge_cli.py`: 知識ソースの登録・抽出的要約・タグ・全文検索・取り込み・Obsidian向け書き出し。
+- `core/gui_data.py` / `ryotaos/gui_cli.py`: 既存 SQLite を `mode=ro` で読み取り、GUI 用の集計・一覧・検索を返す。DB が無い場合は作成しない。
 
 ### Agents
 
@@ -68,6 +69,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `services/lecture_pipeline.py`: 科目判定 → 音声化 → 文字起こし → 原動画移動 → ジョブ記録。失敗時は原本を保持。
 - `services/downloads_watcher.py`: Downloads のポーリング監視。安定判定（10秒×3回 + 30秒静止）、一時ファイル除外、未分類の保留、再警告抑制。
 - `services/downloads_watcher/service.sh`: launchd 登録。Python watcher を起動。
+- `services/gui_server.py`: 標準ライブラリのみの読み取り専用 HTTP/HTML サーバー。loopback bind、Host 制限、GET/HEAD のみ、CSP/nosniff/no-store/frame 拒否。
 
 ### データ / 設定
 
@@ -79,7 +81,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録、就活管理、Main Agent ルーティング、知識管理、Coding Agent
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録、就活管理、Main Agent ルーティング、知識管理、Coding Agent、GUI データ集計・HTTP・CLI
 - SQLite 接続の close 回帰テスト
 - 実 ffmpeg を使ったスモーク確認済み（一時ディレクトリ）
 - 実講義データを使ったテスト fixture は持たない（個人情報保護）
@@ -99,9 +101,10 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | Skill 呼び出し | Registry、`skills specs`、Main Agent からの単一ステップ実行を実装 | 既存 Skill の移行、複数ステップ分解 |
 | フィットネス | 種目・セット・体重・体脂肪率・睡眠・疲労を記録し、期間サマリと漸進的負荷の目安を表示 | カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフ |
 | 就活 | 企業・応募・選考履歴・ES期限・面接・質問・TODO・期間分析 | ES本文、自己分析、OB/OG、SPI計画、カレンダー連携 |
-| Main Agent | 自然言語を学習・計画・フィットネス・就活・知識の Skill にルーティング。読み取り即時/書き込み承認、スロット確認 | 複数ステップ分解、長期記憶、LLM意図判定、承認UI、GUI |
-| Knowledge | Markdown/テキスト/PDF取り込み、抽出的要約、タグ、FTS5検索、Obsidian向け書き出し | YouTube/URL自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UI |
-| Coding Agent | Issue/タスクからplan/apply/status。パッチ検証、テスト、ブランチ作成、PR手順の提示 | LLMコード生成、自動commit/push/PR、複数パッチ、レビュー、GUI |
+| Main Agent | 自然言語を学習・計画・フィットネス・就活・知識の Skill にルーティング。読み取り即時/書き込み承認、スロット確認 | 複数ステップ分解、長期記憶、LLM意図判定、承認UI、GUIからの書き込み |
+| Knowledge | Markdown/テキスト/PDF取り込み、抽出的要約、タグ、FTS5検索、Obsidian向け書き出し。GUIで一覧・検索・詳細を閲覧 | YouTube/URL自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UIでの編集 |
+| Coding Agent | Issue/タスクからplan/apply/status。パッチ検証、テスト、ブランチ作成、PR手順の提示 | LLMコード生成、自動commit/push/PR、複数パッチ、レビュー、GUIからの実行 |
+| GUI | 読み取り専用のローカル Web UI。概要・学習・フィットネス・就活・知識・計画、知識検索/詳細 | 書き込み、認証、ページネーション、グラフ、Docker 配布 |
 | ログ | ファイル出力 | 構造化ログ、個人情報マスキング、ジョブ相関 ID |
 
 ## 5. 未実装
@@ -118,7 +121,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 - Main Agent の複数ステップ分解、長期記憶、LLM意図判定
 - Coding Agent の LLMコード生成、自動commit/push/PR、複数パッチ
-- GUI、Docker、配布
+- Docker、配布
+- GUI からの書き込み、認証
 
 ## 6. 運用状況（調査時点）
 
@@ -149,6 +153,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 12. Main Agent の意図判定はキーワードベース。表現によっては未対応・誤判定があり得るため、`agent route` で事前確認できる。削除・外部送信・任意シェル実行は行わない。
 13. Knowledge の PDF 取り込みは `pdftotext`（poppler）に依存する。要約は抽出的で意味理解に基づかない。FTS5 trigram は短い語を LIKE で補う。個人データはローカルのみで外部送信しない。
 14. Coding Agent は dry-run が既定で、コード生成・commit/push/PR/merge は行わない。`--test` は任意コマンドを実行するため、信頼できるコマンドのみ指定する。パッチ適用後のテスト失敗時は変更が worktree に残る。
+15. GUI は読み取り専用で、loopback bind と Host 制限を行うが認証は無い。`0.0.0.0` など外部公開は拒否する。データはローカルのみで、GUI からの更新・削除はできない。
 
 ## 8. 更新ルール
 

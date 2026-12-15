@@ -132,6 +132,24 @@
 - 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
 - 注意: カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフは未実装
 
+## 2026-12-15
+
+### #67 読み取り専用ローカルGUI（学習・フィットネス・就活・知識・計画）
+
+- 変更: `core/gui_data.py`, `services/gui_server.py`, `ryotaos/gui_cli.py`, `ryotaos/cli.py`, GUIテスト
+- 機能: `ryotaos gui`（既定 `127.0.0.1:8765`）、概要 / 学習 / フィットネス / 就活 / 知識 / 計画の HTML ページ、`--check`
+- 概要: 各DBの集計、直近14日の予定、DBの有無と `user_version`
+- 知識: 一覧、FTS5検索（3文字未満はLIKE）、タグ絞り込み、詳細表示
+- 安全: SQLite `mode=ro`、DB未作成時はファイルを作らない、GET/HEADのみ、loopback bind + Host制限、HTMLエスケープ、CSP/nosniff/no-store/frame拒否
+- 依存: Python標準ライブラリのみ。JavaScript・CDN・外部通信なし
+- テスト: ruff 成功、pytest 283 passed。DB未作成時にファイルを作らないこと、読み取り前後でDBハッシュが不変なこと、HTTPの405/404/403、XSSエスケープ、CLI検証を確認
+- 統合スモーク: 一時データで全ページ 200、検索・詳細表示、POST 405、Host 制限 403、`--check` 成功
+- PR: #68
+- マージ: Squash `0679930`
+- main 検証: ruff 成功、pytest 283 passed
+- 運用影響: なし。読み取り専用でDBを変更しないため Watcher / 講義ジョブは再起動不要
+- 注意: GUIからの書き込み・認証・ページネーション・グラフは未実装。loopback専用で、外部公開しない
+
 ### #64 Coding Agent（dry-runオーケストレーション）
 
 - 変更: `agents/coding_agent.py`, `ryotaos/coding_cli.py`, `ryotaos/cli.py`
