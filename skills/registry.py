@@ -22,6 +22,7 @@ BUILTIN_SKILL_MODULES = (
     "skills.university.anki_generator",
     "skills.university.study_analytics",
     "skills.university.planning",
+    "skills.health.fitness",
 )
 
 
