@@ -175,9 +175,24 @@ SQLite / Files / External Tools
 - 安全: 削除・外部送信・任意シェル実行なし。Skill Registry の登録済み Skill のみ実行
 - 未実装: 複数ステップのタスク分解、長期記憶、LLM意図判定、承認UI、GUI
 
+### #61 Knowledge Management（実装済み）
+
+- 入力: ローカルの Markdown / テキスト / PDF、手入力の本文、タグ、種別、著者、URL
+- 出力: 一覧、詳細、全文検索、タグ一覧、統計、Obsidian 向け Markdown、取り込み結果
+- DB: `data/knowledge.db` を新設（`jobs.db` / `study.db` / `fitness.db` / `career.db` と分離、`user_version` 1）
+- 要約: ローカル抽出的・決定論的。外部API・LLMなし
+- 検索: FTS5 trigram + 短語の LIKE フォールバック。タグ・種別フィルタ
+- 取り込み: `.md` / `.markdown` / `.txt` / `.pdf`。PDF は `pdftotext` がある場合のみ
+- 重複防止: 本文 SHA-256。既存データは削除しない
+- 書き出し: YAML frontmatter 付き Markdown。指定ディレクトリのみ、vault 自動同期なし
+- CLI: `knowledge add/import/list/search/show/edit/tag/tags/stats/export`
+- Skill: `knowledge.base`。Main Agent から検索・一覧・統計へルーティング
+- 個人データ: ローカルのみ。URL/YouTube の自動取得・外部送信なし
+- 未実装: YouTube/URL 自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UI
+
 ### 以降
 
-- Knowledge、Coding Agent、GUI/Docker。
+- Coding Agent、GUI/Docker。
 - 各領域で「記録 → 分析 → 提案」の順に実装する。
 
 ## 5. データ設計の原則

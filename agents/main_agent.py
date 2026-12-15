@@ -416,6 +416,24 @@ def _build_career_task_add(match: re.Match[str], text: str, today: date, overrid
     return payload, missing, questions
 
 
+def _build_knowledge_search(match: re.Match[str], text: str, today: date, overrides: dict):
+    query = _quoted(text)
+    payload = {"action": "search"}
+    if query:
+        payload["query"] = query
+    missing = [] if query else ["query"]
+    questions = [] if query else ["検索語を「機械学習」のように引用符で指定してください。"]
+    return payload, missing, questions
+
+
+def _build_knowledge_list(match: re.Match[str], text: str, today: date, overrides: dict):
+    return {"action": "list"}, [], []
+
+
+def _build_knowledge_stats(match: re.Match[str], text: str, today: date, overrides: dict):
+    return {"action": "stats"}, [], []
+
+
 def _rule(
     intent: str,
     pattern: str,
@@ -582,6 +600,30 @@ RULES: tuple[Rule, ...] = (
         _build_career_company_list,
     ),
     _rule(
+        "knowledge.search",
+        r"(知識|ナレッジ|メモ).*(検索|探す|調べる)|検索.*(知識|ナレッジ)",
+        "knowledge.base",
+        True,
+        "ローカルの知識ソースを検索する",
+        _build_knowledge_search,
+    ),
+    _rule(
+        "knowledge.list",
+        r"(知識|ナレッジ|メモ).*(一覧|リスト)",
+        "knowledge.base",
+        True,
+        "知識ソースの一覧を表示する",
+        _build_knowledge_list,
+    ),
+    _rule(
+        "knowledge.stats",
+        r"(知識|ナレッジ).*(統計|件数|状況|サマリ)",
+        "knowledge.base",
+        True,
+        "知識ソースの統計を表示する",
+        _build_knowledge_stats,
+    ),
+    _rule(
         "planning.add_task",
         r"(タスク|TODO).*(追加|登録|作成)",
         "university.planning",
@@ -605,6 +647,8 @@ EXAMPLES = (
     "面接予定",
     "企業一覧",
     "就活TODOを「ESを添削する」で追加",
+    "知識を検索「機械学習」",
+    "ナレッジ一覧",
 )
 
 

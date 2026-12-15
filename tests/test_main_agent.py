@@ -282,3 +282,45 @@ def test_examples_are_all_routable(tmp_path):
         plan = a.route(example, today=TODAY)
         assert plan.intent is not None, example
         assert plan.skill is not None
+
+
+def test_route_and_execute_knowledge(tmp_path):
+    cfg = settings(tmp_path)
+    from core.knowledge import KnowledgeStore
+
+    store = KnowledgeStore(cfg.data_root / "knowledge.db")
+    store.add_source(
+        title="機械学習の基礎",
+        content="機械学習はデータからパターンを学ぶ。深層学習はその一部である。",
+        tags=["ai"],
+    )
+
+    a = agent(cfg)
+    plan = a.route("知識を検索「機械学習」", today=TODAY)
+    assert plan.intent == "knowledge.search"
+    assert plan.skill == "knowledge.base"
+    assert plan.read_only is True
+    assert plan.payload == {"action": "search", "query": "機械学習"}
+
+    plan = a.route("知識を検索", today=TODAY)
+    assert plan.intent == "knowledge.search"
+    assert plan.missing == ["query"]
+    result = a.handle("知識を検索", today=TODAY)
+    assert result.status == "needs_input"
+
+    assert a.route("ナレッジ一覧", today=TODAY).intent == "knowledge.list"
+    assert a.route("ナレッジの統計", today=TODAY).intent == "knowledge.stats"
+
+    result = a.handle("知識を検索「機械学習」", today=TODAY)
+    assert result.status == "ok"
+    results = result.output["outputs"]["results"]
+    assert len(results) == 1
+    assert results[0]["title"] == "機械学習の基礎"
+
+    result = a.handle("ナレッジ一覧", today=TODAY)
+    assert result.status == "ok"
+    assert len(result.output["outputs"]["sources"]) == 1
+
+    result = a.handle("ナレッジの統計", today=TODAY)
+    assert result.status == "ok"
+    assert result.output["outputs"]["stats"]["total"] == 1
