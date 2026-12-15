@@ -10,6 +10,8 @@
     python -m ryotaos study log operating_system --minutes 45 --start-page 98 --end-page 100
     python -m ryotaos study plan create operating_system --start-page 98 --end-page 260 --exam 2026-01-20
     python -m ryotaos study analytics --days 7
+    python -m ryotaos planning today
+    python -m ryotaos planning review daily
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from core.config import ConfigError, Settings, load_settings
 from core.logging import setup_logging
 from core.state import JobStore
 from core.study import StudyError
+from ryotaos.planning_cli import add_planning_parser, run_planning
 from ryotaos.study_cli import add_study_parser, run_study
 from services.lecture_pipeline import (
     PipelineError,
@@ -95,6 +98,7 @@ def _build_parser() -> argparse.ArgumentParser:
     skills_specs.add_argument("--json", action="store_true", help="JSON で出力する")
 
     add_study_parser(sub)
+    add_planning_parser(sub)
 
     return parser
 
@@ -304,6 +308,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return _cmd_skills_specs(args, settings)
         if args.command == "study":
             return run_study(args, settings)
+        if args.command == "planning":
+            return run_planning(args, settings)
     except (ConfigError, PipelineError, StudyError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2

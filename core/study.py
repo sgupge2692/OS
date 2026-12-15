@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 TASK_STATUSES = ("open", "done", "cancelled")
+TASK_PRIORITIES = ("high", "normal", "low")
 PLAN_STATUSES = ("active", "superseded", "completed")
 
 SCHEMA = """
@@ -50,6 +51,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     notes TEXT,
     plan_id TEXT,
     plan_date TEXT,
+    priority TEXT NOT NULL DEFAULT 'normal',
+    estimated_minutes INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     completed_at TEXT,
@@ -96,6 +99,38 @@ CREATE TABLE IF NOT EXISTS study_plans (
 CREATE INDEX IF NOT EXISTS idx_plans_course ON study_plans(course);
 CREATE INDEX IF NOT EXISTS idx_plans_status ON study_plans(status);
 CREATE INDEX IF NOT EXISTS idx_plans_exam ON study_plans(exam_on);
+
+CREATE TABLE IF NOT EXISTS planning_capacity (
+    date TEXT PRIMARY KEY,
+    available_minutes INTEGER NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (available_minutes >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS planning_reviews (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    review_date TEXT NOT NULL,
+    period_start TEXT NOT NULL,
+    period_end TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    CHECK (kind IN ('daily', 'weekly'))
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_kind_date
+    ON planning_reviews(kind, review_date, created_at);
+
+CREATE TABLE IF NOT EXISTS task_moves (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    from_due TEXT,
+    to_due TEXT NOT NULL,
+    reason TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_moves_task ON task_moves(task_id);
 """
 
 MIGRATION_V2 = """
@@ -126,6 +161,43 @@ CREATE TABLE IF NOT EXISTS study_plans (
 CREATE INDEX IF NOT EXISTS idx_plans_course ON study_plans(course);
 CREATE INDEX IF NOT EXISTS idx_plans_status ON study_plans(status);
 CREATE INDEX IF NOT EXISTS idx_plans_exam ON study_plans(exam_on);
+"""
+
+MIGRATION_V3 = """
+ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';
+ALTER TABLE tasks ADD COLUMN estimated_minutes INTEGER;
+
+CREATE TABLE IF NOT EXISTS planning_capacity (
+    date TEXT PRIMARY KEY,
+    available_minutes INTEGER NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (available_minutes >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS planning_reviews (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    review_date TEXT NOT NULL,
+    period_start TEXT NOT NULL,
+    period_end TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    CHECK (kind IN ('daily', 'weekly'))
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_kind_date
+    ON planning_reviews(kind, review_date, created_at);
+
+CREATE TABLE IF NOT EXISTS task_moves (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    from_due TEXT,
+    to_due TEXT NOT NULL,
+    reason TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_moves_task ON task_moves(task_id);
 """
 
 
@@ -244,6 +316,8 @@ class StudyTask:
     notes: str | None = None
     plan_id: str | None = None
     plan_date: str | None = None
+    priority: str = "normal"
+    estimated_minutes: int | None = None
     created_at: str = ""
     updated_at: str = ""
     completed_at: str | None = None
@@ -259,6 +333,8 @@ class StudyTask:
             notes=row["notes"],
             plan_id=row["plan_id"],
             plan_date=row["plan_date"],
+            priority=row["priority"],
+            estimated_minutes=row["estimated_minutes"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             completed_at=row["completed_at"],
@@ -274,6 +350,8 @@ class StudyTask:
             "notes": self.notes,
             "plan_id": self.plan_id,
             "plan_date": self.plan_date,
+            "priority": self.priority,
+            "estimated_minutes": self.estimated_minutes,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "completed_at": self.completed_at,
@@ -377,6 +455,103 @@ class Exam:
         }
 
 
+@dataclass
+class PlanningCapacity:
+    date: str
+    available_minutes: int
+    note: str | None = None
+    created_at: str = ""
+    updated_at: str = ""
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> PlanningCapacity:
+        return cls(
+            date=row["date"],
+            available_minutes=row["available_minutes"],
+            note=row["note"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "date": self.date,
+            "available_minutes": self.available_minutes,
+            "note": self.note,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+
+@dataclass
+class PlanningReview:
+    id: str
+    kind: str
+    review_date: str
+    period_start: str
+    period_end: str
+    summary: dict
+    created_at: str = ""
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> PlanningReview:
+        try:
+            summary = json.loads(row["summary_json"])
+        except (TypeError, json.JSONDecodeError) as e:
+            raise StudyError(f"レビューデータが不正です: {row['id']}") from e
+        return cls(
+            id=row["id"],
+            kind=row["kind"],
+            review_date=row["review_date"],
+            period_start=row["period_start"],
+            period_end=row["period_end"],
+            summary=summary,
+            created_at=row["created_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "review_date": self.review_date,
+            "period_start": self.period_start,
+            "period_end": self.period_end,
+            "summary": self.summary,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass
+class TaskMove:
+    id: str
+    task_id: str
+    from_due: str | None
+    to_due: str
+    reason: str | None = None
+    created_at: str = ""
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> TaskMove:
+        return cls(
+            id=row["id"],
+            task_id=row["task_id"],
+            from_due=row["from_due"],
+            to_due=row["to_due"],
+            reason=row["reason"],
+            created_at=row["created_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "task_id": self.task_id,
+            "from_due": self.from_due,
+            "to_due": self.to_due,
+            "reason": self.reason,
+            "created_at": self.created_at,
+        }
+
+
 class StudyStore:
     def __init__(self, database: str | Path):
         self.database = Path(database).expanduser()
@@ -410,9 +585,14 @@ class StudyStore:
         if current < 1:
             conn.executescript(SCHEMA)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        elif current < 2:
+            return
+        if current < 2:
             conn.executescript(MIGRATION_V2)
+            current = 2
             conn.execute("PRAGMA user_version = 2")
+        if current < 3:
+            conn.executescript(MIGRATION_V3)
+            conn.execute("PRAGMA user_version = 3")
 
     def add_session(
         self,
@@ -581,6 +761,8 @@ class StudyStore:
         notes: str | None = None,
         plan_id: str | None = None,
         plan_date: str | date | None = None,
+        priority: str = "normal",
+        estimated_minutes: int | str | None = None,
     ) -> StudyTask:
         course_value = _clean_text(course)
         title_value = _clean_text(title)
@@ -595,6 +777,14 @@ class StudyStore:
             raise StudyError("plan_id を指定する場合は plan_date も必要です")
         if plan_date_value and not plan_id_value:
             raise StudyError("plan_date を指定する場合は plan_id も必要です")
+        priority_value = _clean_text(priority) or "normal"
+        if priority_value not in TASK_PRIORITIES:
+            raise StudyError(
+                f"priority は {', '.join(TASK_PRIORITIES)} から指定してください: {priority}"
+            )
+        estimated_value = _optional_int(estimated_minutes, "estimated_minutes")
+        if estimated_value is not None and estimated_value <= 0:
+            raise StudyError("estimated_minutes は 1 以上で指定してください")
         task_id = uuid.uuid4().hex
         now = _now()
         try:
@@ -603,8 +793,8 @@ class StudyStore:
                     """
                     INSERT INTO tasks
                         (id, course, title, due_on, status, notes, plan_id, plan_date,
-                         created_at, updated_at)
-                    VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)
+                         priority, estimated_minutes, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         task_id,
@@ -614,6 +804,8 @@ class StudyStore:
                         _clean_text(notes),
                         plan_id_value,
                         plan_date_value,
+                        priority_value,
+                        estimated_value,
                         now,
                         now,
                     ),
@@ -657,6 +849,7 @@ class StudyStore:
             query += " WHERE " + " AND ".join(clauses)
         query += (
             " ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END,"
+            " CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,"
             " due_on IS NULL, due_on, created_at, rowid LIMIT ?"
         )
         params.append(limit)
@@ -932,3 +1125,189 @@ class StudyStore:
         with self._connection() as conn:
             row = conn.execute(query, params).fetchone()
         return int(row["page"]) if row and row["page"] is not None else None
+
+    def set_capacity(
+        self,
+        *,
+        date: str | date,
+        available_minutes: int | str,
+        note: str | None = None,
+    ) -> PlanningCapacity:
+        date_value = _parse_date(date, "date", required=True)
+        assert date_value is not None
+        try:
+            minutes_value = int(available_minutes)
+        except (TypeError, ValueError) as e:
+            raise StudyError("available_minutes は整数で指定してください") from e
+        if minutes_value < 0:
+            raise StudyError("available_minutes は 0 以上で指定してください")
+        now = _now()
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO planning_capacity
+                    (date, available_minutes, note, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(date) DO UPDATE SET
+                    available_minutes = excluded.available_minutes,
+                    note = excluded.note,
+                    updated_at = excluded.updated_at
+                """,
+                (date_value, minutes_value, _clean_text(note), now, now),
+            )
+        capacity = self.get_capacity(date_value)
+        assert capacity is not None
+        return capacity
+
+    def get_capacity(self, date: str | date) -> PlanningCapacity | None:
+        date_value = _parse_date(date, "date", required=True)
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM planning_capacity WHERE date = ?", (date_value,)
+            ).fetchone()
+        return PlanningCapacity.from_row(row) if row else None
+
+    def list_capacity(
+        self,
+        *,
+        start: str | date | None = None,
+        end: str | date | None = None,
+    ) -> list[PlanningCapacity]:
+        query = "SELECT * FROM planning_capacity"
+        clauses: list[str] = []
+        params: list = []
+        if start is not None:
+            clauses.append("date >= ?")
+            params.append(_parse_date(start, "start", required=True))
+        if end is not None:
+            clauses.append("date <= ?")
+            params.append(_parse_date(end, "end", required=True))
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY date"
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [PlanningCapacity.from_row(row) for row in rows]
+
+    def add_review(
+        self,
+        *,
+        kind: str,
+        review_date: str | date,
+        period_start: str | date,
+        period_end: str | date,
+        summary: dict,
+    ) -> PlanningReview:
+        if kind not in ("daily", "weekly"):
+            raise StudyError("kind は daily または weekly で指定してください")
+        review_value = _parse_date(review_date, "review_date", required=True)
+        start_value = _parse_date(period_start, "period_start", required=True)
+        end_value = _parse_date(period_end, "period_end", required=True)
+        assert review_value is not None and start_value is not None and end_value is not None
+        if start_value > end_value:
+            raise StudyError("period_start は period_end 以前にしてください")
+        review_id = uuid.uuid4().hex
+        now = _now()
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO planning_reviews
+                    (id, kind, review_date, period_start, period_end, summary_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    review_id,
+                    kind,
+                    review_value,
+                    start_value,
+                    end_value,
+                    json.dumps(summary, ensure_ascii=False, sort_keys=True),
+                    now,
+                ),
+            )
+        saved = self.get_review(review_id)
+        assert saved is not None
+        return saved
+
+    def get_review(self, review_id: str) -> PlanningReview | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM planning_reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+        return PlanningReview.from_row(row) if row else None
+
+    def list_reviews(
+        self,
+        *,
+        kind: str | None = None,
+        limit: int = 50,
+    ) -> list[PlanningReview]:
+        if kind is not None and kind not in ("daily", "weekly"):
+            raise StudyError("kind は daily または weekly で指定してください")
+        if limit < 1:
+            raise StudyError("limit は 1 以上で指定してください")
+        query = "SELECT * FROM planning_reviews"
+        params: list = []
+        if kind:
+            query += " WHERE kind = ?"
+            params.append(kind)
+        query += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        params.append(limit)
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [PlanningReview.from_row(row) for row in rows]
+
+    def move_task_due(
+        self,
+        task_id: str,
+        *,
+        to_due: str | date,
+        reason: str | None = None,
+    ) -> StudyTask:
+        task = self.get_task(task_id)
+        if task is None:
+            raise StudyError(f"タスクが見つかりません: {task_id}")
+        if task.status != "open":
+            raise StudyError(f"{task.status} のタスクは繰り越せません: {task_id}")
+        if task.plan_id:
+            raise StudyError(
+                "計画タスクは直接繰り越せません。study plan replan を使用してください: "
+                f"{task_id}"
+            )
+        to_value = _parse_date(to_due, "to_due", required=True)
+        assert to_value is not None
+        if task.due_on == to_value:
+            return task
+        now = _now()
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO task_moves (id, task_id, from_due, to_due, reason, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (uuid.uuid4().hex, task_id, task.due_on, to_value, _clean_text(reason), now),
+            )
+            conn.execute(
+                "UPDATE tasks SET due_on = ?, updated_at = ? WHERE id = ?",
+                (to_value, now, task_id),
+            )
+        updated = self.get_task(task_id)
+        assert updated is not None
+        return updated
+
+    def list_task_moves(
+        self,
+        *,
+        task_id: str | None = None,
+        limit: int = 100,
+    ) -> list[TaskMove]:
+        if limit < 1:
+            raise StudyError("limit は 1 以上で指定してください")
+        query = "SELECT * FROM task_moves"
+        params: list = []
+        if task_id:
+            query += " WHERE task_id = ?"
+            params.append(task_id)
+        query += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        params.append(limit)
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [TaskMove.from_row(row) for row in rows]

@@ -223,6 +223,29 @@ python3 -m ryotaos study analytics --course operating_system --today 2026-12-14
 - `study.db` の読み取りのみ。スキーマ変更・外部 API 使用はなし
 - `--today YYYY-MM-DD` で基準日を固定できる（テスト用）
 
+### Planning System (CLI)
+今日の TODO、今後7日の予定、優先順位、繰越、日次/週次レビューをまとめて扱う。学習計画・学習分析を再利用し、`data/study.db` に計画用のデータを追加する。
+```bash
+python3 -m ryotaos planning today
+python3 -m ryotaos planning today --date 2026-12-14 --json
+python3 -m ryotaos planning week --days 7
+python3 -m ryotaos planning week --start 2026-12-14 --days 3 --json
+python3 -m ryotaos planning task add operating_system "p98-p100" --due 2026-12-14 --minutes 30 --priority high
+python3 -m ryotaos planning capacity set 2026-12-14 --minutes 120 --note "図書館"
+python3 -m ryotaos planning capacity list --from 2026-12-14
+python3 -m ryotaos planning carry --date 2026-12-14 --days 3
+python3 -m ryotaos planning review daily
+python3 -m ryotaos planning review weekly
+python3 -m ryotaos planning review list --kind daily
+```
+- 日付境界は `Asia/Tokyo`。保存時刻は既存どおり UTC
+- 優先順位は `high` / `normal` / `low`。期限切れ → 今日 → 今後 の順に、優先度・期限で並べる
+- 1日の既定学習可能時間は 120 分。`planning capacity set` で日ごとに上書きできる
+- 繰越は翌日以降に最大 3 件/日、合計 10 件まで。計画タスクは直接動かさず `study plan replan` を使う
+- 日次レビューは実績・未完了・明日の候補・推奨アクションを保存する。週次レビューは月曜始まり
+- `data/study.db` は v3 へ非破壊移行（`planning_capacity` / `planning_reviews` / `task_moves` を追加）
+- Skill Registry では `university.planning` として利用できる。`replan` と `analytics` は既存 Skill / 分析へ委譲する
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv

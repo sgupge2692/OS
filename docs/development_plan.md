@@ -1,6 +1,6 @@
 # RyotaOS 開発計画
 
-最終更新: 2026-12-14  
+最終更新: 2026-12-15
 前提: `docs/current_status.md` の調査結果
 
 ## 1. 基本方針
@@ -125,9 +125,21 @@ SQLite / Files / External Tools
 - 意味理解に基づく苦手判定は行わず、記録不足を警告として扱う
 - 実装: `core/study_analytics.py`、`skills/university/study_analytics.py`、`study analytics`、`university.analytics` Skill
 
+### #49 Planning System（実装済み）
+
+- 入力: 今日/今後7日の予定、優先度、見積時間、日ごとの学習可能時間、期限切れタスク
+- 出力: 日別 TODO、未配置タスク、試験までの残り、繰越結果、日次/週次レビュー
+- 優先順位: 期限切れ → 今日 → 今後。同じ区分では `high` / `normal` / `low`、期限、作成順
+- 繰越: 翌日以降へ最大 3 件/日、合計 10 件。移動履歴を `task_moves` に保存
+- 日次/週次レビュー: 実績・完了・未完了・明日の候補・推奨アクションを保存。Analytics を再利用
+- DB: `tasks` に `priority` / `estimated_minutes`、`planning_capacity` / `planning_reviews` / `task_moves` を追加（v3）
+- CLI: `planning today/week/task/capacity/carry/review`
+- Skill: `university.planning`（`replan` は既存 `study_planner`、`analytics` は `study_analytics` へ委譲）
+- 計画変更は revision と `task_moves` で履歴を残し、既存データを削除しない
+
 ### 以降
 
-- Planning System、Fitness、Career、Knowledge、Main Agent、Coding Agent、GUI/Docker。
+- Fitness、Career、Knowledge、Main Agent、Coding Agent、GUI/Docker。
 - 各領域で「記録 → 分析 → 提案」の順に実装する。
 
 ## 5. データ設計の原則
