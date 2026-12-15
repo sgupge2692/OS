@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-15  
-基準コミット: `3d67022`（#70 までマージ後）
+基準コミット: `52eb262`（#73 ハードニング後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「処理済み講義を使った学習の継続」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Docker パッケージングは実装済み。次は配布と GUI の書き込み・認証が課題である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Docker パッケージングは実装済み。直近機能のハードニングも完了。次は配布と GUI の書き込み・認証が課題である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 284 passed |
+| テスト | `pytest` 289 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | ブランチ運用 | Issue ごとに `feature/<issue>-<slug>` |
@@ -69,8 +69,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `services/lecture_pipeline.py`: 科目判定 → 音声化 → 文字起こし → 原動画移動 → ジョブ記録。失敗時は原本を保持。
 - `services/downloads_watcher.py`: Downloads のポーリング監視。安定判定（10秒×3回 + 30秒静止）、一時ファイル除外、未分類の保留、再警告抑制。
 - `services/downloads_watcher/service.sh`: launchd 登録。Python watcher を起動。
-- `services/gui_server.py`: 標準ライブラリのみの読み取り専用 HTTP/HTML サーバー。loopback bind、Host 制限、GET/HEAD のみ、CSP/nosniff/no-store/frame 拒否。Docker 用の `--allow-container-bind` は `0.0.0.0` / `::` のみ許可。
-- `Dockerfile` / `compose.yaml` / `.dockerignore`: CLI と GUI のコンテナ実行。runtime / test のマルチステージ、非 root、データ・ログ・個人設定を除外。
+- `services/gui_server.py`: 標準ライブラリのみの読み取り専用 HTTP/HTML サーバー。loopback bind、Host 制限（userinfo・不正 IPv6 も拒否）、GET/HEAD のみ、CSP/nosniff/no-store/frame 拒否。Docker 用の `--allow-container-bind` は `0.0.0.0` / `::` のみ許可。
+- `Dockerfile` / `compose.yaml` / `.dockerignore`: CLI と GUI のコンテナ実行。runtime / test のマルチステージ、非 root、capability 全削除、`no-new-privileges`、read-only root、データ・ログ・秘密情報を除外。
 
 ### データ / 設定
 
@@ -84,7 +84,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 - 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録、就活管理、Main Agent ルーティング、知識管理、Coding Agent、GUI データ集計・HTTP・CLI
 - SQLite 接続の close 回帰テスト
-- Docker: test イメージ内の ruff + pytest、runtime イメージの `--help`、GUI の `/healthz` を確認
+- Docker: test イメージ内の ruff + pytest、runtime イメージの `--help` と uid=10001、compose 設定、GUI の `/healthz` を確認
+- ハードニング: GUI タグ正規化・LIKE エスケープ、Career 日付の datetime 正規化、Coding Agent の危険パッチ拒否、Host 検証を追加
 - 実 ffmpeg を使ったスモーク確認済み（一時ディレクトリ）
 - 実講義データを使ったテスト fixture は持たない（個人情報保護）
 
@@ -158,6 +159,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 14. Coding Agent は dry-run が既定で、コード生成・commit/push/PR/merge は行わない。`--test` は任意コマンドを実行するため、信頼できるコマンドのみ指定する。パッチ適用後のテスト失敗時は変更が worktree に残る。
 15. GUI は読み取り専用で、loopback bind と Host 制限を行うが認証は無い。`0.0.0.0` など外部公開は拒否する。データはローカルのみで、GUI からの更新・削除はできない。
 16. Docker の GUI はコンテナ内で `0.0.0.0` に bind するが、ホスト公開は `127.0.0.1` に限定し、Host ヘッダー制限も維持する。講義パイプライン（mlx-whisper / ffmpeg）と `gh` はイメージに含まない。UID/GID が合わない場合、bind mount の書き込みに失敗する。
+17. コンテナは read-only root のため、将来 `/app` や `/home` へ書き込む機能を追加する場合は compose の tmpfs / volume 調整が必要。
 
 ## 8. 更新ルール
 

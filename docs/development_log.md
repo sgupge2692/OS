@@ -134,6 +134,21 @@
 
 ## 2026-12-15
 
+### #73 直近機能のハードニングとレビュー
+
+- 対象: Career / Knowledge / Coding Agent / GUI / Docker
+- GUI 知識検索: タグを NFKC・casefold・`#` 除去で正規化し、短語 LIKE の `%` / `_` / `\` をエスケープ。`tag=AI` が `ai` に一致し、`q=%` の全件一致を解消
+- GUI サーバー: Host ヘッダーの userinfo と不正な IPv6 を拒否。例外でハンドラが落ちないよう修正
+- Career: 日付列に `datetime` を渡した場合、Asia/Tokyo の日付のみ保存。日時文字列が混入して比較・集計が壊れる問題を修正
+- Coding Agent: パッチ対象の `.git`、`..`、絶対パス、Windows ドライブ、NUL を適用前に拒否
+- Docker: compose に `cap_drop: ALL`、`no-new-privileges`、read-only root、`/tmp` tmpfs を追加。`.dockerignore` に秘密情報を追加
+- CI: compose 設定検証と runtime uid=10001 の検証を追加
+- テスト: ruff 成功、pytest 289 passed（+5）。Docker runtime `--help`、`gui --check`、compose GUI `/healthz` 200 を確認
+- PR: #74
+- マージ: Squash `52eb262`
+- main 検証: ruff 成功、pytest 289 passed
+- 運用影響: 読み取り専用 root のため、将来コンテナ内の `/app` や `/home` に書き込む機能は compose 調整が必要
+
 ### #70 Docker パッケージング（CLI/GUI）
 
 - 変更: `Dockerfile`, `compose.yaml`, `.dockerignore`, `.github/workflows/ci.yml`, `services/gui_server.py`, `ryotaos/gui_cli.py`
