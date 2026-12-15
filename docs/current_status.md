@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-15  
-基準コミット: `52eb262`（#73 ハードニング後）
+基準コミット: `4e3e43c`（#76 リリースフロー後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「処理済み講義を使った学習の継続」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Docker パッケージングは実装済み。直近機能のハードニングも完了。次は配布と GUI の書き込み・認証が課題である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Docker パッケージング・リリースバージョニングは実装済み。直近機能のハードニングも完了。次は GUI の書き込み・認証とマルチアーキテクチャ配布が課題である。
 
 ## 2. Git / CI
 
@@ -18,9 +18,10 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 289 passed |
+| テスト | `pytest` 292 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
+| リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
 | ブランチ運用 | Issue ごとに `feature/<issue>-<slug>` |
 
 ## 3. 実装済み
@@ -31,7 +32,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/state.py`: SQLite ジョブストア。状態、出力、警告、エラー、試行回数、fingerprint 重複排除。
 - `core/logging.py`: ローテーション付きファイルログ。
 - `core/skill.py` / `core/registry.py`: Skill 契約、登録、一覧、例外の構造化実行。
-- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents`、`knowledge add/import/list/search/show/edit/tag/tags/stats/export`、`code plan/apply/status`、`gui`（読み取り専用ローカル GUI）。
+- `core/version.py`: `__version__` を唯一のバージョン源にし、`pyproject.toml` と Dockerfile の既定値同期をテスト。
+- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents`、`knowledge add/import/list/search/show/edit/tag/tags/stats/export`、`code plan/apply/status`、`gui`（読み取り専用ローカル GUI）。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
@@ -70,7 +72,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `services/downloads_watcher.py`: Downloads のポーリング監視。安定判定（10秒×3回 + 30秒静止）、一時ファイル除外、未分類の保留、再警告抑制。
 - `services/downloads_watcher/service.sh`: launchd 登録。Python watcher を起動。
 - `services/gui_server.py`: 標準ライブラリのみの読み取り専用 HTTP/HTML サーバー。loopback bind、Host 制限（userinfo・不正 IPv6 も拒否）、GET/HEAD のみ、CSP/nosniff/no-store/frame 拒否。Docker 用の `--allow-container-bind` は `0.0.0.0` / `::` のみ許可。
-- `Dockerfile` / `compose.yaml` / `.dockerignore`: CLI と GUI のコンテナ実行。runtime / test のマルチステージ、非 root、capability 全削除、`no-new-privileges`、read-only root、データ・ログ・秘密情報を除外。
+- `Dockerfile` / `compose.yaml` / `.dockerignore`: CLI と GUI のコンテナ実行。runtime / test のマルチステージ、非 root、capability 全削除、`no-new-privileges`、read-only root、OCI バージョンラベル、データ・ログ・秘密情報を除外。
+- `.github/workflows/release.yml`: `v*` タグ時のみ version を検証し、test イメージを実行してから runtime を GHCR へ公開。`latest` は安定版のみ。
 
 ### データ / 設定
 
@@ -84,7 +87,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 - 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録、就活管理、Main Agent ルーティング、知識管理、Coding Agent、GUI データ集計・HTTP・CLI
 - SQLite 接続の close 回帰テスト
-- Docker: test イメージ内の ruff + pytest、runtime イメージの `--help` と uid=10001、compose 設定、GUI の `/healthz` を確認
+- Docker: test イメージ内の ruff + pytest、runtime イメージの `--help` / `--version` / uid=10001 / OCI ラベル、compose 設定、GUI の `/healthz` を確認
+- リリース: version / pyproject / Dockerfile の同期、`--version`、タグ限定 workflow、タグ不一致の拒否を確認
 - ハードニング: GUI タグ正規化・LIKE エスケープ、Career 日付の datetime 正規化、Coding Agent の危険パッチ拒否、Host 検証を追加
 - 実 ffmpeg を使ったスモーク確認済み（一時ディレクトリ）
 - 実講義データを使ったテスト fixture は持たない（個人情報保護）
@@ -107,8 +111,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | Main Agent | 自然言語を学習・計画・フィットネス・就活・知識の Skill にルーティング。読み取り即時/書き込み承認、スロット確認 | 複数ステップ分解、長期記憶、LLM意図判定、承認UI、GUIからの書き込み |
 | Knowledge | Markdown/テキスト/PDF取り込み、抽出的要約、タグ、FTS5検索、Obsidian向け書き出し。GUIで一覧・検索・詳細を閲覧 | YouTube/URL自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UIでの編集 |
 | Coding Agent | Issue/タスクからplan/apply/status。パッチ検証、テスト、ブランチ作成、PR手順の提示 | LLMコード生成、自動commit/push/PR、複数パッチ、レビュー、GUIからの実行 |
-| GUI | 読み取り専用のローカル Web UI。概要・学習・フィットネス・就活・知識・計画、知識検索/詳細。Docker で起動可能 | 書き込み、認証、ページネーション、グラフ、レジストリ配布 |
-| Docker | CLI/GUI の runtime / test イメージ、compose、CI ビルド、GUI の loopback 公開 | レジストリ配布、バージョニング、講義パイプライン対応 |
+| GUI | 読み取り専用のローカル Web UI。概要・学習・フィットネス・就活・知識・計画、知識検索/詳細。Docker で起動可能 | 書き込み、認証、ページネーション、グラフ |
+| Docker | CLI/GUI の runtime / test イメージ、compose、CI ビルド、GUI の loopback 公開、OCI ラベル | マルチアーキテクチャ、講義パイプライン対応 |
+| リリース | `v*` タグでの version 検証、test 実行、GHCR 公開 workflow | GHCR への実公開、GitHub Release 作成、署名 |
 | ログ | ファイル出力 | 構造化ログ、個人情報マスキング、ジョブ相関 ID |
 
 ## 5. 未実装
@@ -125,7 +130,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 - Main Agent の複数ステップ分解、長期記憶、LLM意図判定
 - Coding Agent の LLMコード生成、自動commit/push/PR、複数パッチ
-- レジストリ配布、バージョニング
+- GHCR への実公開、マルチアーキテクチャ配布、イメージ署名
 - GUI からの書き込み、認証
 
 ## 6. 運用状況（調査時点）
@@ -160,6 +165,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 15. GUI は読み取り専用で、loopback bind と Host 制限を行うが認証は無い。`0.0.0.0` など外部公開は拒否する。データはローカルのみで、GUI からの更新・削除はできない。
 16. Docker の GUI はコンテナ内で `0.0.0.0` に bind するが、ホスト公開は `127.0.0.1` に限定し、Host ヘッダー制限も維持する。講義パイプライン（mlx-whisper / ffmpeg）と `gh` はイメージに含まない。UID/GID が合わない場合、bind mount の書き込みに失敗する。
 17. コンテナは read-only root のため、将来 `/app` や `/home` へ書き込む機能を追加する場合は compose の tmpfs / volume 調整が必要。
+18. リリースは `v*` タグ push で GHCR へ公開される。タグ作成前に version / pyproject / Dockerfile の一致とテストを確認する。イメージは linux/amd64 のみで、GHCR の公開範囲は GitHub Packages 設定に依存する。
 
 ## 8. 更新ルール
 
