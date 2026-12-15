@@ -132,6 +132,21 @@
 - 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
 - 注意: カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフは未実装
 
+### #58 Main Agent Integration（自然言語ルーティング）
+
+- 変更: `agents/main_agent.py`, `ryotaos/agent_cli.py`, `ryotaos/cli.py`
+- 機能: 自然言語の意図判定、スロット抽出、読み取り即時実行、書き込み承認、確認質問、未対応時の候補提示
+- CLI: `agent ask/route/intents`
+- 対象: 学習記録・分析・進捗、日次/週次計画・レビュー・繰越、筋トレ記録・目安・状況・種目、就活の期限・状況・面接・企業・応募・TODO
+- 安全: 外部API・LLMなし。登録済み Skill のみ実行。書き込みは `--execute` 必須。削除・外部送信・任意シェル実行なし
+- テスト: ruff 成功、pytest 242 passed
+- 統合スモーク: `agent intents/route/ask`、学習記録、筋トレ記録、就活期限・状況、TODO追加、`--json`、`--execute`
+- PR: #59
+- マージ: Squash `1968fbc`
+- main 検証: ruff 成功、pytest 242 passed
+- 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
+- 注意: キーワードベースのため表現によっては未対応・誤判定があり得る。複数ステップ分解・長期記憶・LLM意図判定は未実装
+
 ### #55 Career System（企業・応募・選考・面接・分析）
 
 - 変更: `core/career.py`, `ryotaos/career_cli.py`, `skills/career/application_tracker.py`, `skills/career/interview_manager.py`, `skills/career/career_analytics.py`, `ryotaos/cli.py`, `skills/registry.py`
