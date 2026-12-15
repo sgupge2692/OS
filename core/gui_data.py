@@ -7,6 +7,7 @@ DB が無い場合は作成せず `available: False` を返す。書き込みは
 from __future__ import annotations
 
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -52,6 +53,15 @@ def _version(connection: sqlite3.Connection | None) -> int | None:
 
 def _today() -> str:
     return datetime.now(TIMEZONE).date().isoformat()
+
+
+def _tag_filter(value: str) -> str:
+    return unicodedata.normalize("NFKC", value).strip().lstrip("#").strip().casefold()
+
+
+def _like_pattern(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
 
 
 def _availability(settings: Settings) -> dict:
@@ -506,6 +516,7 @@ def career_page(settings: Settings, *, today: str | None = None) -> dict:
 
 
 def knowledge_page(settings: Settings, *, query: str = "", tag: str = "") -> dict:
+    tag = _tag_filter(tag)
     data = {"query": query, "tag": tag, "version": None, "available": False, "error": None}
     path = settings.data_root / "knowledge.db"
     if not path.exists():
@@ -552,9 +563,10 @@ def knowledge_page(settings: Settings, *, query: str = "", tag: str = "") -> dic
                 else:
                     for term in terms:
                         clauses.append(
-                            "(s.title LIKE ? OR s.content LIKE ? OR s.summary LIKE ?)"
+                            "(s.title LIKE ? ESCAPE '\\' OR s.content LIKE ? ESCAPE '\\' "
+                            "OR s.summary LIKE ? ESCAPE '\\')"
                         )
-                        like = f"%{term}%"
+                        like = _like_pattern(term)
                         params.extend([like, like, like])
             filter_sql = f" AND {' AND '.join(clauses)}" if clauses else ""
             if use_fts:

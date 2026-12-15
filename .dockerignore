@@ -14,6 +14,14 @@ logs
 *.log
 config/settings.json
 
+# 認証情報・秘密鍵
+.env
+.env.*
+.git-credentials
+.ssh
+*.pem
+*.key
+
 # 実行に不要な文書
 docs
 RyotaOS_MASTER_SPEC.md
