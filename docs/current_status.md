@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-15  
-基準コミット: `fb851e5`（#52 までマージ後）
+基準コミット: `953bb38`（#55 までマージ後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「処理済み講義を使った学習の継続」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録は実装済み。外部カレンダーや意味理解に基づく分析との連携が次の課題である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理は実装済み。次は Skill Registry を使った Main Agent の自然言語ルーティングが課題である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 220 passed |
+| テスト | `pytest` 235 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest）成功 |
 | ブランチ運用 | Issue ごとに `feature/<issue>-<slug>` |
@@ -31,12 +31,13 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/state.py`: SQLite ジョブストア。状態、出力、警告、エラー、試行回数、fingerprint 重複排除。
 - `core/logging.py`: ローテーション付きファイルログ。
 - `core/skill.py` / `core/registry.py`: Skill 契約、登録、一覧、例外の構造化実行。
-- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest`。
+- `ryotaos/cli.py`: `lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest`、`career company/applications/interview/question/task/deadlines/summary`。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
 - `core/planning.py` / `ryotaos/planning_cli.py`: 日次/週次 TODO、優先度、見積時間、日別学習可能時間、繰越、日次/週次レビュー。
 - `core/fitness.py` / `ryotaos/fitness_cli.py`: 種目・セット・体重・体脂肪率・睡眠・疲労の記録と、期間サマリ・漸進的負荷の目安。
+- `core/career.py` / `ryotaos/career_cli.py`: 企業・応募・選考履歴・ES期限・面接・質問・TODO・就活分析。
 
 ### Skills
 
@@ -51,6 +52,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `skills/university/study_analytics.py`: 学習分析 Skill。`university.analytics` として登録。
 - `skills/university/planning.py`: 日次/週次計画とレビューの Skill。`university.planning` として登録。`replan` は `study_planner`、`analytics` は `study_analytics` へ委譲。
 - `skills/health/fitness.py`: 筋トレ・体重・体調の Skill。`health.fitness` として登録。
+- `skills/career/application_tracker.py`: 企業・応募・選考・TODO の Skill。`career.applications` として登録。
+- `skills/career/interview_manager.py`: 面接・質問・逆質問の Skill。`career.interviews` として登録。
+- `skills/career/career_analytics.py`: 期限・集計の Skill。`career.analytics` として登録。
 
 ### Services
 
@@ -63,12 +67,12 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `config/courses.json`: 科目名と判定パターン。現在はマルチメディア情報処理とオペレーティングシステムを登録。
 - `config/settings.example.json`: 設定例。`config/settings.json` は Git 管理外。
 - `data/jobs.db`: 講義処理ジョブ。`data/university/<slug>/{lectures,audio,transcripts,notes,assignments,anki,exams}`。
-- `data/study.db`: 学習記録・計画・レビュー（`user_version` 3）。`data/fitness.db`: 筋トレ・体重・体調（`user_version` 1）。
+- `data/study.db`: 学習記録・計画・レビュー（`user_version` 3）。`data/fitness.db`: 筋トレ・体重・体調（`user_version` 1）。`data/career.db`: 企業・応募・選考・面接・TODO（`user_version` 1）。
 - `data/`、`logs/*.log`、`.venv/`、`config/settings.json` は Git 管理外。
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録、就活管理
 - SQLite 接続の close 回帰テスト
 - 実 ffmpeg を使ったスモーク確認済み（一時ディレクトリ）
 - 実講義データを使ったテスト fixture は持たない（個人情報保護）
@@ -87,6 +91,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | 監視 | ポーリングで安定判定 | fswatch イベント、停止/再開の CLI 状態表示 |
 | Skill 呼び出し | Registry と `skills specs` を実装 | 既存 Skill の移行、Agent からの実行 |
 | フィットネス | 種目・セット・体重・体脂肪率・睡眠・疲労を記録し、期間サマリと漸進的負荷の目安を表示 | カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフ |
+| 就活 | 企業・応募・選考履歴・ES期限・面接・質問・TODO・期間分析 | ES本文、自己分析、OB/OG、SPI計画、カレンダー連携 |
 | ログ | ファイル出力 | 構造化ログ、個人情報マスキング、ジョブ相関 ID |
 
 ## 5. 未実装
@@ -101,7 +106,6 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### その他
 
-- Career System
 - Knowledge Management（PDF/記事/YouTube 要約、Obsidian、検索）
 - Main Agent（自然言語ルーティング、タスク分解、承認フロー）
 - Coding Agent（Issue から PR）
@@ -132,6 +136,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 8. 学習データのスキーマは `user_version` で管理（現在 v3）。保存期間・バックアップ方針は未決定。
 9. SQLite 接続リークは修正済み。長時間稼働の FD 監視を継続する。
 10. 学習データのバックアップは手動。`study.db` の定期コピー方針を決める必要がある。
+11. 就活データは個人情報を含む。`career.db` はローカルのみで、外部送信は行わない。保存期間・バックアップ方針は未決定。
 
 ## 8. 更新ルール
 

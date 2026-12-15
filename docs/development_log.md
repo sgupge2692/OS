@@ -132,6 +132,22 @@
 - 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
 - 注意: カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフは未実装
 
+### #55 Career System（企業・応募・選考・面接・分析）
+
+- 変更: `core/career.py`, `ryotaos/career_cli.py`, `skills/career/application_tracker.py`, `skills/career/interview_manager.py`, `skills/career/career_analytics.py`, `ryotaos/cli.py`, `skills/registry.py`
+- 機能: 企業情報・検索、応募、8種の選考ステータスと履歴、ES期限、面接日程、質問・逆質問、企業研究メモ、応募ごとのTODO、期限一覧、期間別分析
+- 重複防止: 企業は正規化名、応募は企業×職種で一意
+- 日時: Asia/Tokyo。面接日時は `+09:00` の ISO 8601
+- DB: `data/career.db` を新設（`jobs.db` / `study.db` / `fitness.db` と分離、`user_version` 1）。追記中心
+- 出力: `career company/applications/interview/question/task/deadlines/summary`、`career.applications` / `career.interviews` / `career.analytics` Skill
+- テスト: ruff 成功、pytest 235 passed
+- 統合スモーク: 企業→応募→ステータス変更→面接→逆質問→TODO→deadlines→summary。`career.db` の `user_version` 1 / integrity ok、他DB未作成、`skills specs` が career 3 Skill を返す
+- PR: #56
+- マージ: Squash `953bb38`
+- main 検証: ruff 成功、pytest 235 passed
+- 運用影響: なし。読み取り・追記のみのため Watcher / 講義ジョブは再起動不要
+- 注意: 就活情報は個人情報を含むためローカルのみ。外部API送信なし。ES本文・自己分析・OB/OG・SPI計画・カレンダー連携は未実装
+
 ### #35 SQLite 接続リーク修正
 
 - 背景: Watcher が 8 本処理した時点で `Too many open files`
