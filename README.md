@@ -352,6 +352,24 @@ python3 -m ryotaos knowledge export <SOURCE_ID> --out ~/vault/inbox
 - Main Agent から `知識を検索「...」` / `ナレッジ一覧` / `ナレッジの統計` をルーティングできる
 - Skill Registry では `knowledge.base` として利用できる
 
+### Coding Agent (CLI)
+Issue/タスクからブランチ作成、パッチ適用、テスト、PR 手順の提示までを扱う。v1 は dry-run を既定とし、コード生成・commit・push・PR 作成・merge は自動実行しない。
+```bash
+python3 -m ryotaos code status
+python3 -m ryotaos code plan --task "hello を更新" --patch fix.diff
+python3 -m ryotaos code plan --issue 64 --patch fix.diff --test "python3 -m pytest -q"
+python3 -m ryotaos code apply --task "hello を更新" --patch fix.diff --test "python3 -m pytest -q"
+python3 -m ryotaos code plan --task-file task.md --patch fix.diff --json
+```
+- `code plan` は読み取り専用。リポジトリ状態、ブランチ名、パッチ検証、推定テスト、手順、警告を表示する
+- `code apply` は明示時のみ、クリーンな worktree でブランチ作成・パッチ適用・テスト実行を行う
+- パッチはユーザー提供の unified diff。LLM / 外部APIによるコード生成は行わない
+- Issue は `--issue` で `gh issue view` から読み取る（gh の認証が必要）
+- commit / push / PR 作成 / merge / force-push / 削除は自動実行せず、次のコマンドとして表示する
+- dirty worktree、base 不在、ブランチ重複、パッチ不正、テスト失敗を検出して停止する。テスト失敗時は変更を worktree に残す
+- git は読み取り・適用の許可コマンドのみ、シェル実行なし（引数リスト）。テストコマンドは `--test` で明示指定する
+- テストコマンドは `pyproject.toml` / `pytest.ini` / `tox.ini` / `tests/` / `package.json` / `Cargo.toml` / `go.mod` から推定する
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
