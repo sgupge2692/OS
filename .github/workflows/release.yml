@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate version and tag
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          from core.version import __version__
+
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          version = project["project"]["version"]
+          dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
+          match = re.search(r"^ARG RYOTAOS_VERSION=(.+)$", dockerfile, re.MULTILINE)
+          tag = os.environ["GITHUB_REF_NAME"]
+          if match is None:
+              raise SystemExit("Dockerfile default version is missing")
+
+          if not (version == __version__ == match.group(1)):
+              raise SystemExit(
+                  f"version mismatch: pyproject={version}, core={__version__}, "
+                  f"dockerfile={match.group(1)}"
+              )
+          if tag != f"v{version}":
+              raise SystemExit(f"tag {tag} does not match v{version}")
+          PY
+
+      - name: Build and test image
+        run: docker build --target test -t ryotaos:release-test .
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push runtime image
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          image="${IMAGE,,}"
+          version="${GITHUB_REF_NAME#v}"
+          tags=(-t "$image:$version")
+          if [[ "$version" != *-* ]]; then
+            tags+=(-t "$image:latest")
+          fi
+          docker build --target runtime \
+            --build-arg RYOTAOS_VERSION="$version" \
+            "${tags[@]}" .
+          docker push "$image:$version"
+          if [[ "$version" != *-* ]]; then
+            docker push "$image:latest"
+          fi

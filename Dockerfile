@@ -9,6 +9,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+ARG RYOTAOS_VERSION=0.1.0
+LABEL org.opencontainers.image.title="RyotaOS" \
+      org.opencontainers.image.description="Personal Operating System" \
+      org.opencontainers.image.version="${RYOTAOS_VERSION}"
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
@@ -27,6 +32,8 @@ CMD ["--help"]
 FROM base AS test
 
 RUN python -m pip install --no-cache-dir "pytest>=8" "ruff>=0.6"
+COPY Dockerfile ./
+COPY .github ./.github
 COPY tests ./tests
 RUN ruff check . && pytest
 

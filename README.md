@@ -402,6 +402,21 @@ RYOTAOS_UID=$(id -u) RYOTAOS_GID=$(id -g) docker compose --profile gui up gui
 - 講義パイプライン（mlx-whisper / ffmpeg）は Linux コンテナの対象外。`gh` CLI も含めない
 - データ・ログ・`config/settings.json` は `.dockerignore` でイメージから除外する
 
+### リリース / GHCR
+バージョンは `core/version.py` の `__version__` を唯一の源とする。`pyproject.toml` と Dockerfile の既定値はテストで同期を確認する。
+```bash
+python3 -m ryotaos --version
+ruff check . && pytest
+git tag -a v0.1.0 -m "RyotaOS v0.1.0"
+git push origin v0.1.0
+```
+- `v*` タグの push 時だけ `.github/workflows/release.yml` が runtime イメージを GHCR へ公開する
+- 通常の push / PR では公開しない。タグ作成も自動化しない
+- 公開先は `ghcr.io/<owner>/<repo>:<version>`。安定版のみ `:latest` も更新する（`v0.1.0-rc1` などは version のみ）
+- イメージは linux/amd64 のみ。GitHub Release の作成や複数アーキテクチャ対応は未実装
+- GHCR パッケージの公開範囲は GitHub の Packages 設定に従う（既定は private）
+- リリース前に version / pyproject / Dockerfile の一致、`ruff check .`、`pytest` を確認する
+
 ### 環境構築 (.venv)
 ```bash
 brew install uv
