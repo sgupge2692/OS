@@ -190,6 +190,15 @@ SQLite / Files / External Tools
 - 個人データ: ローカルのみ。URL/YouTube の自動取得・外部送信なし
 - 未実装: YouTube/URL 自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UIでの編集
 
+### #89 Exam Question Generator（実装済み）
+
+- 入力: Markdown ノート、`Q:/A:/解説:` 形式の過去問
+- 出力: 出典・タグ・難易度・解答・解説付きの問題、学習記録ベースの弱点候補
+- 方式: ローカル決定論。定義・箇条書き・強調語・過去問 Q/A のみを使用し、出典のない問題は生成しない
+- CLI: `exam generate`、Skill: `university.exam`、Main Agent: 「「OS」の試験問題を作って」、GUI: `/exam`
+- 保存: `--out` 指定時のみ。既存ファイルは `--force` なしで上書きしない
+- 未実装: 解答履歴・正答率分析、選択式、問題編集、PDF/画像取り込み
+
 ### #64 Coding Agent（dry-runオーケストレーション、実装済み）
 
 - 入力: タスク文字列/ファイル、GitHub Issue（任意）、unified diff、テストコマンド、base ブランチ
