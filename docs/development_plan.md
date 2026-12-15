@@ -173,7 +173,7 @@ SQLite / Files / External Tools
 - CLI: `agent ask/route/intents`
 - 対象: 学習記録・分析・進捗、日次/週次計画・レビュー・繰越、筋トレ記録・目安・状況・種目、就活の期限・状況・面接・企業・応募・TODO
 - 安全: 削除・外部送信・任意シェル実行なし。Skill Registry の登録済み Skill のみ実行
-- 未実装: 複数ステップのタスク分解、長期記憶、LLM意図判定、承認UI、GUI
+- 未実装: 複数ステップのタスク分解、長期記憶、LLM意図判定、承認UI、GUIからの書き込み
 
 ### #61 Knowledge Management（実装済み）
 
@@ -188,7 +188,7 @@ SQLite / Files / External Tools
 - CLI: `knowledge add/import/list/search/show/edit/tag/tags/stats/export`
 - Skill: `knowledge.base`。Main Agent から検索・一覧・統計へルーティング
 - 個人データ: ローカルのみ。URL/YouTube の自動取得・外部送信なし
-- 未実装: YouTube/URL 自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UI
+- 未実装: YouTube/URL 自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UIでの編集
 
 ### #64 Coding Agent（dry-runオーケストレーション、実装済み）
 
@@ -199,11 +199,22 @@ SQLite / Files / External Tools
 - 安全: シェル実行なし、git の許可コマンドのみ、dirty/base不在/ブランチ重複/パッチ不正/テスト失敗で停止
 - Issue: `gh issue view` による読み取りのみ。gh 未導入・未認証時はエラー
 - コード生成: 行わない。パッチはユーザー提供の unified diff
-- 未実装: LLMコード生成、自動commit/push/PR、複数パッチ、レビュー、GUI
+- 未実装: LLMコード生成、自動commit/push/PR、複数パッチ、レビュー、GUIからの実行
+
+### #67 読み取り専用ローカルGUI（実装済み）
+
+- 起動: `ryotaos gui`。既定は `127.0.0.1:8765`、`--port 0` で自動割当、`--check` で読み取り検証
+- ページ: 概要 / 学習 / フィットネス / 就活 / 知識 / 計画
+- 概要: 各DBの集計、直近14日の予定、DBの有無と `user_version`
+- 知識: 一覧、FTS5検索（短語はLIKE）、タグ絞り込み、詳細表示
+- 実装: `core/gui_data.py`（読み取り専用集計）、`services/gui_server.py`（HTML/HTTP）、`ryotaos/gui_cli.py`
+- 安全: SQLite `mode=ro`、DB未作成時はファイルを作らない、GET/HEADのみ、loopback bind + Host制限、HTMLエスケープ、CSP/nosniff/no-store/frame拒否
+- 依存: Python標準ライブラリのみ。JavaScript・CDN・外部通信なし
+- 未実装: GUIからの書き込み、認証、ページネーション、グラフ、Docker配布
 
 ### 以降
 
-- GUI/Docker。
+- Docker。
 - 各領域で「記録 → 分析 → 提案」の順に実装する。
 
 ## 5. データ設計の原則
