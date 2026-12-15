@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import socket
 from datetime import datetime
@@ -13,6 +14,8 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
+from agents.explain import explain_result
+from agents.main_agent import EXAMPLES, MainAgent
 from core.config import Settings
 from core.gui_data import (
     TIMEZONE,
@@ -24,6 +27,7 @@ from core.gui_data import (
     planning_page,
     study_page,
 )
+from skills.registry import build_registry
 
 LOGGER = logging.getLogger("ryotaos.gui")
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -31,6 +35,7 @@ CONTAINER_BIND_HOSTS = {"0.0.0.0", "::"}
 
 NAV = (
     ("/", "概要"),
+    ("/assistant", "アシスタント"),
     ("/study", "学習"),
     ("/fitness", "フィットネス"),
     ("/career", "就活"),
@@ -1002,6 +1007,106 @@ def render_planning(data: dict) -> str:
     return _page("計画", "/planning", content)
 
 
+AGENT_STATUS_LABELS = {
+    "ok": "実行済み",
+    "unknown": "意図不明",
+    "needs_input": "入力不足",
+    "needs_confirmation": "書き込み未実行",
+    "error": "エラー",
+}
+AGENT_STATUS_TONES = {
+    "ok": "ok",
+    "unknown": "warn",
+    "needs_input": "warn",
+    "needs_confirmation": "warn",
+    "error": "danger",
+}
+
+
+def render_assistant(settings: Settings, query: str) -> str:
+    query = query.strip()[:500]
+    examples = " ".join(
+        f'<a class="tag" href="/assistant?q={quote(example, safe="")}">{escape(example)}</a>'
+        for example in EXAMPLES[:8]
+    )
+    form = f"""
+<form class="search" method="get" action="/assistant">
+  <label>自然言語の指示
+    <input type="search" name="q" value="{escape(query, quote=True)}"
+           maxlength="500" autocomplete="off"
+           placeholder="例: 今日のTODO / 学習状況 / 筋トレの目安">
+  </label>
+  <button type="submit">実行</button>
+  <a href="/assistant">クリア</a>
+</form>
+<div class="notice">この画面は読み取り専用です。書き込み操作は実行しません。</div>
+<p class="muted">対応例: {examples}</p>
+"""
+    if not query:
+        content = form + """
+<h2>できること</h2>
+<div class="section">
+  <p>既存の Skill を決定論的に選び、ローカルデータだけを読み取って日本語で説明します。</p>
+  <ul class="recommend">
+    <li>今日・今週の計画、学習状況、学習分析</li>
+    <li>筋トレ状況、漸進的負荷の目安、種目一覧</li>
+    <li>就活の期限、面接予定、応募・企業一覧</li>
+    <li>ローカル知識の検索・一覧・統計</li>
+  </ul>
+  <p class="muted">書き込み・削除・外部通信・認証は行いません。</p>
+</div>
+"""
+        return _page("アシスタント", "/assistant", content)
+
+    agent = MainAgent(build_registry(), settings)
+    result = agent.handle(query, readonly_only=True, log_execution=True)
+    plan = result.plan
+    status = AGENT_STATUS_LABELS.get(result.status, result.status)
+    tone = AGENT_STATUS_TONES.get(result.status, "")
+    explanation = explain_result(result)
+    errors = "".join(_error_box(error) for error in result.errors)
+    questions = "".join(f"<li>{escape(question)}</li>" for question in plan.questions)
+    questions_html = (
+        f'<h2>確認事項</h2><div class="section"><ul>{questions}</ul></div>'
+        if questions
+        else ""
+    )
+    plan_rows = [
+        ["意図", plan.intent or "不明"],
+        ["Skill", plan.skill or "未選択"],
+        ["種別", "読み取り" if plan.read_only else "書き込み（未実行）"],
+        ["説明", plan.description or "-"],
+        ["確信度", f"{plan.confidence:.1f}"],
+    ]
+    payload_json = json.dumps(plan.payload, ensure_ascii=False, indent=2)
+    output = result.output or {}
+    raw_json = json.dumps(output, ensure_ascii=False, indent=2)
+    raw_html = (
+        f'<details><summary>実行結果の詳細（JSON）</summary>'
+        f'<pre class="content">{escape(raw_json)}</pre></details>'
+        if output
+        else ""
+    )
+    content = f"""
+{form}
+<div class="split">
+  <h2>実行結果</h2>
+  {_badge(status, tone)}
+</div>
+<p class="sub">入力: {escape(query)}</p>
+{errors}
+<pre class="content">{escape(explanation)}</pre>
+{questions_html}
+<h2>実行計画</h2>
+<div class="section">
+  {_table(["項目", "内容"], plan_rows)}
+  <details><summary>Skill に渡した入力</summary><pre class="content">{escape(payload_json)}</pre></details>
+</div>
+{raw_html}
+"""
+    return _page("アシスタント", "/assistant", content)
+
+
 def render_not_found() -> str:
     return _page("404", "", '<p class="empty">ページが見つかりません。</p>')
 
@@ -1017,6 +1122,9 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str]:
         return 204, "text/plain; charset=utf-8", ""
     if path == "/":
         return 200, "text/html; charset=utf-8", render_dashboard(dashboard(settings))
+    if path == "/assistant":
+        term = (query.get("q") or [""])[0][:500]
+        return 200, "text/html; charset=utf-8", render_assistant(settings, term)
     if path == "/study":
         return 200, "text/html; charset=utf-8", render_study(study_page(settings))
     if path == "/fitness":

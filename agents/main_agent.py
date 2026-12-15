@@ -6,14 +6,19 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+from core.agent_log import record_execution
 from core.config import Settings
 from core.registry import SkillRegistry
 from core.skill import SkillContext, SkillResult
+from core.skill_validation import validate_skill_payload
+
+LOGGER = logging.getLogger("ryotaos.agent")
 
 Builder = Callable[[re.Match[str], str, date, dict], tuple[dict, list[str], list[str]]]
 
@@ -686,8 +691,43 @@ class MainAgent:
         execute: bool = False,
         today: date | None = None,
         overrides: dict | None = None,
+        readonly_only: bool = False,
+        log_execution: bool = False,
     ) -> AgentResult:
         plan = self.route(text, today=today, overrides=overrides)
+        result = self._handle_plan(
+            plan,
+            execute=execute,
+            readonly_only=readonly_only,
+        )
+        if log_execution and self.settings is not None:
+            entry = self.registry.get(plan.skill) if plan.skill else None
+            spec = entry[0] if entry else None
+            output = result.output or {}
+            try:
+                record_execution(
+                    self.settings,
+                    query=text,
+                    intent=plan.intent,
+                    skill=plan.skill,
+                    read_only=plan.read_only,
+                    status=result.status,
+                    message=result.message,
+                    errors=result.errors,
+                    trace_id=str(output.get("trace_id", "")),
+                    spec=spec,
+                )
+            except OSError:
+                LOGGER.exception("Main Agent の実行ログを書き込めませんでした")
+        return result
+
+    def _handle_plan(
+        self,
+        plan: RoutePlan,
+        *,
+        execute: bool,
+        readonly_only: bool,
+    ) -> AgentResult:
         if plan.intent is None or plan.skill is None:
             return AgentResult(
                 status="unknown",
@@ -700,11 +740,33 @@ class MainAgent:
                 plan=plan,
                 message="実行に必要な情報が不足しています。",
             )
-        if not plan.read_only and not execute:
+        entry = self.registry.get(plan.skill)
+        if entry is None:
+            return AgentResult(
+                status="error",
+                plan=plan,
+                message="選択された Skill は実行できません。",
+                errors=[f"Skill が見つかりません: {plan.skill}"],
+            )
+        spec, _ = entry
+        schema_errors = validate_skill_payload(spec, plan.payload)
+        if schema_errors:
+            return AgentResult(
+                status="error",
+                plan=plan,
+                message="入力内容が Skill のスキーマに合いません。",
+                errors=schema_errors,
+            )
+        if not plan.read_only and (readonly_only or not execute):
+            message = (
+                "この画面は読み取り専用です。書き込み操作は実行できません。"
+                if readonly_only
+                else "書き込み操作です。実行するには --execute を付けてください。"
+            )
             return AgentResult(
                 status="needs_confirmation",
                 plan=plan,
-                message="書き込み操作です。実行するには --execute を付けてください。",
+                message=message,
             )
         result: SkillResult = self.registry.run(
             plan.skill,

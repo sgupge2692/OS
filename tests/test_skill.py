@@ -2,6 +2,7 @@ import pytest
 
 from core.registry import SkillRegistry
 from core.skill import SkillContext, SkillResult, SkillSpec, skill
+from core.skill_validation import validate_skill_payload
 
 
 def test_skill_spec_validation():
@@ -120,3 +121,18 @@ def test_builtin_registry_loads_without_skills():
     registry = build_registry()
 
     assert isinstance(registry, SkillRegistry)
+
+
+def test_payload_validation_checks_action_and_scalars():
+    spec = SkillSpec(
+        name="validate",
+        version="1",
+        description="validate",
+        input_schema={"action": "log/status", "minutes": "int"},
+    )
+
+    assert validate_skill_payload(spec, {"action": "log", "minutes": 45}) == []
+    assert "action" in validate_skill_payload(spec, {"action": "delete"})[0]
+    assert "minutes" in validate_skill_payload(spec, {"action": "log", "minutes": -1})[0]
+    assert "入れ子" in validate_skill_payload(spec, {"action": "log", "notes": {"x": 1}})[0]
+    assert "文字" in validate_skill_payload(spec, {"action": "log", "notes": "x" * 2001})[0]

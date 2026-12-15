@@ -123,7 +123,13 @@ def run_agent(args: argparse.Namespace, settings: Settings) -> int:
             _print_plan(plan)
         return 0
 
-    result = agent.handle(args.text, execute=args.execute, today=today, overrides=overrides)
+    result = agent.handle(
+        args.text,
+        execute=args.execute,
+        today=today,
+        overrides=overrides,
+        log_execution=True,
+    )
     if args.json:
         print(json.dumps(result.to_dict(), ensure_ascii=False))
     else:
