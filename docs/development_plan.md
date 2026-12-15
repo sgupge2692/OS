@@ -148,9 +148,24 @@ SQLite / Files / External Tools
 - Skill: `health.fitness`（ローカル決定論、外部 API 不使用）
 - 未実装: カロリー・タンパク質、増量/減量計画、BIG3 推定、停滞分析、グラフ、疲労管理の高度化
 
+### #55 Career System（実装済み）
+
+- 入力: 企業情報、応募、選考ステータス、ES期限、面接日程、質問・逆質問、企業研究メモ、応募ごとのTODO
+- 出力: 応募一覧、選考履歴、期限一覧、期間別サマリ（ステータス別・面接・TODO・停滞応募・警告・推奨）
+- ステータス: `INTERESTED` / `APPLIED` / `DOCUMENT_SCREENING` / `APTITUDE_TEST` / `INTERVIEW` / `OFFER` / `REJECTED` / `WITHDRAWN`
+- 履歴: 初回登録と変更を `status_events` に保存。既存データは削除しない
+- 重複防止: 企業は正規化名、応募は企業×職種で一意
+- 日時: Asia/Tokyo。面接日時は `+09:00` の ISO 8601 で保存
+- DB: `data/career.db` を新設（`jobs.db` / `study.db` / `fitness.db` と分離、`user_version` 1）
+- CLI: `career company/applications/interview/question/task/deadlines/summary`
+- Skill: `career.applications`（企業・応募・選考・TODO）、`career.interviews`（面接・質問）、`career.analytics`（期限・集計）
+- 個人情報: ローカルのみ。外部 API 送信なし
+- Planning 連携: TODOは `due_on` / `priority` / `estimated_minutes` を持ち、`--json` で参照可能。DB間の自動書き込みはしない
+- 未実装: ES本文管理、自己分析・ガクチカ・志望動機の下書き、OB/OG履歴、SPI/Webテスト計画、業界研究、カレンダー連携
+
 ### 以降
 
-- Career、Knowledge、Main Agent、Coding Agent、GUI/Docker。
+- Knowledge、Main Agent、Coding Agent、GUI/Docker。
 - 各領域で「記録 → 分析 → 提案」の順に実装する。
 
 ## 5. データ設計の原則

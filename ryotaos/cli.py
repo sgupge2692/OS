@@ -14,6 +14,8 @@
     python -m ryotaos planning review daily
     python -m ryotaos fitness status --days 7
     python -m ryotaos fitness suggest ベンチプレス
+    python -m ryotaos career applications list
+    python -m ryotaos career deadlines
 """
 
 from __future__ import annotations
@@ -24,11 +26,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from core.career import CareerError
 from core.config import ConfigError, Settings, load_settings
 from core.fitness import FitnessError
 from core.logging import setup_logging
 from core.state import JobStore
 from core.study import StudyError
+from ryotaos.career_cli import add_career_parser, run_career
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
 from ryotaos.planning_cli import add_planning_parser, run_planning
 from ryotaos.study_cli import add_study_parser, run_study
@@ -104,6 +108,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_study_parser(sub)
     add_planning_parser(sub)
     add_fitness_parser(sub)
+    add_career_parser(sub)
 
     return parser
 
@@ -317,7 +322,9 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_planning(args, settings)
         if args.command == "fitness":
             return run_fitness(args, settings)
-    except (ConfigError, PipelineError, StudyError, FitnessError) as e:
+        if args.command == "career":
+            return run_career(args, settings)
+    except (ConfigError, PipelineError, StudyError, FitnessError, CareerError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2
 
