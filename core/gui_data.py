@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from core.career import STATUSES as CAREER_STATUSES
 from core.config import Settings
+from core.fitness import FitnessError, fitness_analytics
 from core.planning import build_agenda
 from core.state import ACTIVE_STATUSES
 from core.state import STATUSES as JOB_STATUSES
@@ -622,7 +623,8 @@ def fitness_page(settings: Settings, *, today: str | None = None) -> dict:
                        (SELECT COUNT(*) FROM exercises) AS exercises
                 """,
             )
-    except sqlite3.Error as exc:
+        data["analytics"] = fitness_analytics(path, days=28, today=day_text)
+    except (sqlite3.Error, FitnessError) as exc:
         data["error"] = str(exc)
     return data
 

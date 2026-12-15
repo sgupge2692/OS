@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-15  
-基準コミット: `db0176e`（#95 Knowledge Search 後）
+基準コミット: `334301c`（#95 Knowledge Search 文書更新後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み（`b8be72a`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 327 passed |
+| テスト | `pytest` 330 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -36,14 +36,14 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/agent_log.py`: Main Agent の実行意図・Skill・状態をローカル JSONL に記録。個人 payload は保存しない。
 - `core/version.py`: `__version__` を唯一のバージョン源にし、`pyproject.toml` と Dockerfile の既定値同期をテスト。
 - `core/study.py`: `StudyStore(readonly=True)` により、既存の分析・計画APIをDB書き込みなしで再利用。
-- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status`、`gui`（読み取り専用ローカル GUI）。
+- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest/analytics`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status`、`gui`（読み取り専用ローカル GUI）。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
 - `core/exam_generator.py`: ノートの定義・箇条書き・強調語と過去問の Q/A から、出典・解答・解説付き問題を生成。弱点候補は Study Analytics の読み取り結果と生成タグから作る。DB書き込みなし。
 - `core/notifications.py`: 学習・就活の期限、試験、面接から通知候補を生成。重大度・理由・推奨アクション・重複排除。DB書き込み・外部送信なし。
 - `core/planning.py` / `ryotaos/planning_cli.py`: 日次/週次 TODO、優先度、見積時間、日別学習可能時間、繰越、日次/週次レビュー。
-- `core/fitness.py` / `ryotaos/fitness_cli.py`: 種目・セット・体重・体脂肪率・睡眠・疲労の記録と、期間サマリ・漸進的負荷の目安。
+- `core/fitness.py` / `ryotaos/fitness_cli.py`: 種目・セット・体重・体脂肪率・睡眠・疲労の記録と、期間サマリ・漸進的負荷の目安・期間別分析（前期間比較、部位/種目別、推定1RM最高記録、体調推移）。`fitness_analytics` と `FitnessStore(readonly=True)` はDBを作成しない。
 - `core/career.py` / `ryotaos/career_cli.py`: 企業・応募・選考履歴・ES期限・面接・質問・TODO・就活分析。
 - `core/knowledge.py` / `ryotaos/knowledge_cli.py`: 知識ソースの登録・抽出的要約・タグ・全文検索・出典付き抜粋回答・取り込み・Obsidian向け書き出し。`KnowledgeStore(readonly=True)` で検索・回答時にDBを作成・更新しない。
 - `core/gui_data.py` / `ryotaos/gui_cli.py`: 既存 SQLite を `mode=ro` で読み取り、GUI 用の集計・一覧・検索を返す。DB が無い場合は作成しない。
@@ -68,7 +68,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `skills/university/anki_generator.py`: 要約/ノートから Anki 候補 TSV を生成。`university.anki` として登録。
 - `skills/university/study_analytics.py`: 学習分析 Skill。`university.analytics` として登録。
 - `skills/university/planning.py`: 日次/週次計画とレビューの Skill。`university.planning` として登録。`replan` は `study_planner`、`analytics` は `study_analytics` へ委譲。
-- `skills/health/fitness.py`: 筋トレ・体重・体調の Skill。`health.fitness` として登録。
+- `skills/health/fitness.py`: 筋トレ・体重・体調・分析の Skill。`health.fitness` として登録。
 - `skills/career/application_tracker.py`: 企業・応募・選考・TODO の Skill。`career.applications` として登録。
 - `skills/career/interview_manager.py`: 面接・質問・逆質問の Skill。`career.interviews` として登録。
 - `skills/career/career_analytics.py`: 期限・集計の Skill。`career.analytics` として登録。
@@ -82,7 +82,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `services/lecture_pipeline.py`: 科目判定 → 音声化 → 文字起こし → 原動画移動 → ジョブ記録。失敗時は原本を保持。
 - `services/downloads_watcher.py`: Downloads のポーリング監視。安定判定（10秒×3回 + 30秒静止）、一時ファイル除外、未分類の保留、再警告抑制。
 - `services/downloads_watcher/service.sh`: launchd 登録。Python watcher を起動。
-- `services/gui_server.py`: 標準ライブラリのみの読み取り専用 HTTP/HTML サーバー。ダッシュボード、個別ページ、`/daily`、`/notifications`、`/assistant`、`/exam` を提供。loopback bind、Host 制限（userinfo・不正 IPv6 も拒否）、GET/HEAD のみ、CSP/nosniff/no-store/frame 拒否。Docker 用の `--allow-container-bind` は `0.0.0.0` / `::` のみ許可。
+- `services/gui_server.py`: 標準ライブラリのみの読み取り専用 HTTP/HTML サーバー。ダッシュボード、個別ページ（`/fitness` に28日分析を含む）、`/daily`、`/notifications`、`/assistant`、`/exam` を提供。loopback bind、Host 制限（userinfo・不正 IPv6 も拒否）、GET/HEAD のみ、CSP/nosniff/no-store/frame 拒否。Docker 用の `--allow-container-bind` は `0.0.0.0` / `::` のみ許可。
 - `Dockerfile` / `compose.yaml` / `.dockerignore`: CLI と GUI のコンテナ実行。runtime / test のマルチステージ、非 root、capability 全削除、`no-new-privileges`、read-only root、OCI バージョンラベル、データ・ログ・秘密情報を除外。
 - `.github/workflows/release.yml`: `v*` タグ時のみ version を検証し、test イメージを実行してから runtime を GHCR へ公開。`latest` は安定版のみ。
 
@@ -96,7 +96,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、GUI データ集計・HTTP・CLI
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録・分析、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、GUI データ集計・HTTP・CLI
 - SQLite 接続の close 回帰テスト
 - Docker: test イメージ内の ruff + pytest、runtime イメージの `--help` / `--version` / uid=10001 / OCI ラベル、compose 設定、GUI の `/healthz` を確認
 - リリース: version / pyproject / Dockerfile の同期、`--version`、タグ限定 workflow、タグ不一致の拒否を確認

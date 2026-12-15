@@ -390,6 +390,15 @@ def _build_fitness_exercise_list(match: re.Match[str], text: str, today: date, o
     return {"action": "exercise_list"}, [], []
 
 
+def _build_fitness_analytics(match: re.Match[str], text: str, today: date, overrides: dict):
+    payload = {
+        "action": "analytics",
+        "days": _extract_days(text, 28),
+        "today": _base_date(text, today, overrides).isoformat(),
+    }
+    return payload, [], []
+
+
 def _build_fitness_status(match: re.Match[str], text: str, today: date, overrides: dict):
     payload = {
         "action": "status",
@@ -622,6 +631,14 @@ RULES: tuple[Rule, ...] = (
         _build_fitness_exercise_list,
     ),
     _rule(
+        "fitness.analytics",
+        r"(筋トレ|トレーニング|フィットネス|身体).*(分析|振り返り|推移|傾向)|フィットネス分析",
+        "health.fitness",
+        True,
+        "期間別のトレーニング・身体・体調の分析を表示する",
+        _build_fitness_analytics,
+    ),
+    _rule(
         "fitness.status",
         r"(筋トレ|トレーニング|フィットネス|運動).*(状況|進捗|サマリ|まとめ|集計)|フィットネス",
         "health.fitness",
@@ -743,6 +760,7 @@ EXAMPLES = (
     "「数学」を45分勉強した",
     "学習の振り返り",
     "筋トレ状況",
+    "フィットネス分析",
     "ベンチプレスの目安",
     "「ベンチプレス」を60kgで8回記録",
     "就活の期限",

@@ -399,3 +399,12 @@
 - マージ: Squash `db0176e`
 - main 検証: ruff 成功、pytest 327 passed
 - 注意: 抽出回答は文単位で、複数文の推論・要約の再生成は行わない。日本語の助詞付き質問はトークン分割でフォールバックする。
+
+### #98 Fitness Analytics
+
+- 変更: `core/fitness.py`, `ryotaos/fitness_cli.py`, `skills/health/fitness.py`, `agents/main_agent.py`, `agents/explain.py`, `core/gui_data.py`, `services/gui_server.py`, `tests/test_fitness.py`, `tests/test_fitness_cli.py`, `tests/test_main_agent.py`, `tests/test_gui_data.py`, `README.md`
+- 機能: 前期間とのセッション/ボリューム比較、週別推移、部位別・種目別集計、全期間の推定1RM最高記録（Epley）、体重・体脂肪率の変化、睡眠・疲労平均、ハイライト・警告を返す。CLI `fitness analytics`、Skill `health.fitness` action `analytics`、Main Agent「フィットネス分析」、GUI `/fitness` の28日分析に対応。
+- 安全: 読み取り専用。DB未作成時は作成せず記録なしを返す。ウォームアップ除外、外部API・LLMなし。推定1RMは目安であり医療的助言ではない。
+- テスト: ruff 成功、pytest 330 passed。前期間比較、PR、readonly、DB未作成、CLI/Skill/Main Agent/GUIを確認。
+- PR: 作成予定
+- 注意: 週別推移は7日バケット。体重・体脂肪は期間内の最初と最後の記録を比較する。

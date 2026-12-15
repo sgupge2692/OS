@@ -151,6 +151,9 @@ def test_pages_read_seeded_data(tmp_path):
     assert fitness["sets"][0]["exercise"] == "ベンチプレス"
     assert fitness["body"][0]["weight_kg"] == 65.5
     assert fitness["wellness"][0]["fatigue"] == 3
+    assert fitness["analytics"]["available"] is True
+    assert fitness["analytics"]["totals"]["volume_kg"] == 600.0
+    assert fitness["analytics"]["personal_records"][0]["exercise"] == "ベンチプレス"
 
     career = career_page(cfg, today="2026-12-15")
     assert career["available"] is True
