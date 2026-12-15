@@ -163,9 +163,21 @@ SQLite / Files / External Tools
 - Planning 連携: TODOは `due_on` / `priority` / `estimated_minutes` を持ち、`--json` で参照可能。DB間の自動書き込みはしない
 - 未実装: ES本文管理、自己分析・ガクチカ・志望動機の下書き、OB/OG履歴、SPI/Webテスト計画、業界研究、カレンダー連携
 
+### #58 Main Agent Integration（実装済み）
+
+- 入力: 自然言語（日本語/英語のキーワード、日付、時間、回数、重量、引用名）
+- 出力: 意図、対象 Skill、payload、確認質問、実行結果
+- 方式: `agents/main_agent.py` の決定論的ルーター。外部API・LLMなし
+- 読み取り: 即時実行。書き込み: `--execute` による明示承認
+- スロット不足: 実行せず確認質問。不明意図: 対応例を返す
+- CLI: `agent ask/route/intents`
+- 対象: 学習記録・分析・進捗、日次/週次計画・レビュー・繰越、筋トレ記録・目安・状況・種目、就活の期限・状況・面接・企業・応募・TODO
+- 安全: 削除・外部送信・任意シェル実行なし。Skill Registry の登録済み Skill のみ実行
+- 未実装: 複数ステップのタスク分解、長期記憶、LLM意図判定、承認UI、GUI
+
 ### 以降
 
-- Knowledge、Main Agent、Coding Agent、GUI/Docker。
+- Knowledge、Coding Agent、GUI/Docker。
 - 各領域で「記録 → 分析 → 提案」の順に実装する。
 
 ## 5. データ設計の原則
