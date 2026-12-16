@@ -469,3 +469,11 @@
 - 安全: 既存 SQLite を `mode=ro` + `query_only=ON` で読み取り、DB 未作成時は作成しない。停止・再開は承認フロー経由の設計のみで未実行。payload は表示しない。
 - テスト: ruff 成功、pytest 370 passed。集約、DB 非作成、ジョブ・承認・エラー、GUI 表示を確認。
 - PR: #115
+
+### #119 Multi-Agent Phase 1 - Agent Role Registry
+
+- 変更: `core/agent_roles.py`, `tests/test_agent_roles.py`, `docs/multi_agent_company.md`, `docs/current_status.md`
+- 機能: CEO / CTO / PM / Engineer / QA / Security / UI-UX / DevOps の8役職を定義。責務・判断基準・Skill・実行権限・出力スキーマ・レビュー観点を持つ。
+- 安全: どの役職も安全ルールを無効化できない（`can_override_safety=False`）。読み取り専用で、LLM 呼び出し・DB 書き込み・外部通信なし。
+- テスト: ruff 成功、pytest 383 passed。役職数、Skill 整合性、権限、安全不変条件、意見スキーマを確認。
+- PR: #125
