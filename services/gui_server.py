@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from agents.daily_assistant import DailyAssistant
 from agents.explain import explain_result
 from agents.main_agent import EXAMPLES, MainAgent
+from core.agent_control import control_center
 from core.config import Settings
 from core.exam_generator import (
     ExamError,
@@ -45,6 +46,7 @@ CONTAINER_BIND_HOSTS = {"0.0.0.0", "::"}
 
 NAV = (
     ("/", "概要"),
+    ("/control", "Agent"),
     ("/daily", "今日"),
     ("/notifications", "通知"),
     ("/assistant", "アシスタント"),
@@ -1414,6 +1416,99 @@ def render_exam(settings: Settings, course: str) -> str:
     return _page("試験問題", "/exam", content)
 
 
+def render_control(settings: Settings) -> str:
+    data = control_center(settings)
+    approvals = data.get("approvals") or {}
+    jobs = data.get("jobs") or {}
+    agent_tones = {"要確認": "danger", "最近実行": "ok", "実行中": "ok", "待機中": ""}
+    cards = [
+        _card("承認待ち", _num(len(approvals.get("pending") or [])), "Approval Center / dry-run"),
+        _card("実行中ジョブ", _num(jobs.get("active")), "講義パイプライン"),
+        _card("要対応", _num(jobs.get("attention")), "FAILED / NEEDS_REVIEW"),
+        _card("エラー", _num(len(data.get("errors") or [])), "Agent / Job / Approval"),
+    ]
+    agent_rows = [
+        [
+            agent.get("name"),
+            agent.get("role"),
+            _badge(agent.get("state"), agent_tones.get(agent.get("state"), "warn")),
+            agent.get("last_run"),
+            agent.get("last_skill"),
+            agent.get("detail"),
+        ]
+        for agent in data.get("agents") or []
+    ]
+    running_rows = [
+        [
+            job.get("id"),
+            job.get("status"),
+            job.get("course_id"),
+            job.get("source_name"),
+            job.get("updated_at"),
+            job.get("attempts"),
+        ]
+        for job in data.get("running_jobs") or []
+    ]
+    pending_rows = [
+        [
+            item.get("id"),
+            item.get("kind"),
+            item.get("risk"),
+            item.get("status"),
+            item.get("created_at"),
+            item.get("expires_at"),
+        ]
+        for item in approvals.get("pending") or []
+    ]
+    history_rows = [
+        [
+            item.get("timestamp"),
+            item.get("skill"),
+            item.get("status"),
+            "読み取り" if item.get("read_only") else "書き込み",
+            item.get("message"),
+        ]
+        for item in data.get("history") or []
+    ]
+    error_rows = [
+        [
+            item.get("source"),
+            item.get("timestamp") or item.get("updated_at") or item.get("finished_at"),
+            item.get("skill") or item.get("kind") or item.get("status"),
+            item.get("message") or item.get("error"),
+        ]
+        for item in data.get("errors") or []
+    ]
+    content = f"""
+<div class="dash-hero">
+  <div>
+    <p class="sub">Agent とジョブの状態、承認待ち、実行履歴、エラーを横断して表示します。</p>
+    <div class="metric-inline">
+      <span>生成 {escape(str(data.get('generated_at')))}</span>
+      <span>読み取り専用・停止/再開は承認フロー経由</span>
+    </div>
+  </div>
+  <a class="pill" href="/notifications">通知</a>
+</div>
+<div class="grid">{''.join(cards)}</div>
+<h2>Agent 状態</h2>
+<div class="section">{_table(["Agent", "役割", "状態", "最終実行", "Skill", "詳細"], agent_rows)}</div>
+<h2>実行中のジョブ</h2>
+<div class="section">{_table(["ID", "状態", "科目", "ファイル", "更新", "試行"], running_rows)}</div>
+<h2>承認待ち操作</h2>
+<div class="section">{_table(["ID", "操作", "リスク", "状態", "作成", "期限"], pending_rows)}</div>
+<p class="muted">詳細・承認・監査は承認フローのログイン後に
+<a href="/write">Approval Center</a> と <a href="/write/audit">Audit Dashboard</a> で確認できます。</p>
+<h2>実行履歴</h2>
+<div class="section">{_table(["日時", "Skill", "結果", "種別", "メッセージ"], history_rows)}</div>
+<h2>エラー</h2>
+<div class="section">{_table(["種別", "日時", "対象", "内容"], error_rows)}</div>
+<div class="notice">この画面は読み取り専用です。Agent の停止・再開は既存の Approval-first Write を経由し、
+承認されるまで実行されません。</div>
+"""
+    return _page("Agent Control Center", "/control", content)
+
+
 def render_not_found() -> str:
     return _page("404", "", '<p class="empty">ページが見つかりません。</p>')
 
@@ -1429,6 +1524,8 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str]:
         return 204, "text/plain; charset=utf-8", ""
     if path == "/":
         return 200, "text/html; charset=utf-8", render_dashboard(dashboard(settings))
+    if path == "/control":
+        return 200, "text/html; charset=utf-8", render_control(settings)
     if path == "/daily":
         return 200, "text/html; charset=utf-8", render_daily(settings)
     if path == "/notifications":
