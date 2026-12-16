@@ -349,6 +349,20 @@ python3 -m ryotaos agent ask "「OS」の試験問題を作って"
 - GUI の `/exam` で科目を選んで生成できる。結果は保存しない
 - Skill Registry では `university.exam` として利用できる
 
+### Local Coding Agent (CLI)
+Ollama のローカルモデルと安全な Tool を使い、`data/workspace` 配下でコード生成・テスト・修正を行う。RyotaOS 本体は書き換えない。
+```bash
+python3 -m ryotaos llm status
+python3 -m ryotaos llm models
+python3 -m ryotaos code agent --task "FizzBuzz の関数と pytest テストを作り、テストを通して" --workspace fizzbuzz
+python3 -m ryotaos code agent --task-file task.md --workspace demo --model qwen2.5-coder:14b
+```
+- Tool: `list_skills` / `read_file` / `write_file` / `edit_file` / `list_files` / `run_tests` / `inspect_project` / `git_status` / `git_diff`
+- ワークスペース外・秘密情報・任意シェルコマンドは拒否する
+- テスト失敗は最大3回まで修正し、同一Tool・同一引数は重複実行しない
+- 有料 API へのフォールバックはない。commit / push / PR / merge は行わない
+- 詳細: `docs/local_coding_agent.md`
+
 ### Main Agent (CLI)
 既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・通知候補・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
 ```bash

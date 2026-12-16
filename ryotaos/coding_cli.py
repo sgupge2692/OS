@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
+from pathlib import Path
 
 from agents.coding_agent import (
     DEFAULT_BASE,
@@ -12,7 +14,13 @@ from agents.coding_agent import (
     apply_plan,
     build_plan,
 )
+from agents.local_coding_agent import (
+    CodingAgentRunError,
+    LocalCodingAgent,
+    resolve_workspace,
+)
 from core.config import Settings
+from core.llm import provider_from_settings
 
 
 def _add_plan_options(parser: argparse.ArgumentParser) -> None:
@@ -42,6 +50,17 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     status.add_argument("--repo", default=".", help="Git リポジトリのパス")
     status.add_argument("--base", default=DEFAULT_BASE, help="base ブランチ")
     status.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    agent = code_sub.add_parser("agent", help="ローカル LLM でコードを生成・テスト・修正する")
+    task = agent.add_mutually_exclusive_group(required=True)
+    task.add_argument("--task", help="タスク内容")
+    task.add_argument("--task-file", help="タスク内容のファイル")
+    agent.add_argument("--workspace", help="data/workspace 配下のワークスペース名")
+    agent.add_argument("--model", help="Ollama モデル（既定: 設定値）")
+    agent.add_argument("--max-steps", type=int, default=16, help="最大ステップ数")
+    agent.add_argument("--max-fixes", type=int, default=3, help="テスト失敗の最大修正回数")
+    agent.add_argument("--timeout", type=float, default=300.0, help="LLM 応答のタイムアウト秒")
+    agent.add_argument("--json", action="store_true", help="JSON で出力する")
 
 
 def _print_plan(plan: CodingPlan) -> None:
@@ -79,7 +98,61 @@ def _print_plan(plan: CodingPlan) -> None:
         print(f"  {command}")
 
 
+def _print_agent_result(result) -> None:
+    print(f"状態: {result.status}")
+    print(f"ワークスペース: {result.workspace}")
+    print(f"モデル: {result.model}")
+    print(f"ステップ: {result.steps} / 修正: {result.fixes} / 重複: {result.duplicate_calls}")
+    print(f"概要: {result.summary}")
+    if result.files_changed:
+        print("変更:")
+        for path in result.files_changed:
+            print(f"  {path}")
+    if result.tests:
+        print("テスト:")
+        for test in result.tests:
+            command = " ".join(test.get("command") or []) or "-"
+            print(f"  {test.get('outcome')}: {command} -> {test.get('returncode')}")
+    for error in result.errors:
+        print(f"エラー: {error}")
+
+
+def _run_code_agent(args: argparse.Namespace, settings: Settings) -> int:
+    task = args.task
+    if args.task_file:
+        try:
+            task = Path(args.task_file).read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"エラー: タスクファイルを読み取れません: {exc}", file=sys.stderr)
+            return 2
+    try:
+        workspace = resolve_workspace(
+            settings.data_root / "workspace", args.workspace, task
+        )
+        provider = provider_from_settings(settings)
+        agent = LocalCodingAgent(
+            provider,
+            model=args.model or settings.ollama_model,
+            workspace=workspace,
+            log_file=settings.data_root / "logs" / "coding_agent.jsonl",
+            max_steps=args.max_steps,
+            max_fixes=args.max_fixes,
+            timeout_sec=args.timeout,
+        )
+        result = agent.run(task)
+    except CodingAgentRunError as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result.to_dict(), ensure_ascii=False))
+    else:
+        _print_agent_result(result)
+    return 0 if result.status == "completed" else 2
+
+
 def run_coding(args: argparse.Namespace, settings: Settings) -> int:
+    if args.code_command == "agent":
+        return _run_code_agent(args, settings)
     if args.code_command == "status":
         state = agent_status(args.repo, base=args.base)
         if args.json:
