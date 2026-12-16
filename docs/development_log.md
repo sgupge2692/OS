@@ -477,3 +477,12 @@
 - 安全: どの役職も安全ルールを無効化できない（`can_override_safety=False`）。読み取り専用で、LLM 呼び出し・DB 書き込み・外部通信なし。
 - テスト: ruff 成功、pytest 383 passed。役職数、Skill 整合性、権限、安全不変条件、意見スキーマを確認。
 - PR: #125
+
+### #126 Local LLM Provider（Ollama）
+
+- 変更: `core/llm.py`, `ryotaos/llm_cli.py`, `ryotaos/cli.py`, `core/config.py`, `config/settings.example.json`, `tests/test_llm.py`, `tests/test_config.py`, `docs/local_llm_provider.md`, `docs/model_evaluation.md`
+- 機能: Ollama 接続、モデル一覧・詳細・ライセンス、推論、Tool Calling、JSON、タイムアウト、推論時間・メモリ計測。`llm status/models/show/chat/bench`。
+- 安全: 既定は loopback のみ。有料 API への自動フォールバックなし。モデル自動ダウンロードなし。
+- 評価: `gemma2:2b` 約33〜40 tok/s/1.8GB、`qwen2.5-coder:14b` 約6 tok/s/9.5GB。32B はメモリ不足で未実行。
+- テスト: ruff 成功、pytest 391 passed。モック接続、失敗、タイムアウト、不正 JSON、Tool Calling を確認。
+- PR: #127

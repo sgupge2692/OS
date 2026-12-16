@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「日々の情報を判断に変えること」と「安全な書き込みの実装判断」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center・Multi-Agent Company の役職レジストリ（Phase 1）・Docker パッケージング・リリースバージョニングは実装済み。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Multi-Agent のレビュー・会議・GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center・Multi-Agent Company の役職レジストリ（Phase 1）・Local LLM Provider（Ollama）・Docker パッケージング・リリースバージョニングは実装済み。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Multi-Agent のレビュー・会議・GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み（`b8be72a`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 383 passed |
+| テスト | `pytest` 391 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -50,6 +50,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/gui_write.py`: 承認フローの基盤。操作DB、状態機械、原子的トークン消費、TOCTOU、監査ハッシュチェーン、Idempotency Key、セッション/CSRF。
 - `core/agent_control.py`: Agent 実行ログ、講義ジョブ、承認操作、Watcher、Coding Agent の状態を `mode=ro` で集約。DB・ログ・外部サービスを変更しない。
 - `core/agent_roles.py`: Multi-Agent Company の8役職（責務・判断基準・Skill・権限・出力スキーマ・レビュー観点）とスキーマ検証。安全ルールを無効化できる役職を持たない。LLM・DB書き込みなし。
+- `core/llm.py` / `ryotaos/llm_cli.py`: Ollama 接続、モデル一覧・詳細・ライセンス、推論、Tool Calling、JSON、タイムアウト、推論時間・メモリ計測。loopback のみ、有料 API への自動フォールバックなし。
 - `services/approval_flow.py` / `services/gui_write_server.py`: プレビュー・承認・拒否・Dry-run実行・監査・通知・一括承認・Undo設計・自然言語案のGUI。ドメインDBへ書き込まない。
 
 ### Agents
@@ -196,6 +197,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 20. Exam Generator はノートの定義・箇条書き・強調語と過去問の Q/A のみを材料にする。解答履歴を保存しないため、弱点候補は学習記録・期限・計画不足・出題タグに基づく。正答率分析は未実装。
 21. Smart Notifications はアプリ内の通知候補のみで、OS通知・メール送信・外部API配信・既読/スヌーズ保存は行わない。通知は毎回既存DBから再計算する。
 22. Multi-Agent Company は Phase 1（役職レジストリ）のみ実装済み（`docs/multi_agent_company.md`）。レビュー・会議・Coding Agent 連携・GUI 拡張・複数 LLM は未実装。CEO を含むどの役職も安全ルールを無効化できない。
+23. Local LLM Provider は Ollama の loopback 接続のみ（`docs/local_llm_provider.md` / `docs/model_evaluation.md`）。有料 API への自動フォールバックはない。24GB 環境では `qwen2.5-coder:14b` を主候補とし、32B はメモリ不足のため未評価。
 
 ## 8. 更新ルール
 
