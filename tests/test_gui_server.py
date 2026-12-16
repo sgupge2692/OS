@@ -94,6 +94,13 @@ def test_dashboard_and_pages(server):
     assert status == 200
     assert "教科書" in body
 
+    status, _, body = request(gui, "GET", "/control")
+    assert status == 200
+    assert "Agent Control Center" in body
+    assert "Main Agent" in body
+    assert "承認待ち操作" in body
+    assert "読み取り専用" in body
+
     status, _, body = request(gui, "GET", f"/knowledge?{urlencode({'q': '機械学習'})}")
     assert status == 200
     assert "機械学習の基礎" in body

@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「日々の情報を判断に変えること」と「安全な書き込みの実装判断」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Docker パッケージング・リリースバージョニングは実装済み。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は知識検索の強化とフィットネス分析の高度化である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center・Docker パッケージング・リリースバージョニングは実装済み。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は知識検索の強化とフィットネス分析の高度化である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み（`b8be72a`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 367 passed |
+| テスト | `pytest` 370 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -48,6 +48,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/knowledge.py` / `ryotaos/knowledge_cli.py`: 知識ソースの登録・抽出的要約・タグ・全文検索・出典付き抜粋回答・取り込み・Obsidian向け書き出し。`KnowledgeStore(readonly=True)` で検索・回答時にDBを作成・更新しない。
 - `core/gui_data.py` / `ryotaos/gui_cli.py`: 既存 SQLite を `mode=ro` で読み取り、GUI 用の集計・一覧・検索を返す。DB が無い場合は作成しない。
 - `core/gui_write.py`: 承認フローの基盤。操作DB、状態機械、原子的トークン消費、TOCTOU、監査ハッシュチェーン、Idempotency Key、セッション/CSRF。
+- `core/agent_control.py`: Agent 実行ログ、講義ジョブ、承認操作、Watcher、Coding Agent の状態を `mode=ro` で集約。DB・ログ・外部サービスを変更しない。
 - `services/approval_flow.py` / `services/gui_write_server.py`: プレビュー・承認・拒否・Dry-run実行・監査・通知・一括承認・Undo設計・自然言語案のGUI。ドメインDBへ書き込まない。
 
 ### Agents
@@ -130,7 +131,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | Main Agent | 自然言語を学習・計画・フィットネス・就活・知識・Daily Assistant の Skill にルーティング。読み取り即時/書き込み承認、スロット確認、GUI 読み取り実行、自然言語からの操作案生成 | 複数ステップ分解、長期記憶、LLM意図判定、本番書き込み |
 | Knowledge | Markdown/テキスト/PDF取り込み、抽出的要約、タグ、FTS5検索、Obsidian向け書き出し。GUIで一覧・検索・詳細を閲覧 | YouTube/URL自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UIでの編集 |
 | Coding Agent | Issue/タスクからplan/apply/status。パッチ検証、テスト、ブランチ作成、PR手順の提示 | LLMコード生成、自動commit/push/PR、複数パッチ、レビュー、GUIからの実行 |
-| GUI | 読み取り専用のローカル Web UI に加え、`--enable-dry-run` で承認センター、操作プレビュー、監査ダッシュボード、通知センター、実行履歴、一括承認、Undo設計、自然言語操作案を提供 | 本番書き込み実装、ページネーション、グラフ |
+| GUI | 読み取り専用のローカル Web UI に `/control`（Agent Control Center）、`--enable-dry-run` で承認センター、操作プレビュー、監査ダッシュボード、通知センター、実行履歴、一括承認、Undo設計、自然言語操作案を提供 | 本番書き込み実装、Agent 停止/再開の実行、ページネーション、グラフ |
 | Exam | ノート・過去問から出典・解答・解説付き問題を生成。CLI/Skill/Main Agent/GUI、弱点候補 | 解答履歴の保存、正答率分析、問題編集、PDF/画像取り込み |
 | Notifications | 期限・試験・面接・ES期限を重大度付き通知候補として横断表示。CLI/Skill/Main Agent/GUI | OS通知・メール送信、既読・スヌーズ保存、重複抑止の永続化 |
 | Docker | CLI/GUI の runtime / test イメージ、compose、CI ビルド、GUI の loopback 公開、OCI ラベル | マルチアーキテクチャ、講義パイプライン対応 |
@@ -189,7 +190,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 15. GUI は読み取り専用で、loopback bind と Host 制限を行うが認証は無い。`0.0.0.0` など外部公開は拒否する。データはローカルのみで、GUI からの更新・削除はできない。ダッシュボードは個人データの表示範囲を広げるため、loopback 限定を維持する。
 16. Docker の GUI はコンテナ内で `0.0.0.0` に bind するが、ホスト公開は `127.0.0.1` に限定し、Host ヘッダー制限も維持する。講義パイプライン（mlx-whisper / ffmpeg）と `gh` はイメージに含まない。UID/GID が合わない場合、bind mount の書き込みに失敗する。
 17. コンテナは read-only root のため、将来 `/app` や `/home` へ書き込む機能を追加する場合は compose の tmpfs / volume 調整が必要。
-18. Approval-first GUI Write は Phase 1 と Phase 2A〜2E を実装済み（`docs/approval_first_gui_write.md` / `docs/approval_first_gui_write_review.md`）。Dry-run のみで、本番ドメインDBへの書き込み・Highリスク操作・外部公開は未実装・ユーザー承認が必要。
+18. Approval-first GUI Write は Phase 1 と Phase 2A〜2E を実装済み（`docs/approval_first_gui_write.md` / `docs/approval_first_gui_write_review.md`）。Agent Control Center（`docs/agent_control_center.md`）は読み取り専用で、停止・再開は承認フロー経由とする設計のみ。Dry-run のみで、本番ドメインDBへの書き込み・Highリスク操作・外部公開は未実装・ユーザー承認が必要。
 19. リリースは `v*` タグ push で GHCR へ公開される。タグ作成前に version / pyproject / Dockerfile の一致とテストを確認する。イメージは linux/amd64 のみで、GHCR の公開範囲は GitHub Packages 設定に依存する。
 20. Exam Generator はノートの定義・箇条書き・強調語と過去問の Q/A のみを材料にする。解答履歴を保存しないため、弱点候補は学習記録・期限・計画不足・出題タグに基づく。正答率分析は未実装。
 21. Smart Notifications はアプリ内の通知候補のみで、OS通知・メール送信・外部API配信・既読/スヌーズ保存は行わない。通知は毎回既存DBから再計算する。
