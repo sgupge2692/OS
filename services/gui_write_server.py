@@ -538,16 +538,10 @@ class WriteGuiHandler(GuiHandler):
 
     def _notifications(self, *, send_body: bool) -> None:
         csrf = self._csrf_token()
-        pending = self.approval_flow.pending(self._session_hash)
-        history = self.approval_flow.history(self._session_hash)
-        notices = [{"type": "pending", "id": item["id"]} for item in pending]
-        notices += [
-            {"type": "result", "id": item["id"], "status": item["status"]}
-            for item in history
-            if item["status"] in ("SUCCEEDED", "FAILED", "EXECUTION_UNKNOWN")
-        ]
+        notices = self.approval_flow.notifications(self._session_hash)
         rows = "".join(
-            f"<li>{_esc(item['type'])}: {_esc(item['id'][:12])} {_esc(item.get('status', ''))}</li>"
+            f"<li>{_esc(item['type'])}: {_esc(item['id'][:12])} "
+            f"{_esc(item['kind'])} / {_esc(item['message'])}</li>"
             for item in notices
         )
         body = f"<h1>Notification Center</h1>{self._nav(csrf)}<ul>{rows or '<li>通知はありません</li>'}</ul>"
