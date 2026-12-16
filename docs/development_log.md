@@ -461,3 +461,11 @@
 - テスト: ruff 成功、pytest 成功。3例、未知入力、確認必須、CLI/GUIを確認。
 - PR: #112 / マージ: Squash `712dd11`
 - 注意: 本番ドメインDBへの書き込みは未実装・未承認。Dry-runのみ。
+
+### #114 Agent Control Center（読み取り専用）
+
+- 変更: `core/agent_control.py`, `services/gui_server.py`, `tests/test_agent_control.py`, `tests/test_gui_server.py`, `docs/agent_control_center.md`, `docs/current_status.md`
+- 機能: `/control` で Agent 状態、実行中ジョブ、承認待ち、実行履歴、エラーを横断表示。承認待ちの詳細・監査は既存 Approval Center / Audit Dashboard へ誘導。
+- 安全: 既存 SQLite を `mode=ro` + `query_only=ON` で読み取り、DB 未作成時は作成しない。停止・再開は承認フロー経由の設計のみで未実行。payload は表示しない。
+- テスト: ruff 成功、pytest 370 passed。集約、DB 非作成、ジョブ・承認・エラー、GUI 表示を確認。
+- PR: #115
