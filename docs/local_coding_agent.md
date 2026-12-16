@@ -102,7 +102,23 @@ python -m ryotaos code agent \
 - commit / push / PR / merge は行わない。既存の `code plan/apply` と
   承認フローを経由する。
 
-## 8. テスト
+## 8. 実機確認（2026-12-16）
+
+`qwen2.5-coder:14b` / MacBook M4 24GB で実行。
+
+```bash
+python -m ryotaos code agent \
+  --task "hello.py に greet(name) 関数を作り、pytest テストを書いて通す" \
+  --workspace agent-smoke --model qwen2.5-coder:14b --max-steps 8 --max-fixes 2
+```
+
+- 結果: `completed`、7 ステップ、修正 0 回、約 98 秒
+- 生成: `hello.py`, `test_hello.py`
+- テスト: `pytest` 1 passed
+- モデルが最初に絶対パスを指定したが、Tool 側で拒否し、その後 `.` で再実行した
+- テスト実行時に `__pycache__` を削除し、同サイズ編集でも古い bytecode を使わない
+
+## 9. テスト
 
 ```bash
 python -m pytest tests/test_tools.py tests/test_local_coding_agent.py

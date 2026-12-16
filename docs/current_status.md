@@ -200,7 +200,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 21. Smart Notifications はアプリ内の通知候補のみで、OS通知・メール送信・外部API配信・既読/スヌーズ保存は行わない。通知は毎回既存DBから再計算する。
 22. Multi-Agent Company は Phase 1（役職レジストリ）のみ実装済み（`docs/multi_agent_company.md`）。レビュー・会議・Coding Agent 連携・GUI 拡張・複数 LLM は未実装。CEO を含むどの役職も安全ルールを無効化できない。
 23. Local LLM Provider は Ollama の loopback 接続のみ（`docs/local_llm_provider.md` / `docs/model_evaluation.md`）。有料 API への自動フォールバックはない。24GB 環境では `qwen2.5-coder:14b` を主候補とし、32B はメモリ不足のため未評価。
-24. Local Coding Agent は `data/workspace` 配下の小〜中規模タスク向け MVP（`docs/local_coding_agent.md`）。Web アプリ全体の生成、GUI 実行、Multi-Agent レビュー連携は未実装。
+24. Local Coding Agent は `data/workspace` 配下の小〜中規模タスク向け MVP（`docs/local_coding_agent.md`）。`qwen2.5-coder:14b` で hello.py + pytest の生成・実行・完了を実機確認済み。Web アプリ全体の生成、GUI 実行、Multi-Agent レビュー連携は未実装。
 
 ## 8. 更新ルール
 
