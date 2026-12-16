@@ -1,0 +1,221 @@
+"""承認フローのアプリケーション層。
+
+Dry-run モードではドメインDBを一切変更せず、操作レコードと監査ログだけを更新する。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from core.config import Settings
+from core.gui_write import (
+    GuiWriteStore,
+    ensure_auth_token,
+    get_operation,
+    normalize_payload,
+    target_snapshot,
+)
+
+
+class ApprovalError(Exception):
+    """承認フローの検証失敗。"""
+
+
+class ApprovalFlow:
+    def __init__(self, settings: Settings, store: GuiWriteStore | None = None, *, dry_run: bool = True):
+        self.settings = settings
+        self.store = store or GuiWriteStore(settings.data_root / "gui_operations.db")
+        self.auth_token_path = settings.data_root / "gui_auth_token"
+        ensure_auth_token(self.auth_token_path)
+        self.dry_run = dry_run
+
+    def proposal(self, kind: str, raw_payload: dict) -> dict:
+        spec = get_operation(kind)
+        payload = normalize_payload(kind, raw_payload)
+        target_hash = target_snapshot(self.settings, spec.store)
+        preview = {
+            "summary": f"{kind} / {spec.core_method}",
+            "payload": payload,
+            "risk": spec.risk,
+            "target_store": spec.store,
+            "target_record_ids": [],
+            "warnings": [
+                "Dry-run のためドメインDBは変更されません",
+                "実行結果は本番実行の成功を意味しません",
+            ],
+            "feasible": True,
+            "reversible": "訂正履歴を残す形で対応可能",
+        }
+        return {
+            "kind": kind,
+            "risk": spec.risk,
+            "payload": payload,
+            "preview": preview,
+            "target_hash": target_hash,
+            "impact": {
+                "store": spec.store,
+                "record_count": 1,
+                "core_method": spec.core_method,
+                "domain_db_changed": False,
+            },
+        }
+
+    def create(
+        self,
+        kind: str,
+        raw_payload: dict,
+        session_hash: str,
+        *,
+        request_id: str | None = None,
+    ) -> dict:
+        proposal = self.proposal(kind, raw_payload)
+        operation = self.store.create_operation(
+            kind, proposal["payload"], session_hash, request_id=request_id
+        )
+        operation = self.store.save_preview(
+            operation.id,
+            session_hash,
+            operation.payload_hash,
+            proposal["preview"],
+            proposal["target_hash"],
+            request_id=request_id,
+        )
+        return self.detail(operation.id, session_hash) or {}
+
+    def detail(self, operation_id: str, session_hash: str | None) -> dict | None:
+        operation = self.store.get(operation_id, session_hash)
+        if operation is None:
+            return None
+        current_hash = target_snapshot(self.settings, operation.target_store or "study")
+        stale = operation.preview_target_hash is not None and operation.preview_target_hash != current_hash
+        return {
+            "operation": operation.to_dict(),
+            "risk": operation.risk,
+            "stale": stale,
+            "events": self.store.events(operation.id),
+            "dry_run": self.dry_run,
+            "domain_db_changed": False,
+        }
+
+    def pending(self, session_hash: str) -> list[dict]:
+        return [
+            {
+                "id": item.id,
+                "kind": item.kind,
+                "risk": item.risk,
+                "status": item.status,
+                "created_at": item.created_at,
+                "expires_at": item.expires_at,
+            }
+            for item in self.store.list_operations(session_hash)
+            if item.status not in ("SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED", "EXECUTION_UNKNOWN")
+        ]
+
+    def history(self, session_hash: str) -> list[dict]:
+        return [
+            {
+                "id": item.id,
+                "kind": item.kind,
+                "status": item.status,
+                "result": item.result,
+                "error": item.error,
+                "finished_at": item.finished_at,
+            }
+            for item in self.store.list_operations(session_hash, limit=100)
+            if item.status in ("SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED", "EXECUTION_UNKNOWN")
+        ]
+
+    def approve(
+        self,
+        operation_id: str,
+        session_hash: str,
+        payload_hash: str,
+        *,
+        confirm_phrase_value: str | None = None,
+        reauthenticated: bool = False,
+        request_id: str | None = None,
+    ) -> tuple[dict, str]:
+        operation, token = self.store.approve(
+            operation_id,
+            session_hash,
+            payload_hash,
+            confirm_phrase_value=confirm_phrase_value,
+            reauthenticated=reauthenticated,
+            request_id=request_id,
+        )
+        return operation.to_dict(), token
+
+    def reject(self, operation_id: str, session_hash: str, *, request_id: str | None = None) -> dict:
+        return self.store.cancel(operation_id, session_hash, request_id=request_id).to_dict()
+
+    def execute_dry_run(
+        self,
+        operation_id: str,
+        session_hash: str,
+        payload_hash: str,
+        approval_token: str,
+    ) -> dict:
+        if not self.dry_run:
+            raise ApprovalError("Dry-run モード以外は有効化されていません")
+        claimed = self.store.claim_execution(operation_id, session_hash, payload_hash, approval_token)
+        if not claimed:
+            raise ApprovalError("承認トークンが無効、期限切れ、または既に使用されています")
+        detail = self.detail(operation_id, session_hash)
+        operation = self.store.get(operation_id, session_hash)
+        if detail is None or operation is None:
+            raise ApprovalError("操作が見つかりません")
+        if detail["stale"]:
+            finished = self.store.finish_execution(
+                operation_id, session_hash, success=False, error="対象データが変更されました（再プレビューが必要）"
+            )
+            return finished.to_dict()
+        spec = get_operation(operation.kind)
+        result: dict[str, Any] = {
+            "dry_run": True,
+            "would_write": {
+                "core_method": spec.core_method,
+                "store": spec.store,
+                "payload": operation.payload,
+            },
+            "domain_db_changed": False,
+            "simulated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        return self.store.finish_execution(
+            operation_id, session_hash, success=True, result=result
+        ).to_dict()
+
+    def audit(self, operation_id: str | None = None) -> dict:
+        if operation_id is not None:
+            items = [self.store.get(operation_id)]
+            items = [item for item in items if item is not None]
+        else:
+            items = self.store.list_all(limit=100)
+        records = []
+        for item in items:
+            records.append(
+                {
+                    "id": item.id,
+                    "kind": item.kind,
+                    "risk": item.risk,
+                    "status": item.status,
+                    "result": item.result,
+                    "error": item.error,
+                    "created_at": item.created_at,
+                    "approved_at": item.approved_at,
+                    "executed_at": item.executed_at,
+                    "events": [
+                        {
+                            "event": event["event"],
+                            "created_at": event["created_at"],
+                            "request_id": event["request_id"],
+                        }
+                        for event in self.store.events(item.id)
+                    ],
+                }
+            )
+        return {
+            "operations": records,
+            "chain_valid": self.store.verify_audit_chain(),
+            "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        }

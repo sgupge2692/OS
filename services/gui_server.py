@@ -1529,6 +1529,8 @@ class GuiHandler(BaseHTTPRequestHandler):
         *,
         send_body: bool,
         allow: str | None = None,
+        cookies: tuple[str, ...] = (),
+        location: str | None = None,
     ) -> None:
         body = payload.encode("utf-8")
         self.send_response(status)
@@ -1545,6 +1547,10 @@ class GuiHandler(BaseHTTPRequestHandler):
             "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
             "base-uri 'none'; frame-ancestors 'none'",
         )
+        for cookie in cookies:
+            self.send_header("Set-Cookie", cookie)
+        if location:
+            self.send_header("Location", location)
         if allow:
             self.send_header("Allow", allow)
         self.end_headers()
@@ -1570,13 +1576,25 @@ def create_server(
     port: int = 8765,
     *,
     allow_container_bind: bool = False,
+    approval_flow=None,
 ) -> GuiServer:
     container_bind = allow_container_bind and host in CONTAINER_BIND_HOSTS
     if host not in LOOPBACK_HOSTS and not container_bind:
         raise ValueError(f"loopback ホスト以外では起動できません: {host}")
+    if approval_flow is not None and host not in LOOPBACK_HOSTS:
+        raise ValueError("承認フローを有効にする場合は loopback ホストが必要です")
     if not (0 <= port <= 65535):
         raise ValueError(f"port が不正です: {port}")
-    handler = type("BoundGuiHandler", (GuiHandler,), {"settings": settings})
+    if approval_flow is None:
+        handler = type("BoundGuiHandler", (GuiHandler,), {"settings": settings})
+    else:
+        from services.gui_write_server import WriteGuiHandler
+
+        handler = type(
+            "BoundWriteGuiHandler",
+            (WriteGuiHandler,),
+            {"settings": settings, "approval_flow": approval_flow},
+        )
     server_class = GuiServerV6 if ":" in host else GuiServer
     return server_class((host, port), handler)
 

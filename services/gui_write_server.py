@@ -1,0 +1,526 @@
+"""Dry-run 専用の承認フロー GUI。
+
+セッションCookie、CSRF、Origin 検証をすべての POST に適用する。
+ドメインDBへの書き込みは行わず、操作DBと監査ログのみを更新する。
+"""
+
+from __future__ import annotations
+
+import hmac
+import html
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
+from urllib.parse import parse_qs, urlsplit
+
+from core.gui_write import (
+    MAX_BODY_BYTES,
+    SESSION_COOKIE,
+    AuthenticationError,
+    InvalidStateError,
+    WriteError,
+    check_write_request,
+    hash_token,
+    new_token,
+    verify_auth_token,
+)
+from services.approval_flow import ApprovalError, ApprovalFlow
+from services.gui_server import GuiHandler, _page
+
+WRITE_COOKIE = "ryotaos_csrf"
+LOGIN_CSRF_COOKIE = "ryotaos_login_csrf"
+APPROVAL_COOKIE_PREFIX = "ryotaos_approval_"
+LOGIN_LIMIT = 10
+LOGIN_WINDOW_MINUTES = 5
+
+_LOGIN_ATTEMPTS: dict[str, list[datetime]] = {}
+
+
+class WriteRouteError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def _esc(value: object) -> str:
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def _hidden(name: str, value: object) -> str:
+    return f'<input type="hidden" name="{_esc(name)}" value="{_esc(value)}">'
+
+
+class WriteGuiHandler(GuiHandler):
+    settings: object
+    approval_flow: ApprovalFlow
+
+    def do_GET(self) -> None:
+        if self._is_write_path():
+            self._handle_write(send_body=True, post=False)
+        else:
+            super().do_GET()
+
+    def do_HEAD(self) -> None:
+        if self._is_write_path():
+            self._handle_write(send_body=False, post=False)
+        else:
+            super().do_HEAD()
+
+    def do_POST(self) -> None:
+        if self._is_write_path():
+            self._handle_write(send_body=True, post=True)
+        else:
+            super().do_POST()
+
+    def _is_write_path(self) -> bool:
+        path = urlsplit(self.path).path
+        return path == "/write" or path.startswith("/write/")
+
+    def _cookie(self, name: str) -> str | None:
+        for part in self.headers.get("Cookie", "").split(";"):
+            key, _, value = part.strip().partition("=")
+            if key == name:
+                return value
+        return None
+
+    def _json_requested(self) -> bool:
+        return "application/json" in self.headers.get("Accept", "")
+
+    def _respond_json(self, status: int, payload: dict, *, send_body: bool) -> None:
+        self._respond(
+            status,
+            "application/json; charset=utf-8",
+            json.dumps(payload, ensure_ascii=False),
+            send_body=send_body,
+            cookies=tuple(self._cookies),
+        )
+
+    def _respond_html(self, status: int, body: str, *, send_body: bool, title: str = "承認フロー") -> None:
+        self._respond(
+            status,
+            "text/html; charset=utf-8",
+            _page(title, "/write", body),
+            send_body=send_body,
+            cookies=tuple(self._cookies),
+        )
+
+    def _handle_write(self, *, send_body: bool, post: bool) -> None:
+        self._cookies: list[str] = []
+        if not self._host_allowed():
+            self._respond_html(403, '<p class="empty">loopback 以外からは利用できません。</p>', send_body=send_body)
+            return
+        try:
+            path = urlsplit(self.path).path
+            session = self._session()
+            if path == "/write/login":
+                self._login(post=post, send_body=send_body)
+                return
+            if session is None:
+                self._login_page("セッションが無効です。再度ログインしてください。")
+                return
+            if post:
+                self._post_route(path, send_body=send_body)
+            else:
+                self._get_route(path, session, send_body=send_body)
+        except WriteRouteError as exc:
+            self._error(exc.status, str(exc), send_body=send_body)
+        except (WriteError, ApprovalError, InvalidStateError, AuthenticationError) as exc:
+            self._error(400, str(exc), send_body=send_body)
+        except Exception:
+            self.log_error("write request failed")
+            self._error(500, "処理中にエラーが発生しました。", send_body=send_body)
+
+    def _error(self, status: int, message: str, *, send_body: bool) -> None:
+        correlation = uuid.uuid4().hex[:12]
+        self.log_error("write error %s: %s", correlation, message)
+        safe = "リクエストを処理できませんでした" if status >= 500 else message
+        if self._json_requested():
+            self._respond_json(status, {"error": safe, "correlation_id": correlation}, send_body=send_body)
+        else:
+            self._respond_html(
+                status,
+                f'<p class="empty">{_esc(safe)}（相関ID: {correlation}）</p>',
+                send_body=send_body,
+            )
+
+    def _log_in_allowed(self) -> bool:
+        key = self.address_string()
+        now = datetime.now(UTC)
+        window = timedelta(minutes=LOGIN_WINDOW_MINUTES)
+        recent = [moment for moment in _LOGIN_ATTEMPTS.get(key, []) if now - moment < window]
+        if len(recent) >= LOGIN_LIMIT:
+            return False
+        _LOGIN_ATTEMPTS[key] = recent
+        return True
+
+    def _login_page(self, message: str = "") -> None:
+        token = new_token()
+        self._cookies.append(f"{LOGIN_CSRF_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/write")
+        notice = f'<p class="error">{_esc(message)}</p>' if message else ""
+        form = f"""
+        <h1>承認フロー・ログイン</h1>
+        {notice}
+        <p class="empty">ローカルの gui_auth_token を入力してください。外部送信は行いません。</p>
+        <form method="post" action="/write/login">
+          {_hidden("csrf_token", token)}
+          <label>トークン <input type="password" name="token" required autocomplete="off"></label>
+          <button type="submit">ログイン</button>
+        </form>
+        """
+        self._respond_html(200, form, send_body=True, title="ログイン")
+
+    def _login(self, *, post: bool, send_body: bool) -> None:
+        if not post:
+            self._login_page()
+            return
+        fields = self._form(verify_csrf=False)
+        csrf = fields.get("csrf_token", "")
+        cookie_csrf = self._cookie(LOGIN_CSRF_COOKIE) or ""
+        if not csrf or not hmac.compare_digest(csrf, cookie_csrf):
+            raise WriteRouteError("CSRF トークンが一致しません", 403)
+        if not self._log_in_allowed():
+            raise WriteRouteError("ログイン試行が多すぎます。しばらく待ってください", 429)
+        token = fields.get("token", "")
+        auth_path = self.settings.data_root / "gui_auth_token"
+        if not token or not verify_auth_token(auth_path, token):
+            _LOGIN_ATTEMPTS.setdefault(self.address_string(), []).append(datetime.now(UTC))
+            raise AuthenticationError("トークンが一致しません")
+        session_id, csrf_token = self.approval_flow.store.create_session()
+        self._cookies.extend(
+            (
+                f"{LOGIN_CSRF_COOKIE}=; Max-Age=0; Path=/write",
+                f"{SESSION_COOKIE}={session_id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800",
+                f"{WRITE_COOKIE}={csrf_token}; SameSite=Strict; Path=/write; Max-Age=1800",
+            )
+        )
+        if self._json_requested():
+            self._respond_json(200, {"status": "logged_in"}, send_body=send_body)
+        else:
+            self._redirect("/write")
+
+    def _session(self):
+        session_id = self._cookie(SESSION_COOKIE)
+        if not session_id:
+            return None
+        row = self.approval_flow.store.validate_session(session_id)
+        if row is None:
+            return None
+        self._session_id = session_id
+        self._session_hash = row["id_hash"]
+        self._csrf_hash = row["csrf_hash"]
+        return row
+
+    def _form(self, *, verify_csrf: bool = True) -> dict[str, str]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length < 0 or length > MAX_BODY_BYTES:
+            raise WriteRouteError("リクエストが大きすぎます", 413)
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/x-www-form-urlencoded":
+            raise WriteRouteError("Content-Type が不正です", 415)
+        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        host, port = self.server.server_address[:2]
+        csrf_token = (parse_qs(raw).get("csrf_token") or [""])[0]
+        reason = check_write_request(
+            dict(self.headers),
+            host=host,
+            port=port,
+            csrf_hash=getattr(self, "_csrf_hash", "") if verify_csrf else hash_token(csrf_token),
+            csrf_token=csrf_token,
+            body_bytes=length,
+        )
+        if reason:
+            raise WriteRouteError(f"リクエスト検証に失敗しました: {reason}", 403)
+        return {key: values[0] for key, values in parse_qs(raw, keep_blank_values=True).items()}
+
+    def _csrf_token(self) -> str:
+        token = self._cookie(WRITE_COOKIE) or ""
+        if token and hmac.compare_digest(hash_token(token), getattr(self, "_csrf_hash", "")):
+            return token
+        token = self.approval_flow.store.rotate_csrf(self._session_id)
+        if token is None:
+            raise AuthenticationError("セッションが無効です")
+        self._cookies.append(f"{WRITE_COOKIE}={token}; SameSite=Strict; Path=/write; Max-Age=1800")
+        return token
+
+    def _redirect(self, location: str) -> None:
+        body = _page("移動", "", f'<p class="empty"><a href="{_esc(location)}">続ける</a></p>')
+        self._respond(
+            HTTPStatus.SEE_OTHER,
+            "text/html; charset=utf-8",
+            body,
+            send_body=True,
+            cookies=tuple(self._cookies),
+            location=location,
+        )
+
+    def _get_route(self, path: str, session, *, send_body: bool) -> None:
+        if path == "/write":
+            self._center(send_body=send_body)
+        elif path == "/write/new":
+            self._new_form(send_body=send_body)
+        elif path == "/write/audit":
+            self._audit(send_body=send_body)
+        elif path == "/write/notifications":
+            self._notifications(send_body=send_body)
+        elif path == "/write/history":
+            self._history(send_body=send_body)
+        elif path.startswith("/write/operations/"):
+            operation_id = path.removeprefix("/write/operations/").split("/")[0]
+            self._detail(operation_id, send_body=send_body)
+        else:
+            raise WriteRouteError("ページが見つかりません", 404)
+
+    def _post_route(self, path: str, *, send_body: bool) -> None:
+        fields = self._form()
+        if path == "/write/logout":
+            self.approval_flow.store.delete_session(self._session_id)
+            self._cookies.extend(
+                (
+                    f"{SESSION_COOKIE}=; Max-Age=0; Path=/",
+                    f"{WRITE_COOKIE}=; Max-Age=0; Path=/write",
+                )
+            )
+            if self._json_requested():
+                self._respond_json(200, {"status": "logged_out"}, send_body=send_body)
+            else:
+                self._redirect("/write/login")
+            return
+        if path == "/write/preview":
+            self._create_preview(fields, send_body=send_body)
+            return
+        if path == "/write/audit/verify":
+            self._audit(send_body=send_body)
+            return
+        parts = path.strip("/").split("/")
+        if len(parts) != 4 or parts[1] != "operations":
+            raise WriteRouteError("ルートが見つかりません", 404)
+        operation_id = parts[2]
+        action = parts[3]
+        if action == "approve":
+            self._approve(operation_id, fields, send_body=send_body)
+        elif action == "reject":
+            rejected = self.approval_flow.reject(operation_id, self._session_hash, request_id=uuid.uuid4().hex)
+            self._after_action(rejected, send_body=send_body)
+        elif action == "execute":
+            self._execute(operation_id, send_body=send_body)
+        else:
+            raise WriteRouteError("操作が見つかりません", 404)
+
+    def _create_preview(self, fields: dict[str, str], *, send_body: bool) -> None:
+        kind = fields.pop("kind", "")
+        fields.pop("csrf_token", None)
+        payload = fields
+        if "payload_json" in fields:
+            try:
+                parsed = json.loads(fields["payload_json"])
+            except (TypeError, ValueError) as exc:
+                raise WriteRouteError("payload_json が不正です") from exc
+            if not isinstance(parsed, dict):
+                raise WriteRouteError("payload_json はオブジェクトで指定してください")
+            payload = {str(key): str(value) for key, value in parsed.items()}
+        result = self.approval_flow.create(kind, payload, self._session_hash, request_id=uuid.uuid4().hex)
+        if self._json_requested():
+            self._respond_json(201, result, send_body=send_body)
+        else:
+            self._redirect(f"/write/operations/{result['operation']['id']}")
+
+    def _approve(self, operation_id: str, fields: dict[str, str], *, send_body: bool) -> None:
+        operation = self.approval_flow.detail(operation_id, self._session_hash)
+        if operation is None:
+            raise WriteRouteError("操作が見つかりません", 404)
+        if operation["stale"]:
+            raise WriteRouteError("対象データが変更されました。再プレビューしてください", 409)
+        info, token = self.approval_flow.approve(
+            operation_id,
+            self._session_hash,
+            operation["operation"]["payload_hash"],
+            confirm_phrase_value=fields.get("confirm_phrase"),
+            reauthenticated=fields.get("reauth") == "1",
+            request_id=uuid.uuid4().hex,
+        )
+        self._cookies.append(
+            f"{APPROVAL_COOKIE_PREFIX}{operation_id}={token}; HttpOnly; SameSite=Strict; Path=/write; Max-Age=600"
+        )
+        self._after_action(info, send_body=send_body)
+
+    def _execute(self, operation_id: str, *, send_body: bool) -> None:
+        operation = self.approval_flow.detail(operation_id, self._session_hash)
+        if operation is None:
+            raise WriteRouteError("操作が見つかりません", 404)
+        token = self._cookie(f"{APPROVAL_COOKIE_PREFIX}{operation_id}") or ""
+        try:
+            result = self.approval_flow.execute_dry_run(
+                operation_id,
+                self._session_hash,
+                operation["operation"]["payload_hash"],
+                token,
+            )
+        finally:
+            self._cookies.append(f"{APPROVAL_COOKIE_PREFIX}{operation_id}=; Max-Age=0; Path=/write")
+        self._after_action(result, send_body=send_body)
+
+    def _after_action(self, result: dict, *, send_body: bool) -> None:
+        if self._json_requested():
+            self._respond_json(200, result, send_body=send_body)
+        else:
+            self._redirect(f"/write/operations/{result['id']}")
+
+    def _nav(self, csrf: str) -> str:
+        return (
+            '<nav class="nav">'
+            '<a href="/write">承認待ち</a> <a href="/write/new">操作案</a> '
+            '<a href="/write/audit">監査</a> <a href="/write/notifications">通知</a> '
+            '<a href="/write/history">履歴</a> '
+            f'<form method="post" action="/write/logout" style="display:inline">'
+            f"{_hidden('csrf_token', csrf)}<button type=\"submit\">ログアウト</button></form>"
+            "</nav>"
+        )
+
+    def _center(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        rows = self.approval_flow.pending(self._session_hash)
+        body = f"<h1>Approval Center</h1>{self._nav(csrf)}"
+        body += f'{_hidden("csrf_token", csrf)}'
+        body += '<p class="empty">Dry-run モード: ドメインDBは変更されません。</p>'
+        if not rows:
+            body += '<p class="empty">承認待ちの操作はありません。</p>'
+        else:
+            body += (
+                "<table><tr><th>ID</th><th>操作</th><th>リスク</th>"
+                "<th>状態</th><th>作成</th><th>期限</th><th>詳細</th></tr>"
+            )
+            for item in rows:
+                body += (
+                    "<tr>"
+                    f"<td>{_esc(item['id'][:12])}</td><td>{_esc(item['kind'])}</td>"
+                    f"<td>{_esc(item['risk'])}</td><td>{_esc(item['status'])}</td>"
+                    f"<td>{_esc(item['created_at'])}</td><td>{_esc(item['expires_at'])}</td>"
+                    f"<td><a href=\"/write/operations/{_esc(item['id'])}\">詳細</a></td></tr>"
+                )
+            body += "</table>"
+        if self._json_requested():
+            self._respond_json(200, {"pending": rows, "dry_run": True}, send_body=send_body)
+        else:
+            self._respond_html(200, body, send_body=send_body, title="Approval Center")
+
+    def _new_form(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        from core.gui_write import WRITE_OPERATIONS
+
+        options = "".join(
+            f'<option value="{_esc(kind)}">{_esc(kind)}（{_esc(spec.risk)}）</option>'
+            for kind, spec in WRITE_OPERATIONS.items()
+        )
+        body = f"""
+        <h1>Agent Action Preview</h1>{self._nav(csrf)}
+        <p class="empty">入力後はプレビューを確認し、承認するまで実行されません。</p>
+        <form method="post" action="/write/preview">
+          {_hidden('csrf_token', csrf)}
+          <label>操作 <select name="kind">{options}</select></label>
+          <label>payload（JSON）<textarea name="payload_json" rows="6" cols="60">{{}}</textarea></label>
+          <button type="submit">プレビュー</button>
+        </form>
+        """
+        self._respond_html(200, body, send_body=send_body, title="操作案")
+
+    def _detail(self, operation_id: str, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        detail = self.approval_flow.detail(operation_id, self._session_hash)
+        if detail is None:
+            raise WriteRouteError("操作が見つかりません", 404)
+        operation = detail["operation"]
+        preview = operation.get("preview") or {}
+        actions = ""
+        if operation["status"] == "PREVIEWED" and not detail["stale"]:
+            actions = (
+                f'<form method="post" action="/write/operations/{_esc(operation_id)}/approve">'
+                f"{_hidden('csrf_token', csrf)}<button type=\"submit\">承認</button></form>"
+                f'<form method="post" action="/write/operations/{_esc(operation_id)}/reject">'
+                f"{_hidden('csrf_token', csrf)}<button type=\"submit\">拒否</button></form>"
+            )
+        elif operation["status"] == "APPROVED":
+            actions = (
+                f'<form method="post" action="/write/operations/{_esc(operation_id)}/execute">'
+                f"{_hidden('csrf_token', csrf)}<button type=\"submit\">Dry-run 実行</button></form>"
+            )
+        warning = '<p class="error">対象データが変更されました。再プレビューが必要です。</p>' if detail["stale"] else ""
+        events = "".join(
+            f"<li>{_esc(event['created_at'])} {_esc(event['event'])}</li>" for event in detail["events"]
+        )
+        body = f"""
+        <h1>操作詳細</h1>{self._nav(csrf)}
+        <p>ID: {_esc(operation['id'])} / 種別: {_esc(operation['kind'])} / リスク: {_esc(operation['risk'])}</p>
+        <p>状態: {_esc(operation['status'])} / 作成: {_esc(operation['created_at'])}
+        / 期限: {_esc(operation['expires_at'])}</p>
+        {warning}
+        <h2>変更内容</h2><pre>{_esc(json.dumps(preview, ensure_ascii=False, indent=2))}</pre>
+        <h2>実行結果</h2><pre>{_esc(json.dumps(operation.get('result') or {}, ensure_ascii=False, indent=2))}</pre>
+        <h2>監査</h2><ul>{events}</ul>
+        <div>{actions}</div>
+        """
+        if self._json_requested():
+            self._respond_json(200, detail, send_body=send_body)
+        else:
+            self._respond_html(200, body, send_body=send_body, title="操作詳細")
+
+    def _audit(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        audit = self.approval_flow.audit()
+        rows = "".join(
+            "<tr>"
+            f"<td>{_esc(item['created_at'])}</td><td>{_esc(item['id'][:12])}</td>"
+            f"<td>{_esc(item['kind'])}</td><td>{_esc(item['risk'])}</td>"
+            f"<td>{_esc(item['status'])}</td><td>{_esc(item['error'] or '-')}</td></tr>"
+            for item in audit["operations"]
+        )
+        chain = "整合" if audit["chain_valid"] else "不整合"
+        body = f"""
+        <h1>Audit Dashboard</h1>{self._nav(csrf)}
+        <p>ハッシュチェーン: {chain} / 検証時刻: {_esc(audit['checked_at'])}</p>
+        <form method="post" action="/write/audit/verify">{_hidden('csrf_token', csrf)}
+        <button type="submit">再検証</button></form>
+        <table><tr><th>日時</th><th>ID</th><th>操作</th><th>リスク</th><th>状態</th><th>エラー</th></tr>{rows}</table>
+        """
+        if self._json_requested():
+            self._respond_json(200, audit, send_body=send_body)
+        else:
+            self._respond_html(200, body, send_body=send_body, title="Audit Dashboard")
+
+    def _notifications(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        pending = self.approval_flow.pending(self._session_hash)
+        history = self.approval_flow.history(self._session_hash)
+        notices = [{"type": "pending", "id": item["id"]} for item in pending]
+        notices += [
+            {"type": "result", "id": item["id"], "status": item["status"]}
+            for item in history
+            if item["status"] in ("SUCCEEDED", "FAILED", "EXECUTION_UNKNOWN")
+        ]
+        rows = "".join(
+            f"<li>{_esc(item['type'])}: {_esc(item['id'][:12])} {_esc(item.get('status', ''))}</li>"
+            for item in notices
+        )
+        body = f"<h1>Notification Center</h1>{self._nav(csrf)}<ul>{rows or '<li>通知はありません</li>'}</ul>"
+        if self._json_requested():
+            self._respond_json(200, {"notifications": notices}, send_body=send_body)
+        else:
+            self._respond_html(200, body, send_body=send_body, title="通知")
+
+    def _history(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        history = self.approval_flow.history(self._session_hash)
+        rows = "".join(
+            "<tr>"
+            f"<td>{_esc(item['finished_at'] or '-')}</td><td>{_esc(item['id'][:12])}</td>"
+            f"<td>{_esc(item['kind'])}</td><td>{_esc(item['status'])}</td>"
+            f"<td>{_esc(item['error'] or '-')}</td></tr>"
+            for item in history
+        )
+        body = (
+            f"<h1>Execution History</h1>{self._nav(csrf)}"
+            f"<table><tr><th>日時</th><th>ID</th><th>操作</th><th>結果</th><th>エラー</th></tr>{rows}</table>"
+        )
+        if self._json_requested():
+            self._respond_json(200, {"history": history}, send_body=send_body)
+        else:
+            self._respond_html(200, body, send_body=send_body, title="履歴")
