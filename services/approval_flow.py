@@ -5,7 +5,7 @@ Dry-run モードではドメインDBを一切変更せず、操作レコード�
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from core.config import Settings
@@ -158,6 +158,47 @@ class ApprovalFlow:
             for item in self.store.list_operations(session_hash, limit=100)
             if item.status in ("SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED", "EXECUTION_UNKNOWN")
         ]
+
+    def notifications(self, session_hash: str) -> list[dict]:
+        now = datetime.now(UTC)
+        notices: dict[tuple[str, str], dict] = {}
+        for item in self.store.list_operations(session_hash, limit=100):
+            notice_type: str | None = None
+            message = ""
+            if item.status == "PREVIEWED":
+                notice_type = "approval_pending"
+                message = "承認待ちです"
+                if item.preview_expires_at:
+                    remaining = datetime.fromisoformat(item.preview_expires_at) - now
+                    if remaining < timedelta(minutes=5):
+                        notice_type = "approval_expiring"
+                        message = "承認期限が近づいています"
+            elif item.status == "APPROVED":
+                notice_type = "approval_ready"
+                message = "実行待ち（dry-run）です"
+            elif item.status == "SUCCEEDED":
+                notice_type = "succeeded"
+                message = "dry-run が完了しました"
+            elif item.status == "FAILED":
+                notice_type = "failed"
+                message = "実行に失敗しました"
+            elif item.status == "EXECUTION_UNKNOWN":
+                notice_type = "needs_retry"
+                message = "実行結果が未確定です。確認が必要です"
+            if notice_type is None:
+                continue
+            key = (notice_type, item.id)
+            notices[key] = {
+                "type": notice_type,
+                "id": item.id,
+                "kind": item.kind,
+                "risk": item.risk,
+                "status": item.status,
+                "message": message,
+                "expires_at": item.expires_at,
+                "created_at": item.created_at,
+            }
+        return list(notices.values())
 
     def approve(
         self,

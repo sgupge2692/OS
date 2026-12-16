@@ -484,3 +484,38 @@ def test_crash_recovery_and_network_retry_do_not_duplicate(server, settings):
     assert json.loads(raw)["operation"]["id"] == operation_id
     assert len(flow.store.list_all()) == 1
     assert flow.store.get(operation_id, session).status == "EXECUTION_UNKNOWN"
+
+
+def test_notification_center_dedupes_and_covers_states(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+
+    _, body = client.preview(csrf)
+    pending_id = body["operation"]["id"]
+    session = flow.store.list_all()[0].session_hash
+    status, _, raw = client.request("GET", "/write/notifications")
+    assert status == 200
+    first = json.loads(raw)["notifications"]
+    assert any(item["type"] == "approval_pending" and item["id"] == pending_id for item in first)
+    assert len({(item["type"], item["id"]) for item in first}) == len(first)
+
+    status, _, raw = client.request("GET", "/write/notifications")
+    assert json.loads(raw)["notifications"] == first
+
+    client.approve(csrf, pending_id)
+    client.execute(csrf, pending_id)
+    status, _, raw = client.request("GET", "/write/notifications")
+    notices = json.loads(raw)["notifications"]
+    assert any(item["type"] == "succeeded" and item["id"] == pending_id for item in notices)
+    assert len({(item["type"], item["id"]) for item in notices}) == len(notices)
+
+    _, body = client.preview(csrf)
+    unknown_id = body["operation"]["id"]
+    client.approve(csrf, unknown_id)
+    token = client.cookies[f"ryotaos_approval_{unknown_id}"]
+    assert flow.store.claim_execution(unknown_id, session, body["operation"]["payload_hash"], token)
+    assert flow.store.recover_executing(now=datetime.now(UTC) + timedelta(minutes=20)) == 1
+    status, _, raw = client.request("GET", "/write/notifications")
+    notices = json.loads(raw)["notifications"]
+    assert any(item["type"] == "needs_retry" and item["id"] == unknown_id for item in notices)
