@@ -230,7 +230,8 @@ class WriteGuiHandler(GuiHandler):
         )
         if reason:
             raise WriteRouteError(f"リクエスト検証に失敗しました: {reason}", 403)
-        return {key: values[0] for key, values in parse_qs(raw, keep_blank_values=True).items()}
+        self._parsed_form = parse_qs(raw, keep_blank_values=True)
+        return {key: values[0] for key, values in self._parsed_form.items()}
 
     def _csrf_token(self) -> str:
         token = self._cookie(WRITE_COOKIE) or ""
@@ -266,6 +267,10 @@ class WriteGuiHandler(GuiHandler):
             self._notifications(send_body=send_body)
         elif path == "/write/history":
             self._history(send_body=send_body)
+        elif path == "/write/batch":
+            self._batch_form(send_body=send_body)
+        elif path.startswith("/write/undo/"):
+            self._undo(path.removeprefix("/write/undo/"), send_body=send_body)
         elif path.startswith("/write/operations/"):
             operation_id = path.removeprefix("/write/operations/").split("/")[0]
             self._detail(operation_id, send_body=send_body)
@@ -295,6 +300,9 @@ class WriteGuiHandler(GuiHandler):
             return
         if path == "/write/audit/verify":
             self._audit(send_body=send_body)
+            return
+        if path == "/write/batch/approve":
+            self._batch_approve(fields, send_body=send_body)
             return
         parts = path.strip("/").split("/")
         if len(parts) != 4 or parts[1] != "operations":
@@ -382,8 +390,8 @@ class WriteGuiHandler(GuiHandler):
             '<nav class="nav">'
             '<a href="/write">承認待ち</a> <a href="/write/new">操作案</a> '
             '<a href="/write/dry-run">Dry-run</a> '
-            '<a href="/write/audit">監査</a> <a href="/write/notifications">通知</a> '
-            '<a href="/write/history">履歴</a> '
+            '<a href="/write/batch">一括</a> <a href="/write/audit">監査</a> '
+            '<a href="/write/notifications">通知</a> <a href="/write/history">履歴</a> '
             f'<form method="post" action="/write/logout" style="display:inline">'
             f"{_hidden('csrf_token', csrf)}<button type=\"submit\">ログアウト</button></form>"
             "</nav>"
@@ -549,6 +557,75 @@ class WriteGuiHandler(GuiHandler):
             self._respond_json(200, {"notifications": notices}, send_body=send_body)
         else:
             self._respond_html(200, body, send_body=send_body, title="通知")
+
+    def _batch_form(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        candidates = self.approval_flow.batch_preview(
+            [operation.id for operation in self.approval_flow.store.list_operations(self._session_hash, limit=50)],
+            self._session_hash,
+        )
+        rows = ""
+        for item in candidates:
+            rows += (
+                f"<li>{_esc(item['id'][:12])} {_esc(item.get('kind', '-'))} / "
+                f"{_esc(item.get('risk', '-'))} / {_esc(item.get('status', '-'))} / "
+                f"{'対象' if item['eligible'] else '対象外'}</li>"
+            )
+        checkboxes = "".join(
+            f'<label><input type="checkbox" name="operation_ids" value="{_esc(item["id"])}"> '
+            f'{_esc(item["id"][:12])}</label><br>'
+            for item in candidates
+            if item["eligible"]
+        )
+        body = f"""
+        <h1>Batch Approval（Dry-run）</h1>{self._nav(csrf)}
+        <p class="empty">高リスク・期限切れ・対象変更済みの操作は一括承認の対象外です。</p>
+        <ul>{rows or '<li>操作がありません</li>'}</ul>
+        <form method="post" action="/write/batch/approve">
+          {_hidden('csrf_token', csrf)}
+          {checkboxes}
+          <label><input type="checkbox" name="final_confirm" value="1"> 最終確認しました</label>
+          <button type="submit">一括承認</button>
+        </form>
+        """
+        if self._json_requested():
+            self._respond_json(200, {"candidates": candidates}, send_body=send_body)
+        else:
+            self._respond_html(200, body, send_body=send_body, title="一括承認")
+
+    def _batch_approve(self, fields: dict[str, str], *, send_body: bool) -> None:
+        ids = getattr(self, "_parsed_form", {}).get("operation_ids", [])
+        results = self.approval_flow.batch_approve(
+            ids,
+            self._session_hash,
+            final_confirm=fields.get("final_confirm") == "1",
+            request_id=uuid.uuid4().hex,
+        )
+        rows = "".join(
+            f"<li>{_esc(item['id'][:12])}: {_esc(item['status'])} {_esc(item['reason'])}</li>"
+            for item in results
+        )
+        body = f"<h1>一括承認結果</h1>{self._nav(self._csrf_token())}<ul>{rows}</ul>"
+        if self._json_requested():
+            self._respond_json(200, {"results": results}, send_body=send_body)
+        else:
+            self._respond_html(200, body, send_body=send_body, title="一括承認結果")
+
+    def _undo(self, operation_id: str, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        plan = self.approval_flow.undo_plan(operation_id, self._session_hash)
+        if plan is None:
+            raise WriteRouteError("操作が見つかりません", 404)
+        body = (
+            f"<h1>Undo / Rollback 設計</h1>{self._nav(csrf)}"
+            f"<p>操作: {_esc(operation_id[:12])} / 取り消し可能: {_esc(plan['reversible'])}</p>"
+            f"<pre>{_esc(json.dumps(plan, ensure_ascii=False, indent=2))}</pre>"
+            "<p class=\"empty\">実際の取り消しは実行されません。訂正履歴を残す設計です。</p>"
+        )
+        if self._json_requested():
+            self._respond_json(200, plan, send_body=send_body)
+        else:
+            self._respond_html(200, body, send_body=send_body, title="Undo")
 
     def _history(self, *, send_body: bool) -> None:
         csrf = self._csrf_token()

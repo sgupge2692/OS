@@ -159,6 +159,81 @@ class ApprovalFlow:
             if item.status in ("SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED", "EXECUTION_UNKNOWN")
         ]
 
+    def undo_plan(self, operation_id: str, session_hash: str) -> dict | None:
+        operation = self.store.get(operation_id, session_hash)
+        if operation is None:
+            return None
+        if operation.risk != "low":
+            return {
+                "operation_id": operation_id,
+                "reversible": False,
+                "destructive": True,
+                "requires_approval": True,
+                "reason": "高リスク操作は自動取り消しの対象外です",
+                "domain_db_changed": False,
+            }
+        return {
+            "operation_id": operation_id,
+            "kind": operation.kind,
+            "reversible": True,
+            "destructive": False,
+            "requires_approval": True,
+            "compensation": (
+                f"{operation.kind} の追加レコードを訂正対象として記録し、"
+                "取り消し履歴を追記する。元レコードは削除しない。"
+            ),
+            "history_preserved": True,
+            "executed": False,
+            "domain_db_changed": False,
+        }
+
+    def batch_preview(self, operation_ids: list[str], session_hash: str) -> list[dict]:
+        result = []
+        for operation_id in operation_ids[:50]:
+            detail = self.detail(operation_id, session_hash)
+            if detail is None:
+                result.append({"id": operation_id, "eligible": False, "reason": "操作が見つかりません"})
+                continue
+            operation = detail["operation"]
+            eligible = operation["risk"] == "low" and operation["status"] == "PREVIEWED" and not detail["stale"]
+            result.append(
+                {
+                    "id": operation_id,
+                    "kind": operation["kind"],
+                    "risk": operation["risk"],
+                    "status": operation["status"],
+                    "eligible": eligible,
+                    "reason": "" if eligible else "低リスク・プレビュー済み・未変更の操作のみ対象です",
+                }
+            )
+        return result
+
+    def batch_approve(
+        self,
+        operation_ids: list[str],
+        session_hash: str,
+        *,
+        final_confirm: bool = False,
+        request_id: str | None = None,
+    ) -> list[dict]:
+        if not final_confirm:
+            raise ApprovalError("一括承認には最終確認が必要です")
+        results = []
+        for item in self.batch_preview(operation_ids, session_hash):
+            if not item["eligible"]:
+                results.append({"id": item["id"], "status": "REJECTED", "reason": item["reason"]})
+                continue
+            try:
+                operation = self.store.get(item["id"], session_hash)
+                assert operation is not None
+                approved, _ = self.approve(
+                    item["id"], session_hash, operation.payload_hash, request_id=request_id
+                )
+                results.append({"id": item["id"], "status": approved["status"], "reason": ""})
+            except (ApprovalError, InvalidStateError) as exc:
+                results.append({"id": item["id"], "status": "FAILED", "reason": str(exc)})
+        return results
+
     def notifications(self, session_hash: str) -> list[dict]:
         now = datetime.now(UTC)
         notices: dict[tuple[str, str], dict] = {}
