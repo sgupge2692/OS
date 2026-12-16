@@ -117,6 +117,14 @@ CREATE TABLE IF NOT EXISTS gui_audit_anchor (
     prev_hash TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS gui_idempotency (
+    session_hash TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (session_hash, idempotency_key)
+);
+
 CREATE TABLE IF NOT EXISTS gui_sessions (
     id_hash TEXT PRIMARY KEY,
     csrf_hash TEXT NOT NULL,
@@ -616,6 +624,80 @@ class GuiWriteStore:
             "SELECT * FROM gui_operations WHERE id = ? AND session_hash = ?",
             (operation_id, session_hash),
         ).fetchone()
+
+    def create_idempotent(
+        self,
+        kind: str,
+        raw_payload: dict,
+        session_hash: str,
+        idempotency_key: str,
+        *,
+        request_id: str | None = None,
+    ) -> tuple[Operation, bool]:
+        if not idempotency_key or len(idempotency_key) > 200:
+            raise WriteValidationError("idempotency_key が不正です")
+        spec = get_operation(kind)
+        payload = normalize_payload(kind, raw_payload)
+        digest = hash_payload(payload)
+        now = _iso(_utcnow())
+        with self._connection() as connection:
+            existing = connection.execute(
+                "SELECT operation_id FROM gui_idempotency "
+                "WHERE session_hash = ? AND idempotency_key = ?",
+                (session_hash, idempotency_key),
+            ).fetchone()
+            if existing:
+                row = self._get_row(connection, existing["operation_id"], session_hash)
+                if row is None:
+                    raise InvalidStateError("操作が見つかりません")
+                return Operation.from_row(row), False
+            operation_id = uuid.uuid4().hex
+            connection.execute(
+                """
+                INSERT INTO gui_operations
+                    (id, kind, risk, status, session_hash, payload_json, payload_hash,
+                     target_store, created_at, expires_at, preview_version)
+                VALUES (?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    operation_id,
+                    kind,
+                    spec.risk,
+                    session_hash,
+                    _canonical(payload),
+                    digest,
+                    spec.store,
+                    now,
+                    _iso(_utcnow() + timedelta(minutes=PREVIEW_TTL_MINUTES)),
+                    PREVIEW_VERSION,
+                ),
+            )
+            reserved = connection.execute(
+                "INSERT OR IGNORE INTO gui_idempotency "
+                "(session_hash, idempotency_key, operation_id, created_at) VALUES (?, ?, ?, ?)",
+                (session_hash, idempotency_key, operation_id, now),
+            )
+            if reserved.rowcount == 0:
+                connection.execute("DELETE FROM gui_operations WHERE id = ?", (operation_id,))
+                winner = connection.execute(
+                    "SELECT operation_id FROM gui_idempotency "
+                    "WHERE session_hash = ? AND idempotency_key = ?",
+                    (session_hash, idempotency_key),
+                ).fetchone()
+                row = self._get_row(connection, winner["operation_id"], session_hash)
+                if row is None:
+                    raise InvalidStateError("操作が見つかりません")
+                return Operation.from_row(row), False
+            self._append_event(
+                connection,
+                operation_id,
+                "operation.created",
+                {"kind": kind, "risk": spec.risk, "store": spec.store, "idempotency": True},
+                request_id,
+            )
+        operation = self.get(operation_id, session_hash)
+        assert operation is not None
+        return operation, True
 
     def get(self, operation_id: str, session_hash: str | None = None) -> Operation | None:
         with self._connection() as connection:

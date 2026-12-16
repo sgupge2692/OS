@@ -258,6 +258,8 @@ class WriteGuiHandler(GuiHandler):
             self._center(send_body=send_body)
         elif path == "/write/new":
             self._new_form(send_body=send_body)
+        elif path == "/write/dry-run":
+            self._dry_run_form(send_body=send_body)
         elif path == "/write/audit":
             self._audit(send_body=send_body)
         elif path == "/write/notifications":
@@ -288,6 +290,9 @@ class WriteGuiHandler(GuiHandler):
         if path == "/write/preview":
             self._create_preview(fields, send_body=send_body)
             return
+        if path == "/write/dry-run":
+            self._simulate(fields, send_body=send_body)
+            return
         if path == "/write/audit/verify":
             self._audit(send_body=send_body)
             return
@@ -309,6 +314,7 @@ class WriteGuiHandler(GuiHandler):
     def _create_preview(self, fields: dict[str, str], *, send_body: bool) -> None:
         kind = fields.pop("kind", "")
         fields.pop("csrf_token", None)
+        idempotency_key = fields.pop("idempotency_key", "") or uuid.uuid4().hex
         payload = fields
         if "payload_json" in fields:
             try:
@@ -318,7 +324,13 @@ class WriteGuiHandler(GuiHandler):
             if not isinstance(parsed, dict):
                 raise WriteRouteError("payload_json はオブジェクトで指定してください")
             payload = {str(key): str(value) for key, value in parsed.items()}
-        result = self.approval_flow.create(kind, payload, self._session_hash, request_id=uuid.uuid4().hex)
+        result = self.approval_flow.create(
+            kind,
+            payload,
+            self._session_hash,
+            request_id=uuid.uuid4().hex,
+            idempotency_key=idempotency_key,
+        )
         if self._json_requested():
             self._respond_json(201, result, send_body=send_body)
         else:
@@ -369,6 +381,7 @@ class WriteGuiHandler(GuiHandler):
         return (
             '<nav class="nav">'
             '<a href="/write">承認待ち</a> <a href="/write/new">操作案</a> '
+            '<a href="/write/dry-run">Dry-run</a> '
             '<a href="/write/audit">監査</a> <a href="/write/notifications">通知</a> '
             '<a href="/write/history">履歴</a> '
             f'<form method="post" action="/write/logout" style="display:inline">'
@@ -416,12 +429,49 @@ class WriteGuiHandler(GuiHandler):
         <p class="empty">入力後はプレビューを確認し、承認するまで実行されません。</p>
         <form method="post" action="/write/preview">
           {_hidden('csrf_token', csrf)}
+          {_hidden('idempotency_key', uuid.uuid4().hex)}
           <label>操作 <select name="kind">{options}</select></label>
           <label>payload（JSON）<textarea name="payload_json" rows="6" cols="60">{{}}</textarea></label>
           <button type="submit">プレビュー</button>
         </form>
         """
         self._respond_html(200, body, send_body=send_body, title="操作案")
+
+    def _dry_run_form(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        body = f"""
+        <h1>Dry-run Simulator</h1>{self._nav(csrf)}
+        <p class="empty">入力検証・影響範囲・リスク判定のみ行い、操作レコードもドメインDBも変更しません。</p>
+        <form method="post" action="/write/dry-run">
+          {_hidden('csrf_token', csrf)}
+          <label>操作 <input name="kind" value="study.session.add" required></label>
+          <label>payload（JSON）<textarea name="payload_json" rows="6" cols="60">{{}}</textarea></label>
+          <button type="submit">検証</button>
+        </form>
+        """
+        self._respond_html(200, body, send_body=send_body, title="Dry-run")
+
+    def _simulate(self, fields: dict[str, str], *, send_body: bool) -> None:
+        kind = fields.get("kind", "")
+        try:
+            parsed = json.loads(fields.get("payload_json", "{}"))
+        except (TypeError, ValueError) as exc:
+            raise WriteRouteError("payload_json が不正です") from exc
+        if not isinstance(parsed, dict):
+            raise WriteRouteError("payload_json はオブジェクトで指定してください")
+        result = self.approval_flow.simulate(kind, {str(key): str(value) for key, value in parsed.items()})
+        if self._json_requested():
+            self._respond_json(200, result, send_body=send_body)
+        else:
+            body = (
+                f"<h1>Dry-run 結果</h1>{self._nav(self._csrf_token())}"
+                f"<p>操作: {_esc(result['kind'])} / リスク: {_esc(result['risk'])}</p>"
+                f"<h2>検証済み入力</h2><pre>{_esc(json.dumps(result['payload'], ensure_ascii=False, indent=2))}</pre>"
+                f"<h2>変更内容</h2><pre>{_esc(json.dumps(result['preview'], ensure_ascii=False, indent=2))}</pre>"
+                f"<h2>影響範囲</h2><pre>{_esc(json.dumps(result['impact'], ensure_ascii=False, indent=2))}</pre>"
+                f"<p>操作レコード作成: なし / ドメインDB変更: なし</p>"
+            )
+            self._respond_html(200, body, send_body=send_body, title="Dry-run 結果")
 
     def _detail(self, operation_id: str, *, send_body: bool) -> None:
         csrf = self._csrf_token()
