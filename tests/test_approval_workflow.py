@@ -64,7 +64,7 @@ class Client:
         if self.cookies:
             request_headers["Cookie"] = "; ".join(f"{key}={value}" for key, value in self.cookies.items())
         request_headers.update(headers or {})
-        data = urlencode(body) if isinstance(body, dict) else body
+        data = urlencode(body, doseq=True) if isinstance(body, dict) else body
         try:
             connection.request(method, path, body=data, headers=request_headers)
             response = connection.getresponse()
@@ -519,3 +519,62 @@ def test_notification_center_dedupes_and_covers_states(server, settings):
     status, _, raw = client.request("GET", "/write/notifications")
     notices = json.loads(raw)["notifications"]
     assert any(item["type"] == "needs_retry" and item["id"] == unknown_id for item in notices)
+
+
+def test_undo_plan_is_design_only_and_preserves_history(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    _, body = client.preview(csrf)
+    operation_id = body["operation"]["id"]
+    before = database_hash(settings)
+
+    status, _, raw = client.request("GET", f"/write/undo/{operation_id}")
+    assert status == 200
+    plan = json.loads(raw)
+    assert plan["reversible"] is True
+    assert plan["destructive"] is False
+    assert plan["executed"] is False
+    assert plan["domain_db_changed"] is False
+    assert plan["history_preserved"] is True
+    assert flow.store.get(operation_id, flow.store.list_all()[0].session_hash).status == "PREVIEWED"
+    assert database_hash(settings) == before
+
+
+def test_batch_approval_is_low_risk_only_and_dry_run(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    before = database_hash(settings)
+
+    ids = []
+    for _ in range(3):
+        _, body = client.preview(csrf)
+        ids.append(body["operation"]["id"])
+    session = flow.store.list_all()[0].session_hash
+    flow.store.mark_stale(ids[1], session)
+    client.request("POST", f"/write/operations/{ids[2]}/reject", {"csrf_token": csrf})
+
+    status, _, raw = client.request("GET", "/write/batch")
+    assert status == 200
+    candidates = json.loads(raw)["candidates"]
+    assert [item["id"] for item in candidates if item["eligible"]] == [ids[0]]
+
+    status, _, raw = client.request(
+        "POST",
+        "/write/batch/approve",
+        {"operation_ids": ids, "final_confirm": "1", "csrf_token": csrf},
+    )
+    assert status == 200
+    results = {item["id"]: item["status"] for item in json.loads(raw)["results"]}
+    assert results[ids[0]] == "APPROVED"
+    assert results[ids[1]] == "REJECTED"
+    assert results[ids[2]] == "REJECTED"
+    assert database_hash(settings) == before
+
+    status, _, _ = client.request(
+        "POST",
+        "/write/batch/approve",
+        {"operation_ids": [ids[0]], "csrf_token": csrf},
+    )
+    assert status == 400
