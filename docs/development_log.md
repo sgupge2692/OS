@@ -410,3 +410,54 @@
 - マージ: Squash `4db17c7`
 - main 検証: ruff 成功、pytest 330 passed
 - 注意: 週別推移は7日バケット。体重・体脂肪は期間内の最初と最後の記録を比較する。
+
+## 2026-12-16
+
+### #101 Approval-first GUI Write foundation（Phase 1）
+
+- 変更: `core/gui_write.py`, `tests/test_gui_write.py`
+- 機能: 操作DB（`data/gui_operations.db`）、状態機械、原子的な承認トークン消費、TOCTOUスナップショット、監査ハッシュチェーン（90日保持）、セッション/CSRF、Lowリスク5操作レジストリ。
+- 安全: 書き込みルート未登録。ドメインDBへの書き込みなし。DB/ログは0600、親ディレクトリは0700。
+- テスト: ruff 成功、pytest 成功。状態遷移、二重実行、期限切れ、改ざん、監査チェーン、権限を確認。
+- PR: #102 / マージ: Squash `a3328ac`
+
+### #103 Approval Center / Agent Action Preview / Audit Dashboard（Phase 2A）
+
+- 変更: `services/approval_flow.py`, `services/gui_write_server.py`, `services/gui_server.py`, `ryotaos/gui_cli.py`, `core/gui_write.py`, `tests/test_approval_workflow.py`
+- 機能: `gui --enable-dry-run` で承認待ち一覧、詳細/承認/拒否、監査ダッシュボードとハッシュチェーン検証、操作案プレビューを提供。ローカルトークンファイル + セッションCookie、全POSTでCSRF/Origin検証。
+- 安全: ドメインDBは変更しない。Dry-run実行の結果は本番成功とみなさない。 approveは条件付きUPDATEで競合を拒否。
+- テスト: ruff 成功、pytest 成功。正常承認、拒否、期限切れ、トークン再利用、別セッション、CSRF不一致、改ざん、同時承認、DBロック、監査整合性、XSSを確認。
+- PR: #108 / マージ: Squash `d76db3a`
+
+### #104 Dry-run Simulator / Duplicate Protection（Phase 2B）
+
+- 変更: `core/gui_write.py`, `services/approval_flow.py`, `services/gui_write_server.py`, `tests/test_approval_workflow.py`
+- 機能: 操作レコードを作らない `/write/dry-run`、Idempotency Key による再送・複数タブの重複排除。
+- 安全: シミュレーションは入力検証・影響範囲・リスク判定のみ。ドメインDB・操作DBとも変更しない。
+- テスト: ruff 成功、pytest 成功。同一キー再利用、同時プレビュー、クラッシュ後再試行を確認。
+- PR: #109 / マージ: Squash `b99755f`
+
+### #105 Notification Center / Execution History（Phase 2C）
+
+- 変更: `services/approval_flow.py`, `services/gui_write_server.py`, `tests/test_approval_workflow.py`
+- 機能: 承認待ち・期限間近・実行待ち・成功・失敗・要再試行を種別と操作IDで重複排除して表示。
+- 安全: GUI内の通知のみ。外部通知サービスは使用しない。
+- テスト: ruff 成功、pytest 成功。状態網羅と重複排除を確認。
+- PR: #110 / マージ: Squash `72049af`
+
+### #106 Undo設計 / Batch Approval dry-run（Phase 2D）
+
+- 変更: `services/approval_flow.py`, `services/gui_write_server.py`, `tests/test_approval_workflow.py`
+- 機能: 訂正履歴を残す取り消し設計（削除しない）、低リスク・未変更のみを対象とする一括承認と最終確認、部分失敗の個別表示。
+- 安全: 高リスクは一括承認対象外。Undoは設計のみで実行しない。ドメインDB変更なし。
+- テスト: ruff 成功、pytest 成功。対象外除外、部分失敗、最終確認必須を確認。
+- PR: #111 / マージ: Squash `3025266`
+
+### #107 Natural Language Actions（Phase 2E）
+
+- 変更: `agents/natural_actions.py`, `agents/main_agent.py`, `ryotaos/agent_cli.py`, `services/gui_write_server.py`, `tests/test_natural_actions.py`
+- 機能: 自然言語から学習・筋トレ・就活の構造化操作案を生成し、スキーマ検証とプレビューまで行う。`agent propose` と GUI `/write/agent` に対応。
+- 安全: 曖昧な入力は確認を求め、確定しない。操作案生成時はDBを変更しない。実行は承認フロー経由のみ。
+- テスト: ruff 成功、pytest 成功。3例、未知入力、確認必須、CLI/GUIを確認。
+- PR: #112 / マージ: Squash `712dd11`
+- 注意: 本番ドメインDBへの書き込みは未実装・未承認。Dry-runのみ。
