@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from urllib.parse import parse_qs, urlsplit
 
+from agents.main_agent import MainAgent
 from core.gui_write import (
     MAX_BODY_BYTES,
     SESSION_COOKIE,
@@ -27,6 +28,7 @@ from core.gui_write import (
 )
 from services.approval_flow import ApprovalError, ApprovalFlow
 from services.gui_server import GuiHandler, _page
+from skills.registry import build_registry
 
 WRITE_COOKIE = "ryotaos_csrf"
 LOGIN_CSRF_COOKIE = "ryotaos_login_csrf"
@@ -257,6 +259,8 @@ class WriteGuiHandler(GuiHandler):
     def _get_route(self, path: str, session, *, send_body: bool) -> None:
         if path == "/write":
             self._center(send_body=send_body)
+        elif path == "/write/agent":
+            self._agent_form(send_body=send_body)
         elif path == "/write/new":
             self._new_form(send_body=send_body)
         elif path == "/write/dry-run":
@@ -295,6 +299,9 @@ class WriteGuiHandler(GuiHandler):
         if path == "/write/preview":
             self._create_preview(fields, send_body=send_body)
             return
+        if path == "/write/agent/propose":
+            self._agent_propose(fields, send_body=send_body)
+            return
         if path == "/write/dry-run":
             self._simulate(fields, send_body=send_body)
             return
@@ -322,6 +329,10 @@ class WriteGuiHandler(GuiHandler):
     def _create_preview(self, fields: dict[str, str], *, send_body: bool) -> None:
         kind = fields.pop("kind", "")
         fields.pop("csrf_token", None)
+        requires_confirm = fields.pop("requires_confirm", "") == "1"
+        if requires_confirm and fields.pop("confirmed", "") != "1":
+            raise WriteRouteError("操作案の内容を確認してください")
+        fields.pop("confirmed", None)
         idempotency_key = fields.pop("idempotency_key", "") or uuid.uuid4().hex
         payload = fields
         if "payload_json" in fields:
@@ -388,7 +399,8 @@ class WriteGuiHandler(GuiHandler):
     def _nav(self, csrf: str) -> str:
         return (
             '<nav class="nav">'
-            '<a href="/write">承認待ち</a> <a href="/write/new">操作案</a> '
+            '<a href="/write">承認待ち</a> <a href="/write/agent">自然言語</a> '
+            '<a href="/write/new">操作案</a> '
             '<a href="/write/dry-run">Dry-run</a> '
             '<a href="/write/batch">一括</a> <a href="/write/audit">監査</a> '
             '<a href="/write/notifications">通知</a> <a href="/write/history">履歴</a> '
@@ -423,6 +435,55 @@ class WriteGuiHandler(GuiHandler):
             self._respond_json(200, {"pending": rows, "dry_run": True}, send_body=send_body)
         else:
             self._respond_html(200, body, send_body=send_body, title="Approval Center")
+
+    def _agent_form(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        body = f"""
+        <h1>Natural Language Actions</h1>{self._nav(csrf)}
+        <p class="empty">自然言語から操作案を作ります。提案時点ではDBを変更しません。</p>
+        <form method="post" action="/write/agent/propose">
+          {_hidden('csrf_token', csrf)}
+          <label>指示 <input name="text" value="ベンチ80kgを8回3セットやった" required></label>
+          <button type="submit">操作案を作成</button>
+        </form>
+        """
+        self._respond_html(200, body, send_body=send_body, title="自然言語")
+
+    def _agent_propose(self, fields: dict[str, str], *, send_body: bool) -> None:
+        text = fields.get("text", "")[:500]
+        agent = MainAgent(build_registry(), self.settings)
+        proposal = agent.propose_write(text)
+        if self._json_requested():
+            self._respond_json(200, proposal, send_body=send_body)
+            return
+        csrf = self._csrf_token()
+        questions = "".join(f"<li>{_esc(question)}</li>" for question in proposal["questions"])
+        warnings = "".join(f"<li>{_esc(warning)}</li>" for warning in proposal["warnings"])
+        preview_form = ""
+        if proposal["valid"]:
+            preview_form = f"""
+            <form method="post" action="/write/preview">
+              {_hidden('csrf_token', csrf)}
+              {_hidden('idempotency_key', uuid.uuid4().hex)}
+              {_hidden('kind', proposal['kind'])}
+              {_hidden('payload_json', json.dumps(proposal['payload'], ensure_ascii=False))}
+              {_hidden('requires_confirm', '1')}
+              <label><input type="checkbox" name="confirmed" value="1"> 内容を確認しました</label>
+              <button type="submit">プレビューへ</button>
+            </form>
+            """
+        else:
+            preview_form = '<p class="empty">確認が取れるまでプレビューへ進めません。</p>'
+        body = (
+            f"<h1>操作案</h1>{self._nav(csrf)}"
+            f"<p>入力: {_esc(text)}</p>"
+            f"<p>操作: {_esc(proposal['kind'] or '未特定')} / 有効: {_esc(proposal['valid'])}</p>"
+            f"<h2>確認</h2><ul>{questions}</ul>"
+            f"<h2>注意</h2><ul>{warnings}</ul>"
+            f"<h2>構造化入力</h2><pre>{_esc(json.dumps(proposal['payload'], ensure_ascii=False, indent=2))}</pre>"
+            f"{preview_form}"
+        )
+        self._respond_html(200, body, send_body=send_body, title="操作案")
 
     def _new_form(self, *, send_body: bool) -> None:
         csrf = self._csrf_token()

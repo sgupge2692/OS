@@ -91,16 +91,7 @@ class ApprovalFlow:
                 kind, proposal["payload"], session_hash, request_id=request_id
             )
             created = True
-        if created:
-            operation = self.store.save_preview(
-                operation.id,
-                session_hash,
-                operation.payload_hash,
-                proposal["preview"],
-                proposal["target_hash"],
-                request_id=request_id,
-            )
-        elif operation.status == "DRAFT":
+        if created or operation.status == "DRAFT":
             try:
                 operation = self.store.save_preview(
                     operation.id,

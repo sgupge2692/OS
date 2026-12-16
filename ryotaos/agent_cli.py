@@ -41,6 +41,9 @@ def add_agent_parser(sub: argparse._SubParsersAction) -> None:
     intents = agent_sub.add_parser("intents", help="対応する意図の一覧")
     intents.add_argument("--json", action="store_true", help="JSON で出力する")
 
+    propose = agent_sub.add_parser("propose", help="自然言語から書き込み操作案を作る（DB変更なし）")
+    _add_common_options(propose, execute=False)
+
 
 def _overrides(args: argparse.Namespace) -> dict:
     values = {
@@ -114,6 +117,11 @@ def run_agent(args: argparse.Namespace, settings: Settings) -> int:
     today = date.fromisoformat(args.today) if args.today else None
     overrides = _overrides(args)
     agent = MainAgent(build_registry(), settings)
+
+    if args.agent_command == "propose":
+        proposal = agent.propose_write(args.text, today=today)
+        print(json.dumps(proposal, ensure_ascii=False, indent=None if args.json else 2))
+        return 0
 
     if args.agent_command == "route":
         plan = agent.route(args.text, today=today, overrides=overrides)
