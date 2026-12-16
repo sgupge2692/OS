@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
-最終更新: 2026-12-15  
-基準コミット: `4db17c7`（#98 Fitness Analytics 後）
+最終更新: 2026-12-16  
+基準コミット: `712dd11`（#107 Natural Language Actions 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「日々の情報を判断に変えること」と「安全な書き込みの実装判断」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Docker パッケージング・リリースバージョニングは実装済み。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成を利用できる。次は Approval-first GUI Write の設計レビューに基づく Write foundation、知識検索の強化、フィットネス分析の高度化である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Docker パッケージング・リリースバージョニングは実装済み。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は知識検索の強化とフィットネス分析の高度化である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR はマージ済み（`b8be72a`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 330 passed |
+| テスト | `pytest` 367 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -36,7 +36,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/agent_log.py`: Main Agent の実行意図・Skill・状態をローカル JSONL に記録。個人 payload は保存しない。
 - `core/version.py`: `__version__` を唯一のバージョン源にし、`pyproject.toml` と Dockerfile の既定値同期をテスト。
 - `core/study.py`: `StudyStore(readonly=True)` により、既存の分析・計画APIをDB書き込みなしで再利用。
-- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest/analytics`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status`、`gui`（読み取り専用ローカル GUI）。
+- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest/analytics`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents/propose`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status`、`gui`（読み取り専用ローカル GUI、`--enable-dry-run` で承認フローを有効化）。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
@@ -47,10 +47,13 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/career.py` / `ryotaos/career_cli.py`: 企業・応募・選考履歴・ES期限・面接・質問・TODO・就活分析。
 - `core/knowledge.py` / `ryotaos/knowledge_cli.py`: 知識ソースの登録・抽出的要約・タグ・全文検索・出典付き抜粋回答・取り込み・Obsidian向け書き出し。`KnowledgeStore(readonly=True)` で検索・回答時にDBを作成・更新しない。
 - `core/gui_data.py` / `ryotaos/gui_cli.py`: 既存 SQLite を `mode=ro` で読み取り、GUI 用の集計・一覧・検索を返す。DB が無い場合は作成しない。
+- `core/gui_write.py`: 承認フローの基盤。操作DB、状態機械、原子的トークン消費、TOCTOU、監査ハッシュチェーン、Idempotency Key、セッション/CSRF。
+- `services/approval_flow.py` / `services/gui_write_server.py`: プレビュー・承認・拒否・Dry-run実行・監査・通知・一括承認・Undo設計・自然言語案のGUI。ドメインDBへ書き込まない。
 
 ### Agents
 
-- `agents/main_agent.py`: 自然言語を既存 Skill に振り分ける決定論的ルーター。学習・計画・フィットネス・就活・知識検索・Daily Assistant に対応。読み取りは即時実行、書き込みは `--execute` で承認。外部API・LLM不使用。
+- `agents/main_agent.py`: 自然言語を既存 Skill に振り分ける決定論的ルーター。学習・計画・フィットネス・就活・知識検索・Daily Assistant に対応。読み取りは即時実行、書き込みは `--execute` で承認。外部API・LLM不使用。`propose_write` は操作案を生成するだけでDBを変更しない。
+- `agents/natural_actions.py`: 自然言語から学習・筋トレ・就活の構造化操作案を生成し、スキーマ検証とプレビューまでを行う。曖昧な入力は確認を求める。DB変更なし。
 - `agents/explain.py`: Main Agent の実行結果を日本語で説明する Formatter。
 - `agents/daily_assistant.py`: 学習・復習・試験・課題・就活を横断し、期限・重要度・見積時間で優先順位を付ける読み取り専用アシスタント。未登録項目は生成しない。
 - `agents/main_agent.py`: 試験問題生成を `university.exam`、通知候補を `personal.notifications` にルーティング。科目未指定時は確認質問を返す。
@@ -124,10 +127,10 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | Skill 呼び出し | Registry、`skills specs`、Main Agent からの単一ステップ実行を実装 | 既存 Skill の移行、複数ステップ分解 |
 | フィットネス | 種目・セット・体重・体脂肪率・睡眠・疲労を記録し、期間サマリと漸進的負荷の目安を表示 | カロリー・タンパク質、増減量計画、BIG3 推定、停滞分析、グラフ |
 | 就活 | 企業・応募・選考履歴・ES期限・面接・質問・TODO・期間分析 | ES本文、自己分析、OB/OG、SPI計画、カレンダー連携 |
-| Main Agent | 自然言語を学習・計画・フィットネス・就活・知識・Daily Assistant の Skill にルーティング。読み取り即時/書き込み承認、スロット確認、GUI 読み取り実行 | 複数ステップ分解、長期記憶、LLM意図判定、承認UI、GUIからの書き込み |
+| Main Agent | 自然言語を学習・計画・フィットネス・就活・知識・Daily Assistant の Skill にルーティング。読み取り即時/書き込み承認、スロット確認、GUI 読み取り実行、自然言語からの操作案生成 | 複数ステップ分解、長期記憶、LLM意図判定、本番書き込み |
 | Knowledge | Markdown/テキスト/PDF取り込み、抽出的要約、タグ、FTS5検索、Obsidian向け書き出し。GUIで一覧・検索・詳細を閲覧 | YouTube/URL自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UIでの編集 |
 | Coding Agent | Issue/タスクからplan/apply/status。パッチ検証、テスト、ブランチ作成、PR手順の提示 | LLMコード生成、自動commit/push/PR、複数パッチ、レビュー、GUIからの実行 |
-| GUI | 読み取り専用のローカル Web UI。ダッシュボード、個別ページ、`/daily`、`/assistant`（自然言語の読み取り実行）、`/exam`（問題生成、保存なし）。Approval-first Write 設計・レビュー済み | 書き込み実装、認証、ページネーション、グラフ |
+| GUI | 読み取り専用のローカル Web UI に加え、`--enable-dry-run` で承認センター、操作プレビュー、監査ダッシュボード、通知センター、実行履歴、一括承認、Undo設計、自然言語操作案を提供 | 本番書き込み実装、ページネーション、グラフ |
 | Exam | ノート・過去問から出典・解答・解説付き問題を生成。CLI/Skill/Main Agent/GUI、弱点候補 | 解答履歴の保存、正答率分析、問題編集、PDF/画像取り込み |
 | Notifications | 期限・試験・面接・ES期限を重大度付き通知候補として横断表示。CLI/Skill/Main Agent/GUI | OS通知・メール送信、既読・スヌーズ保存、重複抑止の永続化 |
 | Docker | CLI/GUI の runtime / test イメージ、compose、CI ビルド、GUI の loopback 公開、OCI ラベル | マルチアーキテクチャ、講義パイプライン対応 |
@@ -186,7 +189,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 15. GUI は読み取り専用で、loopback bind と Host 制限を行うが認証は無い。`0.0.0.0` など外部公開は拒否する。データはローカルのみで、GUI からの更新・削除はできない。ダッシュボードは個人データの表示範囲を広げるため、loopback 限定を維持する。
 16. Docker の GUI はコンテナ内で `0.0.0.0` に bind するが、ホスト公開は `127.0.0.1` に限定し、Host ヘッダー制限も維持する。講義パイプライン（mlx-whisper / ffmpeg）と `gh` はイメージに含まない。UID/GID が合わない場合、bind mount の書き込みに失敗する。
 17. コンテナは read-only root のため、将来 `/app` や `/home` へ書き込む機能を追加する場合は compose の tmpfs / volume 調整が必要。
-18. Approval-first GUI Write は設計・レビューのみ（`docs/approval_first_gui_write.md` / `docs/approval_first_gui_write_review.md`）。書き込み有効化・認証方式・Highリスク操作・初回書き込みPRはユーザー承認が必要。
+18. Approval-first GUI Write は Phase 1 と Phase 2A〜2E を実装済み（`docs/approval_first_gui_write.md` / `docs/approval_first_gui_write_review.md`）。Dry-run のみで、本番ドメインDBへの書き込み・Highリスク操作・外部公開は未実装・ユーザー承認が必要。
 19. リリースは `v*` タグ push で GHCR へ公開される。タグ作成前に version / pyproject / Dockerfile の一致とテストを確認する。イメージは linux/amd64 のみで、GHCR の公開範囲は GitHub Packages 設定に依存する。
 20. Exam Generator はノートの定義・箇条書き・強調語と過去問の Q/A のみを材料にする。解答履歴を保存しないため、弱点候補は学習記録・期限・計画不足・出題タグに基づく。正答率分析は未実装。
 21. Smart Notifications はアプリ内の通知候補のみで、OS通知・メール送信・外部API配信・既読/スヌーズ保存は行わない。通知は毎回既存DBから再計算する。
