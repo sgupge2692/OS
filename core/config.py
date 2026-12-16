@@ -36,6 +36,11 @@ class Settings:
     poll_interval_sec: float = 10.0
     stable_checks: int = 3
     quiet_sec: float = 30.0
+    llm_enabled: bool = True
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5-coder:14b"
+    llm_timeout_sec: float = 120.0
+    llm_max_tokens: int = 2048
 
 
 def _expand(value: str | Path, base: Path) -> Path:
@@ -57,6 +62,14 @@ def _as_int(value, default: int) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _as_bool(value, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
 def load_settings(
@@ -92,6 +105,7 @@ def load_settings(
     log_file = environ.get("RYOTAOS_LOG_FILE", data.get("log_file", "logs/ryotaos.log"))
 
     stability = data.get("stability") if isinstance(data.get("stability"), dict) else {}
+    llm = data.get("llm") if isinstance(data.get("llm"), dict) else {}
 
     return Settings(
         repo_root=root,
@@ -103,4 +117,15 @@ def load_settings(
         poll_interval_sec=_as_float(stability.get("poll_interval_sec"), 10.0),
         stable_checks=_as_int(stability.get("stable_checks"), 3),
         quiet_sec=_as_float(stability.get("quiet_sec"), 30.0),
+        llm_enabled=_as_bool(environ.get("RYOTAOS_LLM_ENABLED", llm.get("enabled")), True),
+        ollama_base_url=str(
+            environ.get("RYOTAOS_OLLAMA_URL", llm.get("base_url", "http://127.0.0.1:11434"))
+        ),
+        ollama_model=str(
+            environ.get("RYOTAOS_OLLAMA_MODEL", llm.get("model", "qwen2.5-coder:14b"))
+        ),
+        llm_timeout_sec=_as_float(
+            environ.get("RYOTAOS_LLM_TIMEOUT_SEC", llm.get("timeout_sec")), 120.0
+        ),
+        llm_max_tokens=_as_int(environ.get("RYOTAOS_LLM_MAX_TOKENS", llm.get("max_tokens")), 2048),
     )

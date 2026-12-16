@@ -43,6 +43,7 @@ from core.config import ConfigError, Settings, load_settings
 from core.exam_generator import ExamError
 from core.fitness import FitnessError
 from core.knowledge import KnowledgeError
+from core.llm import LLMError
 from core.logging import setup_logging
 from core.notifications import NotificationError
 from core.state import JobStore
@@ -56,6 +57,7 @@ from ryotaos.exam_cli import add_exam_parser, run_exam
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
 from ryotaos.gui_cli import GuiError, add_gui_parser, run_gui
 from ryotaos.knowledge_cli import add_knowledge_parser, run_knowledge
+from ryotaos.llm_cli import add_llm_parser, run_llm
 from ryotaos.notify_cli import add_notify_parser, run_notify
 from ryotaos.planning_cli import add_planning_parser, run_planning
 from ryotaos.study_cli import add_study_parser, run_study
@@ -127,6 +129,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_notify_parser(sub)
     add_knowledge_parser(sub)
     add_coding_parser(sub)
+    add_llm_parser(sub)
     add_gui_parser(sub)
 
     skills = sub.add_parser("skills", help="Skill 一覧")
@@ -368,6 +371,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_knowledge(args, settings)
         if args.command == "code":
             return run_coding(args, settings)
+        if args.command == "llm":
+            return run_llm(args, settings)
         if args.command == "gui":
             return run_gui(args, settings)
     except (
@@ -381,6 +386,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
         ExamError,
         NotificationError,
         GuiError,
+        LLMError,
     ) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2

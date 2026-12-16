@@ -17,6 +17,11 @@ def test_defaults(tmp_path):
     assert settings.poll_interval_sec == 10.0
     assert settings.stable_checks == 3
     assert settings.quiet_sec == 30.0
+    assert settings.llm_enabled is True
+    assert settings.ollama_base_url == "http://127.0.0.1:11434"
+    assert settings.ollama_model == "qwen2.5-coder:14b"
+    assert settings.llm_timeout_sec == 120.0
+    assert settings.llm_max_tokens == 2048
 
 
 def test_settings_file_and_env_override(tmp_path):
@@ -34,6 +39,13 @@ def test_settings_file_and_env_override(tmp_path):
                     "poll_interval_sec": 2,
                     "stable_checks": 5,
                     "quiet_sec": 7,
+                },
+                "llm": {
+                    "enabled": False,
+                    "base_url": "http://127.0.0.1:11500",
+                    "model": "gemma2:2b",
+                    "timeout_sec": 30,
+                    "max_tokens": 512,
                 },
             }
         ),
@@ -53,6 +65,11 @@ def test_settings_file_and_env_override(tmp_path):
     assert settings.poll_interval_sec == 2.0
     assert settings.stable_checks == 5
     assert settings.quiet_sec == 7.0
+    assert settings.llm_enabled is False
+    assert settings.ollama_base_url == "http://127.0.0.1:11500"
+    assert settings.ollama_model == "gemma2:2b"
+    assert settings.llm_timeout_sec == 30.0
+    assert settings.llm_max_tokens == 512
 
 
 def test_default_settings_file_is_used_if_present(tmp_path):
