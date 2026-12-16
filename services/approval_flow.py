@@ -11,6 +11,7 @@ from typing import Any
 from core.config import Settings
 from core.gui_write import (
     GuiWriteStore,
+    InvalidStateError,
     ensure_auth_token,
     get_operation,
     normalize_payload,
@@ -61,6 +62,12 @@ class ApprovalFlow:
             },
         }
 
+    def simulate(self, kind: str, raw_payload: dict) -> dict:
+        proposal = self.proposal(kind, raw_payload)
+        proposal["operation_created"] = False
+        proposal["domain_db_changed"] = False
+        return proposal
+
     def create(
         self,
         kind: str,
@@ -68,20 +75,46 @@ class ApprovalFlow:
         session_hash: str,
         *,
         request_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> dict:
         proposal = self.proposal(kind, raw_payload)
-        operation = self.store.create_operation(
-            kind, proposal["payload"], session_hash, request_id=request_id
-        )
-        operation = self.store.save_preview(
-            operation.id,
-            session_hash,
-            operation.payload_hash,
-            proposal["preview"],
-            proposal["target_hash"],
-            request_id=request_id,
-        )
-        return self.detail(operation.id, session_hash) or {}
+        if idempotency_key:
+            operation, created = self.store.create_idempotent(
+                kind,
+                proposal["payload"],
+                session_hash,
+                idempotency_key,
+                request_id=request_id,
+            )
+        else:
+            operation = self.store.create_operation(
+                kind, proposal["payload"], session_hash, request_id=request_id
+            )
+            created = True
+        if created:
+            operation = self.store.save_preview(
+                operation.id,
+                session_hash,
+                operation.payload_hash,
+                proposal["preview"],
+                proposal["target_hash"],
+                request_id=request_id,
+            )
+        elif operation.status == "DRAFT":
+            try:
+                operation = self.store.save_preview(
+                    operation.id,
+                    session_hash,
+                    operation.payload_hash,
+                    proposal["preview"],
+                    proposal["target_hash"],
+                    request_id=request_id,
+                )
+            except InvalidStateError:
+                pass
+        result = self.detail(operation.id, session_hash) or {}
+        result["idempotent_reused"] = not created
+        return result
 
     def detail(self, operation_id: str, session_hash: str | None) -> dict | None:
         operation = self.store.get(operation_id, session_hash)

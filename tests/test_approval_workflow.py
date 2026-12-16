@@ -6,6 +6,7 @@ import json
 import sqlite3
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
 import pytest
@@ -373,3 +374,113 @@ def test_dry_run_flag_requires_loopback_and_read_only_mode_is_unchanged(settings
         gui.shutdown()
         gui.server_close()
         thread.join(timeout=5)
+
+
+def simulate(client, csrf, kind, payload):
+    return client.request(
+        "POST",
+        "/write/dry-run",
+        {"kind": kind, "payload_json": json.dumps(payload, ensure_ascii=False), "csrf_token": csrf},
+    )
+
+
+def preview_with_key(client, csrf, key, payload=None):
+    payload = payload or {"course": "os", "minutes": 45}
+    return client.request(
+        "POST",
+        "/write/preview",
+        {
+            "kind": "study.session.add",
+            "payload_json": json.dumps(payload, ensure_ascii=False),
+            "csrf_token": csrf,
+            "idempotency_key": key,
+        },
+    )
+
+
+def test_simulator_does_not_write_operations_or_domain_db(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    before = database_hash(settings)
+
+    status, _, raw = simulate(client, csrf, "study.session.add", {"course": "os", "minutes": 45})
+    assert status == 200
+    result = json.loads(raw)
+    assert result["risk"] == "low"
+    assert result["operation_created"] is False
+    assert result["domain_db_changed"] is False
+    assert result["impact"]["core_method"] == "StudyStore.add_session"
+    assert result["preview"]["warnings"]
+    assert flow.store.list_all() == []
+    assert database_hash(settings) == before
+
+    status, _, raw = simulate(client, csrf, "study.session.add", {"course": "os", "minutes": 0})
+    assert status == 400
+    assert flow.store.list_all() == []
+
+
+def test_idempotency_key_reuses_operation(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    key = "client-tab-key-1"
+
+    status, _, raw = preview_with_key(client, csrf, key)
+    assert status == 201
+    first = json.loads(raw)
+    assert first["idempotent_reused"] is False
+    operation_id = first["operation"]["id"]
+
+    status, _, raw = preview_with_key(client, csrf, key)
+    assert status == 201
+    second = json.loads(raw)
+    assert second["idempotent_reused"] is True
+    assert second["operation"]["id"] == operation_id
+    assert len(flow.store.list_all()) == 1
+    assert len(flow.store.events(operation_id)) == 2
+
+
+def test_concurrent_same_key_previews_create_one_operation(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    client.login(flow.auth_token_path.read_text().strip())
+    other = Client(gui)
+    other.cookies = dict(client.cookies)
+    key = "concurrent-key"
+    results = []
+
+    def submit(instance):
+        status, _, raw = preview_with_key(instance, instance.cookies["ryotaos_csrf"], key)
+        results.append((status, json.loads(raw)["operation"]["id"]))
+
+    threads = [threading.Thread(target=submit, args=(client,)), threading.Thread(target=submit, args=(other,))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert len(results) == 2
+    assert len({operation_id for _, operation_id in results}) == 1
+    assert len(flow.store.list_all()) == 1
+
+
+def test_crash_recovery_and_network_retry_do_not_duplicate(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    key = "network-retry-key"
+    _, _, raw = preview_with_key(client, csrf, key)
+    operation = json.loads(raw)["operation"]
+    operation_id = operation["id"]
+    session = flow.store.list_all()[0].session_hash
+    client.approve(csrf, operation_id)
+    token = client.cookies[f"ryotaos_approval_{operation_id}"]
+    assert flow.store.claim_execution(operation_id, session, operation["payload_hash"], token)
+    assert flow.store.recover_executing(now=datetime.now(UTC) + timedelta(minutes=20)) == 1
+
+    status, _, _ = client.execute(csrf, operation_id)
+    assert status == 400
+    _, _, raw = preview_with_key(client, csrf, key)
+    assert json.loads(raw)["operation"]["id"] == operation_id
+    assert len(flow.store.list_all()) == 1
+    assert flow.store.get(operation_id, session).status == "EXECUTION_UNKNOWN"
