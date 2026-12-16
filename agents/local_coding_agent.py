@@ -1,0 +1,506 @@
+"""ローカル LLM 駆動の Coding Agent MVP。
+
+要件を受け取り、Tool を通じてワークスペースへコードを生成・編集し、
+テスト実行と最大 3 回の修正ループを行う。RyotaOS 本体は書き換えない。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from core.llm import ChatResult, LLMProvider
+from core.tools import (
+    ToolContext,
+    ToolRegistry,
+    ToolResult,
+    build_tool_registry,
+    detect_test_command,
+)
+
+MAX_STEPS = 16
+MAX_FIX_ATTEMPTS = 3
+MAX_TOOL_MESSAGE_CHARS = 12_000
+MAX_TEST_OUTPUT_CHARS = 4_000
+AGENT_MAX_TOKENS = 1200
+MUTATING_TOOLS = {"write_file", "edit_file"}
+
+
+class CodingAgentRunError(Exception):
+    """Agent 実行の設定・入力エラー。"""
+
+
+@dataclass
+class CodingAgentResult:
+    status: str
+    summary: str
+    workspace: str
+    model: str
+    steps: int = 0
+    tool_calls: list[dict] = field(default_factory=list)
+    files_changed: list[str] = field(default_factory=list)
+    tests: list[dict] = field(default_factory=list)
+    fixes: int = 0
+    duplicate_calls: int = 0
+    errors: list[str] = field(default_factory=list)
+    duration_ms: int = 0
+
+    def to_dict(self) -> dict:
+        return {
+            "status": self.status,
+            "summary": self.summary,
+            "workspace": self.workspace,
+            "model": self.model,
+            "steps": self.steps,
+            "tool_calls": list(self.tool_calls),
+            "files_changed": list(self.files_changed),
+            "tests": list(self.tests),
+            "fixes": self.fixes,
+            "duplicate_calls": self.duplicate_calls,
+            "errors": list(self.errors),
+            "duration_ms": self.duration_ms,
+        }
+
+
+def _utcnow() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def slugify(text: str, *, fallback: str = "task") -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    slug = slug[:48].strip("-")
+    if slug:
+        return slug
+    return f"{fallback}-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
+
+
+def resolve_workspace(base: Path, name: str | None, task: str) -> Path:
+    root = base.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    candidate = (root / (name or slugify(task))).resolve()
+    if candidate == root or root not in candidate.parents:
+        raise CodingAgentRunError("ワークスペースは指定ディレクトリ配下にしてください")
+    candidate.mkdir(parents=True, exist_ok=True)
+    return candidate
+
+
+SYSTEM_PROMPT = """あなたは RyotaOS のローカル Coding Agent です。
+ワークスペース: {workspace}
+
+ルール:
+- 必ず Tool を使って作業する。ファイル内容を推測で書かない。
+- 変更前に inspect_project / list_files / read_file で確認する。
+- コードを書いたら run_tests を実行し、失敗したら原因を読み取って edit_file で修正する。
+- テスト失敗の修正は最大 {max_fixes} 回。同じ Tool と同じ引数の繰り返しは禁止。
+- ワークスペース外、秘密情報、任意のシェルコマンドは扱わない。
+- 出力は JSON のみ。Markdown のコードフェンスは使わない。
+
+Tool を使う場合:
+{{"tool": "<tool_name>", "arguments": {{...}}}}
+
+完了した場合:
+{{"final": {{"summary": "何を実装し、テストがどうなったか"}}}}
+"""
+
+
+def _extract_json(text: str) -> object | None:
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", stripped)
+        stripped = re.sub(r"\s*```$", "", stripped)
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(stripped):
+        if char != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(stripped[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def _call_from_content(content: str) -> dict | None:
+    parsed = _extract_json(content)
+    if not isinstance(parsed, dict):
+        return None
+    if isinstance(parsed.get("tool"), str):
+        arguments = parsed.get("arguments")
+        return {
+            "name": parsed["tool"],
+            "arguments": arguments if isinstance(arguments, dict) else {},
+        }
+    if isinstance(parsed.get("name"), str) and isinstance(parsed.get("arguments"), dict):
+        return {"name": parsed["name"], "arguments": parsed["arguments"]}
+    calls = parsed.get("tool_calls")
+    if isinstance(calls, list) and calls:
+        first = calls[0]
+        if isinstance(first, dict):
+            function = first.get("function") if isinstance(first.get("function"), dict) else first
+            if isinstance(function.get("name"), str):
+                arguments = function.get("arguments")
+                if isinstance(arguments, str):
+                    try:
+                        arguments = json.loads(arguments)
+                    except json.JSONDecodeError:
+                        arguments = {}
+                return {
+                    "name": function["name"],
+                    "arguments": arguments if isinstance(arguments, dict) else {},
+                }
+    return None
+
+
+def _final_from_content(content: str) -> str | None:
+    parsed = _extract_json(content)
+    if not isinstance(parsed, dict):
+        return None
+    if "final" in parsed:
+        final = parsed["final"]
+        if isinstance(final, str):
+            return final
+        if isinstance(final, dict):
+            summary = final.get("summary") or final.get("message")
+            if isinstance(summary, str) and summary.strip():
+                return summary.strip()
+        return "完了"
+    return None
+
+
+def _canonical(name: str, arguments: dict) -> str:
+    payload = json.dumps(arguments, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(f"{name}:{payload}".encode()).hexdigest()
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit].rstrip() + "\n…（省略）"
+
+
+def _test_outcome(result: ToolResult) -> tuple[str, dict | None]:
+    if not result.ok:
+        return "error", None
+    output = result.output if isinstance(result.output, dict) else {}
+    returncode = output.get("returncode")
+    raw = str(output.get("output") or "")
+    if returncode == 0:
+        return "passed", output
+    if returncode == 5 and "no tests ran" in raw.lower():
+        return "no_tests", output
+    return "failed", output
+
+
+def _trim_messages(messages: list[dict]) -> list[dict]:
+    if len(messages) <= 24:
+        return messages
+    return [messages[0], *messages[-23:]]
+
+
+class LocalCodingAgent:
+    def __init__(
+        self,
+        provider: LLMProvider,
+        *,
+        model: str,
+        workspace: Path,
+        registry: ToolRegistry | None = None,
+        log_file: Path | None = None,
+        max_steps: int = MAX_STEPS,
+        max_fixes: int = MAX_FIX_ATTEMPTS,
+        timeout_sec: float | None = None,
+    ) -> None:
+        if max_steps < 1:
+            raise CodingAgentRunError("max_steps は 1 以上です")
+        if max_fixes < 0:
+            raise CodingAgentRunError("max_fixes は 0 以上です")
+        self.provider = provider
+        self.model = model
+        self.workspace = workspace.resolve()
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        self.registry = registry or build_tool_registry()
+        self.log_file = log_file
+        self.max_steps = max_steps
+        self.max_fixes = max_fixes
+        self.timeout_sec = timeout_sec
+        self.trace_id = hashlib.sha256(
+            f"{self.workspace}:{time.time()}".encode()
+        ).hexdigest()[:12]
+
+    def run(self, task: str) -> CodingAgentResult:
+        if not task.strip():
+            raise CodingAgentRunError("タスクが空です")
+        started = time.perf_counter()
+        result = CodingAgentResult(
+            status="incomplete",
+            summary="",
+            workspace=str(self.workspace),
+            model=self.model,
+        )
+        context = ToolContext(
+            workspace=self.workspace,
+            allow_write=True,
+            allow_test=True,
+            log_file=self.log_file,
+            trace_id=self.trace_id,
+        )
+        messages: list[dict] = [
+            {
+                "role": "system",
+                "content": SYSTEM_PROMPT.format(
+                    workspace=self.workspace, max_fixes=self.max_fixes
+                ),
+            },
+            {"role": "user", "content": task.strip()},
+        ]
+        seen: set[str] = set()
+        state_version = 0
+        tests_run = False
+        tests_failed = False
+        dirty_since_test = True
+        fixes = 0
+        summary = ""
+
+        for step in range(1, self.max_steps + 1):
+            result.steps = step
+            try:
+                reply: ChatResult = self.provider.chat(
+                    self.model,
+                    _trim_messages(messages),
+                    tools=self.registry.definitions(),
+                    options={"temperature": 0.1, "num_predict": AGENT_MAX_TOKENS},
+                    timeout=self.timeout_sec,
+                )
+            except Exception as exc:
+                result.status = "error"
+                result.errors.append(f"LLM: {exc}")
+                break
+
+            messages.append({"role": "assistant", "content": reply.content})
+            calls = list(reply.tool_calls)
+            if not calls:
+                call = _call_from_content(reply.content)
+                if call:
+                    calls = [call]
+
+            final = _final_from_content(reply.content) if not calls else None
+            if final is not None:
+                summary = final
+                if not tests_run or dirty_since_test:
+                    outcome, output = self._run_auto_test(context, result)
+                    tests_run = True
+                    dirty_since_test = False
+                    tests_failed = outcome == "failed"
+                    if outcome == "error":
+                        result.status = "incomplete"
+                        result.errors.append("テストを実行できませんでした")
+                        break
+                    if outcome == "failed":
+                        fixes += 1
+                        result.fixes = fixes
+                        if fixes >= self.max_fixes:
+                            result.status = "incomplete"
+                            result.errors.append("テスト失敗の修正回数が上限に達しました")
+                            break
+                        messages.append(
+                            {
+                                "role": "system",
+                                "content": (
+                                    "テストが失敗しました。出力を確認し、edit_file で修正して"
+                                    " run_tests を再実行してください。\n"
+                                    f"```\n{_clip(str((output or {}).get('output', '')), MAX_TEST_OUTPUT_CHARS)}\n```"
+                                ),
+                            }
+                        )
+                        continue
+                if tests_failed:
+                    result.status = "incomplete"
+                    result.errors.append("テストが失敗したまま完了しようとしました")
+                    break
+                result.status = "completed"
+                break
+
+            if not calls:
+                if result.files_changed:
+                    summary = reply.content.strip()
+                    result.status = "completed"
+                    break
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            "JSON 形式で Tool を呼び出すか、"
+                            '{"final": {"summary": "..."}} で完了してください。'
+                        ),
+                    }
+                )
+                continue
+
+            for call in calls:
+                name = str(call.get("name") or "")
+                arguments = call.get("arguments")
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                key = _canonical(name, arguments)
+                dedupe_key = key if name in MUTATING_TOOLS else f"{key}:{state_version}"
+                if dedupe_key in seen:
+                    result.duplicate_calls += 1
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "name": name,
+                            "content": json.dumps(
+                                {
+                                    "tool": name,
+                                    "ok": False,
+                                    "error": "同一ツール・同一引数の重複実行は禁止です",
+                                },
+                                ensure_ascii=False,
+                            ),
+                        }
+                    )
+                    continue
+                seen.add(dedupe_key)
+
+                tool_result = self.registry.execute(name, arguments, context)
+                entry = tool_result.to_dict()
+                entry["arguments"] = self._safe_arguments(arguments)
+                result.tool_calls.append(entry)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "name": name,
+                        "content": _clip(
+                            json.dumps(entry, ensure_ascii=False, default=str),
+                            MAX_TOOL_MESSAGE_CHARS,
+                        ),
+                    }
+                )
+
+                if tool_result.ok and name in MUTATING_TOOLS:
+                    state_version += 1
+                    dirty_since_test = True
+                    path = str((tool_result.output or {}).get("path", ""))
+                    if path and path not in result.files_changed:
+                        result.files_changed.append(path)
+
+                if name == "run_tests":
+                    outcome, output = _test_outcome(tool_result)
+                    if outcome in ("passed", "failed", "no_tests"):
+                        tests_run = True
+                        dirty_since_test = False
+                        result.tests.append(
+                            {
+                                "command": (output or {}).get("command"),
+                                "returncode": (output or {}).get("returncode"),
+                                "ok": outcome == "passed",
+                                "outcome": outcome,
+                            }
+                        )
+                    if outcome == "failed":
+                        tests_failed = True
+                        fixes += 1
+                        result.fixes = fixes
+                        if fixes >= self.max_fixes:
+                            result.errors.append("テスト失敗の修正回数が上限に達しました")
+                            result.status = "incomplete"
+                            self._finish(result, summary, started)
+                            return result
+                        messages.append(
+                            {
+                                "role": "system",
+                                "content": (
+                                    "テストが失敗しました。出力を確認し、edit_file で修正してください。\n"
+                                    f"```\n{_clip(str((output or {}).get('output', '')), MAX_TEST_OUTPUT_CHARS)}\n```"
+                                ),
+                            }
+                        )
+
+            result.fixes = fixes
+            messages = _trim_messages(messages)
+
+        if result.status not in ("completed", "error"):
+            if summary:
+                result.summary = summary
+            result.status = "incomplete"
+            if not result.errors:
+                result.errors.append("最大ステップ数に達しました")
+        self._finish(result, summary, started)
+        return result
+
+    def _safe_arguments(self, arguments: dict) -> dict:
+        safe = {}
+        for key, value in arguments.items():
+            if key in ("content", "old", "new"):
+                safe[key] = f"<{len(str(value))} chars>"
+            elif isinstance(value, str):
+                safe[key] = _clip(value, 200)
+            else:
+                safe[key] = value
+        return safe
+
+    def _run_auto_test(self, context: ToolContext, result: CodingAgentResult) -> tuple[str, dict | None]:
+        if detect_test_command(self.workspace) is None:
+            return "", None
+        tool_result = self.registry.execute("run_tests", {}, context)
+        entry = tool_result.to_dict()
+        entry["auto"] = True
+        result.tool_calls.append(entry)
+        outcome, output = _test_outcome(tool_result)
+        if outcome in ("passed", "failed", "no_tests"):
+            result.tests.append(
+                {
+                    "command": (output or {}).get("command"),
+                    "returncode": (output or {}).get("returncode"),
+                    "ok": outcome == "passed",
+                    "outcome": outcome,
+                }
+            )
+        return outcome, output
+
+    def _finish(self, result: CodingAgentResult, summary: str, started: float) -> None:
+        result.summary = result.summary or summary or "完了していません"
+        result.duration_ms = int((time.perf_counter() - started) * 1000)
+        self._write_log(result)
+
+    def _write_log(self, result: CodingAgentResult) -> None:
+        if self.log_file is None:
+            return
+        entry = {
+            "timestamp": _utcnow(),
+            "trace_id": self.trace_id,
+            "status": result.status,
+            "summary": result.summary,
+            "workspace": result.workspace,
+            "model": result.model,
+            "steps": result.steps,
+            "files_changed": list(result.files_changed),
+            "tests": list(result.tests),
+            "fixes": result.fixes,
+            "duplicate_calls": result.duplicate_calls,
+            "errors": list(result.errors),
+            "duration_ms": result.duration_ms,
+            "tool_calls": [
+                {
+                    "tool": call.get("tool"),
+                    "ok": call.get("ok"),
+                    "error": call.get("error"),
+                    "duration_ms": call.get("duration_ms"),
+                    "auto": call.get("auto"),
+                    "arguments": call.get("arguments"),
+                }
+                for call in result.tool_calls
+            ],
+        }
+        try:
+            self.log_file.parent.mkdir(parents=True, exist_ok=True)
+            with self.log_file.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError:
+            return

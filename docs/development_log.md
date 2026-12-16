@@ -486,3 +486,12 @@
 - 評価: `gemma2:2b` 約33〜40 tok/s/1.8GB、`qwen2.5-coder:14b` 約6 tok/s/9.5GB。32B はメモリ不足で未実行。
 - テスト: ruff 成功、pytest 391 passed。モック接続、失敗、タイムアウト、不正 JSON、Tool Calling を確認。
 - PR: #127
+
+### #117 Local Coding Agent（MVP）
+
+- 変更: `core/tools.py`, `agents/local_coding_agent.py`, `ryotaos/coding_cli.py`, `tests/test_tools.py`, `tests/test_local_coding_agent.py`, `docs/local_coding_agent.md`, `README.md`
+- 機能: 安全な Tool Registry（workspace制限・権限・サイズ制限・秘密情報拒否・timeout・実行ログ）、生成→テスト→最大3回修正、native/JSON Tool Calling、重複実行防止。
+- 安全: `data/workspace` のみ操作。任意シェル禁止。commit/push/PR/merge は行わない。有料 API フォールバックなし。
+- 実機: `qwen2.5-coder:14b` で hello.py + pytest を 7 ステップ・約98秒で生成し、テスト成功。絶対パスは Tool が拒否。
+- テスト: ruff 成功、pytest 412 passed。
+- PR: #128
