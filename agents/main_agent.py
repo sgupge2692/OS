@@ -781,6 +781,11 @@ class MainAgent:
         self.registry = registry
         self.settings = settings
 
+    def propose_write(self, text: str, *, today: date | None = None) -> dict:
+        from agents.natural_actions import propose_action
+
+        return propose_action(text, today=today).to_dict()
+
     def route(self, text: str, *, today: date | None = None, overrides: dict | None = None) -> RoutePlan:
         base = today or date.today()
         overrides = overrides or {}
