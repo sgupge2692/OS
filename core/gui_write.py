@@ -631,6 +631,13 @@ class GuiWriteStore:
             ).fetchall()
         return [Operation.from_row(row) for row in rows]
 
+    def list_all(self, limit: int = 100) -> list[Operation]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM gui_operations ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [Operation.from_row(row) for row in rows]
+
     def create_operation(
         self,
         kind: str,
@@ -697,7 +704,7 @@ class GuiWriteStore:
                 raise InvalidStateError("payload が変更されています")
             if _parse(row["expires_at"]) <= now:
                 raise InvalidStateError("操作の有効期限が切れています")
-            connection.execute(
+            cursor = connection.execute(
                 """
                 UPDATE gui_operations
                 SET status = 'PREVIEWED', preview_json = ?, preview_target_hash = ?,
@@ -716,6 +723,8 @@ class GuiWriteStore:
                     session_hash,
                 ),
             )
+            if cursor.rowcount != 1:
+                raise InvalidStateError("プレビューが競合しました")
             self._append_event(
                 connection,
                 operation_id,
@@ -787,6 +796,8 @@ class GuiWriteStore:
                 raise InvalidStateError(f"{row['status']} は承認できません")
             if not _same(row["payload_hash"], payload_hash):
                 raise InvalidStateError("payload が変更されています")
+            if not _same(row["payload_hash"], hash_payload(json.loads(row["payload_json"]))):
+                raise InvalidStateError("payload が改ざんされています")
             if row["preview_expires_at"] is None or _parse(row["preview_expires_at"]) <= now:
                 raise InvalidStateError("プレビューの有効期限が切れています")
             spec = get_operation(row["kind"])
@@ -800,7 +811,7 @@ class GuiWriteStore:
             token = approval_token or new_token()
             token_hash = hash_token(token)
             expires_at = _iso(now + timedelta(minutes=APPROVAL_TTL_MINUTES))
-            connection.execute(
+            cursor = connection.execute(
                 """
                 UPDATE gui_operations
                 SET status = 'APPROVED', approved_at = ?, approval_token_hash = ?,
@@ -809,6 +820,8 @@ class GuiWriteStore:
                 """,
                 (_iso(now), token_hash, expires_at, expires_at, operation_id, session_hash),
             )
+            if cursor.rowcount != 1:
+                raise InvalidStateError("承認が競合しました。操作を確認してください")
             self._append_event(connection, operation_id, "operation.approved", {"risk": row["risk"]}, request_id)
         operation = self.get(operation_id, session_hash)
         assert operation is not None
@@ -824,6 +837,9 @@ class GuiWriteStore:
         now = _iso(_utcnow())
         token_hash = hash_token(approval_token)
         with self._connection() as connection:
+            row = self._get_row(connection, operation_id, session_hash)
+            if row is None or not _same(row["payload_hash"], hash_payload(json.loads(row["payload_json"]))):
+                return False
             cursor = connection.execute(
                 """
                 UPDATE gui_operations
@@ -859,7 +875,7 @@ class GuiWriteStore:
             if row["status"] != "EXECUTING":
                 raise InvalidStateError(f"{row['status']} は完了記録できません")
             status = "SUCCEEDED" if success else "FAILED"
-            connection.execute(
+            cursor = connection.execute(
                 """
                 UPDATE gui_operations
                 SET status = ?, result_json = ?, error = ?, finished_at = ?
@@ -874,6 +890,8 @@ class GuiWriteStore:
                     session_hash,
                 ),
             )
+            if cursor.rowcount != 1:
+                raise InvalidStateError("完了記録が競合しました")
             self._append_event(
                 connection,
                 operation_id,

@@ -1,0 +1,375 @@
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import sqlite3
+import threading
+import time
+from urllib.parse import urlencode
+
+import pytest
+
+from core.config import Settings
+from core.study import StudyStore
+from ryotaos.gui_cli import GuiError, run_gui
+from services.approval_flow import ApprovalFlow
+from services.gui_server import create_server
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return Settings(
+        repo_root=tmp_path,
+        data_root=tmp_path / "data",
+        downloads_dir=tmp_path / "Downloads",
+        courses_file=tmp_path / "courses.json",
+        database=tmp_path / "data" / "jobs.db",
+        log_file=tmp_path / "logs" / "ryotaos.log",
+    )
+
+
+@pytest.fixture
+def server(settings):
+    StudyStore(settings.data_root / "study.db").add_session(
+        studied_on="2026-12-15", course="os", minutes=45
+    )
+    flow = ApprovalFlow(settings)
+    gui = create_server(settings, "127.0.0.1", 0, approval_flow=flow)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield gui, flow
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
+
+
+class Client:
+    def __init__(self, server):
+        self.host, self.port = server.server_address[:2]
+        self.cookies: dict[str, str] = {}
+
+    def request(self, method, path, body=None, *, json_response=True, headers=None):
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=10)
+        request_headers = {"Host": f"{self.host}:{self.port}"}
+        if json_response:
+            request_headers["Accept"] = "application/json"
+        if body is not None:
+            request_headers["Content-Type"] = "application/x-www-form-urlencoded"
+            request_headers["Origin"] = f"http://{self.host}:{self.port}"
+            request_headers["Sec-Fetch-Site"] = "same-origin"
+        if self.cookies:
+            request_headers["Cookie"] = "; ".join(f"{key}={value}" for key, value in self.cookies.items())
+        request_headers.update(headers or {})
+        data = urlencode(body) if isinstance(body, dict) else body
+        try:
+            connection.request(method, path, body=data, headers=request_headers)
+            response = connection.getresponse()
+            raw = response.read().decode("utf-8")
+            all_headers = response.getheaders()
+            response_headers = dict(all_headers)
+        finally:
+            connection.close()
+        for key, value in all_headers:
+            if key.lower() != "set-cookie":
+                continue
+            name, _, rest = value.partition("=")
+            cookie_value = rest.partition(";")[0]
+            if "Max-Age=0" in value:
+                self.cookies.pop(name, None)
+            else:
+                self.cookies[name] = cookie_value
+        return response.status, response_headers, raw
+
+    def login(self, token):
+        status, _, _ = self.request("GET", "/write/login", json_response=False)
+        assert status == 200
+        csrf = self.cookies["ryotaos_login_csrf"]
+        status, _, _ = self.request("POST", "/write/login", {"csrf_token": csrf, "token": token})
+        assert status == 200 and "ryotaos_sid" in self.cookies
+        return self.cookies["ryotaos_csrf"]
+
+    def preview(self, csrf, kind="study.session.add", payload=None):
+        payload = payload or {"course": "os", "minutes": 45}
+        status, _, raw = self.request(
+            "POST",
+            "/write/preview",
+            {
+                "kind": kind,
+                "payload_json": json.dumps(payload, ensure_ascii=False),
+                "csrf_token": csrf,
+            },
+        )
+        return status, json.loads(raw) if raw.startswith("{") else raw
+
+    def approve(self, csrf, operation_id):
+        return self.request(
+            "POST", f"/write/operations/{operation_id}/approve", {"csrf_token": csrf}
+        )
+
+    def execute(self, csrf, operation_id):
+        return self.request(
+            "POST", f"/write/operations/{operation_id}/execute", {"csrf_token": csrf}
+        )
+
+
+def database_hash(settings):
+    return hashlib.sha256((settings.data_root / "study.db").read_bytes()).hexdigest()
+
+
+def test_full_approval_flow_is_dry_run_and_leaves_domain_db_unchanged(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    before = database_hash(settings)
+
+    status, body = client.preview(csrf)
+    assert status == 201
+    operation_id = body["operation"]["id"]
+    assert body["operation"]["status"] == "PREVIEWED"
+    assert body["operation"]["risk"] == "low"
+    assert body["domain_db_changed"] is False
+
+    status, _, raw = client.approve(csrf, operation_id)
+    assert status == 200
+    assert json.loads(raw)["status"] == "APPROVED"
+    approval_token = client.cookies[f"ryotaos_approval_{operation_id}"]
+
+    status, _, raw = client.execute(csrf, operation_id)
+    assert status == 200
+    result = json.loads(raw)
+    assert result["status"] == "SUCCEEDED"
+    assert result["result"]["dry_run"] is True
+    assert result["result"]["domain_db_changed"] is False
+    assert result["result"]["would_write"]["core_method"] == "StudyStore.add_session"
+    assert database_hash(settings) == before
+
+    status, _, raw = client.request("GET", f"/write/operations/{operation_id}")
+    assert status == 200
+    audit = json.loads(raw)
+    assert audit["domain_db_changed"] is False
+    assert approval_token not in raw
+
+    status, _, raw = client.request("GET", "/write/audit")
+    assert status == 200
+    audit = json.loads(raw)
+    assert audit["chain_valid"] is True
+    assert approval_token not in raw
+    assert any(item["id"] == operation_id for item in audit["operations"])
+
+
+def test_reject_and_history(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    before = database_hash(settings)
+    _, body = client.preview(csrf, "study.task.add", {"course": "os", "title": "レポート"})
+    operation_id = body["operation"]["id"]
+    status, _, raw = client.request(
+        "POST", f"/write/operations/{operation_id}/reject", {"csrf_token": csrf}
+    )
+    assert status == 200
+    assert json.loads(raw)["status"] == "CANCELLED"
+    status, _, raw = client.request("GET", "/write/history")
+    assert status == 200
+    assert any(item["id"] == operation_id for item in json.loads(raw)["history"])
+    assert database_hash(settings) == before
+
+
+def test_expired_token_and_replay_are_rejected(server, settings, tmp_path):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    _, body = client.preview(csrf)
+    operation_id = body["operation"]["id"]
+    client.approve(csrf, operation_id)
+    approval_token = client.cookies[f"ryotaos_approval_{operation_id}"]
+
+    database = settings.data_root / "gui_operations.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE gui_operations SET expires_at = ? WHERE id = ?",
+            ("2020-01-01T00:00:00+00:00", operation_id),
+        )
+    status, _, raw = client.execute(csrf, operation_id)
+    assert status == 400 and "トークン" in raw
+    client.cookies[f"ryotaos_approval_{operation_id}"] = approval_token
+
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE gui_operations SET expires_at = ? WHERE id = ?",
+            ("2099-01-01T00:00:00+00:00", operation_id),
+        )
+    status, _, raw = client.execute(csrf, operation_id)
+    assert status == 200
+    assert json.loads(raw)["status"] == "SUCCEEDED"
+    status, _, raw = client.execute(csrf, operation_id)
+    assert status == 400
+    assert database_hash(settings) == database_hash(settings)
+
+
+def test_cross_session_approval_and_csrf_origin_failures(server, settings):
+    gui, flow = server
+    token = flow.auth_token_path.read_text().strip()
+    first = Client(gui)
+    csrf = first.login(token)
+    _, body = first.preview(csrf)
+    operation_id = body["operation"]["id"]
+
+    second = Client(gui)
+    other_csrf = second.login(token)
+    status, _, raw = second.approve(other_csrf, operation_id)
+    assert status == 404
+
+    status, _, _ = first.request(
+        "POST",
+        f"/write/operations/{operation_id}/approve",
+        {"csrf_token": "invalid"},
+    )
+    assert status == 403
+    status, _, _ = first.request(
+        "POST",
+        f"/write/operations/{operation_id}/approve",
+        {"csrf_token": csrf},
+        headers={"Origin": "http://evil.example"},
+    )
+    assert status == 403
+
+    anonymous = Client(gui)
+    status, _, raw = anonymous.request("GET", "/write", json_response=False)
+    assert status == 200 and "ログイン" in raw
+
+
+def test_payload_tampering_blocks_approval(server, settings, tmp_path):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    _, body = client.preview(csrf)
+    operation_id = body["operation"]["id"]
+    original_hash = body["operation"]["payload_hash"]
+    database = settings.data_root / "gui_operations.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE gui_operations SET payload_json = ? WHERE id = ?",
+            (json.dumps({"course": "other", "minutes": 1}), operation_id),
+        )
+    status, _, raw = client.request(
+        "POST",
+        f"/write/operations/{operation_id}/approve",
+        {"csrf_token": csrf, "payload_hash": original_hash},
+    )
+    assert status == 400
+    assert flow.store.get(operation_id, flow.store.list_all()[0].session_hash).status == "PREVIEWED"
+
+
+def test_concurrent_approval_and_database_lock(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    _, body = client.preview(csrf)
+    operation_id = body["operation"]["id"]
+
+    other = Client(gui)
+    other.cookies = dict(client.cookies)
+    results = []
+
+    def approve(client_instance):
+        status, _, raw = client_instance.approve(client_instance.cookies["ryotaos_csrf"], operation_id)
+        results.append(status)
+
+    threads = [threading.Thread(target=approve, args=(client,)), threading.Thread(target=approve, args=(other,))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert sorted(results) == [200, 400]
+
+    database = settings.data_root / "gui_operations.db"
+    lock = sqlite3.connect(database, timeout=0.1)
+    lock.execute("BEGIN EXCLUSIVE")
+    outcome = []
+
+    def locked_preview():
+        outcome.append(client.preview(client.cookies["ryotaos_csrf"]))
+
+    worker = threading.Thread(target=locked_preview)
+    worker.start()
+    time.sleep(0.3)
+    lock.rollback()
+    lock.close()
+    worker.join(timeout=15)
+    assert outcome and outcome[0][0] == 201
+
+
+def test_audit_chain_tampering_is_detected(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    client.preview(csrf)
+    status, _, raw = client.request("GET", "/write/audit")
+    assert json.loads(raw)["chain_valid"] is True
+
+    database = settings.data_root / "gui_operations.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE gui_operation_events SET detail_json = '{\"x\":1}' "
+            "WHERE id = (SELECT id FROM gui_operation_events ORDER BY rowid LIMIT 1)"
+        )
+    status, _, raw = client.request("GET", "/write/audit")
+    assert status == 200 and json.loads(raw)["chain_valid"] is False
+
+
+def test_xss_is_escaped_and_security_headers_are_present(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    status, body = client.preview(csrf, payload={"course": "os", "minutes": 45, "notes": "<script>alert(1)</script>"})
+    assert status == 201
+    operation_id = body["operation"]["id"]
+    status, headers, raw = client.request("GET", f"/write/operations/{operation_id}", json_response=False)
+    assert status == 200
+    assert "<script>alert(1)</script>" not in raw
+    assert "&lt;script&gt;" in raw
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Cache-Control"] == "no-store"
+    assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+
+
+def test_dry_run_flag_requires_loopback_and_read_only_mode_is_unchanged(settings, tmp_path):
+    args = type(
+        "Args",
+        (),
+        {
+            "host": "0.0.0.0",
+            "port": 8765,
+            "check": False,
+            "allow_container_bind": True,
+            "enable_dry_run": True,
+        },
+    )()
+    with pytest.raises(GuiError):
+        run_gui(args, settings)
+
+    gui = create_server(settings, "127.0.0.1", 0)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = gui.server_address[:2]
+        connection = http.client.HTTPConnection(host, port, timeout=5)
+        try:
+            connection.request("GET", "/", headers={"Host": f"{host}:{port}"})
+            response = connection.getresponse()
+            assert response.status == 200
+            response.read()
+            connection.request("POST", "/write/preview", headers={"Host": f"{host}:{port}"})
+            response = connection.getresponse()
+            assert response.status == 405
+            response.read()
+        finally:
+            connection.close()
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)

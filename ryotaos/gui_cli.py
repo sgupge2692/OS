@@ -7,6 +7,7 @@ import sys
 
 from core.config import Settings
 from core.gui_data import snapshot
+from services.approval_flow import ApprovalFlow
 from services.gui_server import CONTAINER_BIND_HOSTS, LOOPBACK_HOSTS, create_server
 
 
@@ -28,6 +29,11 @@ def add_gui_parser(sub: argparse._SubParsersAction) -> None:
         action="store_true",
         help="Docker 用に 0.0.0.0 / :: へ bind する（Host 制限は維持）",
     )
+    gui.add_argument(
+        "--enable-dry-run",
+        action="store_true",
+        help="承認フロー（Dry-run）を有効化する。ドメインDBへの書き込みは行わない",
+    )
 
 
 def run_gui(args: argparse.Namespace, settings: Settings) -> int:
@@ -46,6 +52,10 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
         )
     if not 0 <= args.port <= 65535:
         raise GuiError(f"ポートが不正です: {args.port}")
+    if args.enable_dry_run and container_bind:
+        raise GuiError("承認フローは loopback 以外では有効化できません")
+    if args.enable_dry_run and host not in LOOPBACK_HOSTS:
+        raise GuiError("承認フローは loopback ホストでのみ有効化できます")
 
     if args.check:
         result = snapshot(settings)
@@ -63,16 +73,19 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
         return 0
 
     try:
+        flow = ApprovalFlow(settings) if args.enable_dry_run else None
         server = create_server(
             settings,
             host,
             args.port,
             allow_container_bind=args.allow_container_bind,
+            approval_flow=flow,
         )
     except OSError as exc:
         raise GuiError(f"GUI を起動できません: {exc}") from exc
     actual_host, actual_port = server.server_address[:2]
-    print(f"RyotaOS GUI（読み取り専用）: http://{actual_host}:{actual_port}", flush=True)
+    mode = "Dry-run 承認フロー" if args.enable_dry_run else "読み取り専用"
+    print(f"RyotaOS GUI（{mode}）: http://{actual_host}:{actual_port}", flush=True)
     print("終了するには Ctrl+C を押してください。", flush=True)
     try:
         server.serve_forever()
