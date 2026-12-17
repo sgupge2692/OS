@@ -355,13 +355,19 @@ Ollama のローカルモデルと安全な Tool を使い、`data/workspace` �
 python3 -m ryotaos llm status
 python3 -m ryotaos llm models
 python3 -m ryotaos code agent --task "FizzBuzz の関数と pytest テストを作り、テストを通して" --workspace fizzbuzz
-python3 -m ryotaos code agent --task-file task.md --workspace demo --model qwen2.5-coder:14b
+python3 -m ryotaos code agent --task-file task.md --workspace demo --model qwen2.5-coder:14b --review
+python3 -m ryotaos code requirements --task "FizzBuzz の CLI と pytest テストを作る"
+python3 -m ryotaos code pr-plan --workspace demo --review
+python3 -m ryotaos code evaluate --task "hello.py を作る" --model gemma2:2b --model qwen2.5-coder:14b
 ```
 - Tool: `list_skills` / `read_file` / `write_file` / `edit_file` / `list_files` / `run_tests` / `inspect_project` / `git_status` / `git_diff`
 - ワークスペース外・秘密情報・任意シェルコマンドは拒否する
 - テスト失敗は最大3回まで修正し、同一Tool・同一引数は重複実行しない
 - 有料 API へのフォールバックはない。commit / push / PR / merge は行わない
-- 詳細: `docs/local_coding_agent.md`
+- 自然言語から要件定義を生成し、`--review` で Multi-Agent Review を実行できる
+- PR 提案は `code pr-plan` で生成するが、実行は常に未実行・ユーザー承認必須
+- 複数モデルの比較は `code evaluate`（別ワークスペース、ローカル Ollama のみ）
+- 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md`
 
 ### Web App Generator (CLI)
 自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。

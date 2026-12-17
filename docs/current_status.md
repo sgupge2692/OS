@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-17  
-基準コミット: `8de9d7a`（#142 iPhone PWA 後）
+基準コミット: `4a58cdc`（#150 Agent Control Center 強化後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,9 +16,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR はマージ済み（`8de9d7a`） |
+| main | クリーン。最新の機能 PR はマージ済み（`4a58cdc`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 492 passed（#150 追加後） |
+| テスト | `pytest` 502 passed（#151 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -36,7 +36,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/agent_log.py`: Main Agent の実行意図・Skill・状態をローカル JSONL に記録。個人 payload は保存しない。
 - `core/version.py`: `__version__` を唯一のバージョン源にし、`pyproject.toml` と Dockerfile の既定値同期をテスト。
 - `core/study.py`: `StudyStore(readonly=True)` により、既存の分析・計画APIをDB書き込みなしで再利用。
-- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`focus goal/consent/app/session/status/analyze/suggest`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest/analytics`、`career company/applications/interview/question/task/deadlines/summary`、`review`、`agent ask/route/intents/propose`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status/webapp/agent`、`gui`（読み取り専用ローカル GUI、`--enable-dry-run` で承認フローを有効化）。
+- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`focus goal/consent/app/session/status/analyze/suggest`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest/analytics`、`career company/applications/interview/question/task/deadlines/summary`、`review`、`agent ask/route/intents/propose`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status/webapp/agent/requirements/pr-plan/evaluate`、`gui`（読み取り専用ローカル GUI、`--enable-dry-run` で承認フローを有効化）。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
@@ -209,7 +209,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 22. Agent Control Center は Agent 別実行履歴・Skill 呼び出し履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況を読み取り専用で表示する（`docs/agent_control_center.md`）。停止・再開・承認実行は行わない。
 23. Multi-Agent Company は Phase 1（役職レジストリ）と Phase 2（決定論的レビュー、`docs/multi_agent_review.md`）を実装済み。会議・Coding Agent 連携・GUI 拡張・LLM による意見生成は未実装。CEO を含むどの役職も安全ルールを無効化できない。レビューは diff とテストログのルール判定で、LLM の意味理解は行わない。
 24. Local LLM Provider は Ollama の loopback 接続のみ（`docs/local_llm_provider.md` / `docs/model_evaluation.md`）。有料 API への自動フォールバックはない。24GB 環境では `qwen2.5-coder:14b` を主候補とし、32B はメモリ不足のため未評価。
-25. Local Coding Agent は `data/workspace` 配下の小〜中規模タスク向け MVP（`docs/local_coding_agent.md`）。`qwen2.5-coder:14b` で hello.py + pytest の生成・実行・完了を実機確認済み。Web アプリ全体の生成、GUI 実行、Multi-Agent レビュー連携は未実装。
+25. Local Coding Agent は `data/workspace` 配下の小〜中規模タスク向け（`docs/local_coding_agent.md`）。`qwen2.5-coder:14b` で hello.py + pytest の生成・実行・完了を実機確認済み。自然言語からの要件定義、Multi-Agent Review 連携、PR 提案（未実行・承認必須）、複数モデル比較に対応。Web アプリ全体の生成・GUI 実行・会議連携は未実装。
 26. Web App Generator は TODO アプリ限定のテンプレート MVP（`docs/web_app_generator.md` / `docs/web_app_generator_e2e.md`）。出力は `data/workspace` 配下に閉じ、秘密情報・`.env` を生成せず、commit/push は行わない。E2E はローカルで backend/frontend/Compose を確認済み。認証・マイグレーション・本番デプロイ・任意アプリ種別・GUI 連携は未実装。生成アプリの `npm audit` は開発依存で脆弱性を報告するため、`npm audit fix --force` は未適用。
 27. Focus System は Phase 1〜4 を実装済み（`docs/focus_system.md` / `docs/focus_gui.md` / `docs/focus_adaptive.md` / `docs/focus_experiment.md`）。目標・集中セッション・中断・振り返り・アプリ使用ログ・Adaptive 提案（承認後のみ適用）・Experiment 比較（非断定）・Study 連携（完了確認後のみ履歴更新、未完了繰越）を `data/focus.db` にローカル保存する（`docs/focus_study_integration.md`）。強制アプリ制限は macOS の Screen Time/FamilyControls 等の権限・API 制約を調査済みで、実装しない（`docs/macos_app_restriction.md`）。将来実装する場合は別 Issue・ユーザー承認・緊急解除手段・OS 回避禁止が必須。外部送信・LLM・有料 API は使わない。
 28. iPhone PWA 対応（`docs/pwa_iphone.md`）で manifest、Service Worker、アイコン、モバイル向け CSS を追加した。Service Worker は個人データを含むページ・`/write`・API をキャッシュせずネットワークのみで処理する。外部公開・LAN 公開・認証方式の変更は行わず、公開設定はユーザーが管理する。CSP は `default-src 'none'` を維持する。

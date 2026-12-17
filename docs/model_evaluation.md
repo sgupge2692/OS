@@ -1,6 +1,6 @@
 # ローカルモデル評価（MacBook M4 / 24GB）
 
-最終更新: 2026-12-16
+最終更新: 2026-12-17
 
 ## 1. 環境
 
@@ -63,7 +63,24 @@
 | コード生成・レビュー・テスト修正 | `qwen2.5-coder:14b` |
 | 20B 級の高品質生成 | メモリ確保後に `qwen2.5-coder:32b` を検証 |
 
-## 6. 再現方法
+## 6. Coding Agent モデル比較
+
+同じタスクを複数モデルで実行し、完了状態・テスト結果・修正回数・重複 Tool 呼び出し・
+Tool 成功率・ステップ数・実行時間を比較できる。
+
+```bash
+python3 -m ryotaos code evaluate \
+  --task "hello.py に greet を作り pytest テストを書く" \
+  --model gemma2:2b --model qwen2.5-coder:14b --max-steps 8 --max-fixes 2
+```
+
+- モデルごとに `data/workspace/<prefix>-<model>/` の別ワークスペースで実行する
+- スコアは完了 40 / テスト成功 30 / ファイル変更 10 / 信頼性 20（修正・重複で減点）の目安
+- 実行時間はモデルのロード状態・他アプリのメモリ・プロンプト長で変動する
+- 結果はローカルにのみ保存し、有料 API へフォールバックしない
+- 24GB 環境の主候補は `qwen2.5-coder:14b`。32B はメモリ確保後に別途検証する
+
+## 7. 再現方法
 
 ```bash
 python -m ryotaos llm status
