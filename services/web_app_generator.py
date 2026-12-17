@@ -52,7 +52,7 @@ __DESCRIPTION__
 
 - `backend/`: FastAPI + SQLite（stdlib sqlite3）
 - `frontend/`: React + Vite + TypeScript
-- `compose.yaml`: backend / frontend のローカル起動
+- `compose.yaml`: backend / frontend のローカル起動（127.0.0.1 のみ公開）
 
 ## 起動（Docker Compose）
 
@@ -62,6 +62,7 @@ docker compose up --build
 
 - 画面: http://localhost:5173
 - API: http://localhost:8000/api/health
+- ヘルスチェック: http://localhost:8000/healthz
 - API ドキュメント: http://localhost:8000/docs
 
 ## 起動（ローカル）
@@ -90,6 +91,10 @@ npm run dev
 ```bash
 cd backend
 .venv/bin/python -m pytest
+
+cd ../frontend
+npm test
+npm run build
 ```
 
 ## API
@@ -97,6 +102,7 @@ cd backend
 | Method | Path | 内容 |
 |---|---|---|
 | GET | `/api/health` | ヘルスチェック |
+| GET | `/healthz` | ヘルスチェック（死活監視用） |
 | GET | `/api/todos` | 一覧 |
 | POST | `/api/todos` | 追加 |
 | PATCH | `/api/todos/{id}` | 更新 |
@@ -117,7 +123,7 @@ SQLite は `backend/data/todos.db`（Compose では `/data/todos.db`）。
   backend:
     build: ./backend
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       TODO_DB_PATH: /data/todos.db
     volumes:
@@ -126,11 +132,19 @@ SQLite は `backend/data/todos.db`（Compose では `/data/todos.db`）。
   frontend:
     build: ./frontend
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     environment:
       VITE_API_PROXY_TARGET: http://backend:8000
     depends_on:
       - backend
+""",
+    "backend/.dockerignore": """.venv/
+__pycache__/
+data/
+tests/
+""",
+    "frontend/.dockerignore": """node_modules/
+dist/
 """,
     "backend/requirements.txt": """fastapi>=0.115,<1
 uvicorn[standard]>=0.32,<1
@@ -261,6 +275,11 @@ def health() -> dict:
     return {"status": "ok", "app": "__SLUG__"}
 
 
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"status": "ok"}
+
+
 @app.get("/api/todos", response_model=list[Todo])
 def list_todos() -> list[Todo]:
     with connect() as connection:
@@ -332,6 +351,13 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
 
+def test_healthz():
+    with TestClient(app) as client:
+        response = client.get("/healthz")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+
+
 def test_crud_flow():
     with TestClient(app) as client:
         created = client.post("/api/todos", json={"title": "first task"})
@@ -371,7 +397,8 @@ def test_validation_and_not_found():
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "react": "^19.0.0",
@@ -382,9 +409,19 @@ def test_validation_and_not_found():
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "typescript": "~5.7.2",
-    "vite": "^6.0.5"
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
   }
 }
+""",
+    "frontend/Dockerfile": """FROM node:22-alpine
+
+WORKDIR /app
+COPY package.json ./
+RUN npm install
+COPY . .
+EXPOSE 5173
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
 """,
     "frontend/tsconfig.json": """{
   "compilerOptions": {
@@ -460,6 +497,44 @@ createRoot(document.getElementById("root")!).render(
 
 export type Filter = "all" | "active" | "done";
 """,
+    "frontend/src/filter.ts": """import type { Filter, Todo } from "./types";
+
+export function filterTodos(todos: Todo[], filter: Filter): Todo[] {
+  if (filter === "active") return todos.filter((todo) => !todo.completed);
+  if (filter === "done") return todos.filter((todo) => todo.completed);
+  return todos;
+}
+""",
+    "frontend/src/filter.test.ts": """import { describe, expect, it } from "vitest";
+import { filterTodos } from "./filter";
+import type { Todo } from "./types";
+
+function todo(id: number, completed: boolean): Todo {
+  return {
+    id,
+    title: `task ${id}`,
+    completed,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+}
+
+describe("filterTodos", () => {
+  const todos = [todo(1, false), todo(2, true), todo(3, false)];
+
+  it("returns all todos by default", () => {
+    expect(filterTodos(todos, "all")).toHaveLength(3);
+  });
+
+  it("filters active todos", () => {
+    expect(filterTodos(todos, "active").map((item) => item.id)).toEqual([1, 3]);
+  });
+
+  it("filters done todos", () => {
+    expect(filterTodos(todos, "done").map((item) => item.id)).toEqual([2]);
+  });
+});
+""",
     "frontend/src/api.ts": """import type { Todo } from "./types";
 
 const BASE = "/api";
@@ -506,6 +581,7 @@ export function deleteTodo(id: number): Promise<void> {
 """,
     "frontend/src/App.tsx": """import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { addTodo, deleteTodo, fetchTodos, updateTodo } from "./api";
+import { filterTodos } from "./filter";
 import type { Filter, Todo } from "./types";
 
 export default function App() {
@@ -528,11 +604,7 @@ export default function App() {
     void load();
   }, []);
 
-  const visible = useMemo(() => {
-    if (filter === "active") return todos.filter((todo) => !todo.completed);
-    if (filter === "done") return todos.filter((todo) => todo.completed);
-    return todos;
-  }, [filter, todos]);
+  const visible = useMemo(() => filterTodos(todos, filter), [filter, todos]);
 
   const remaining = todos.filter((todo) => !todo.completed).length;
 

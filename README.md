@@ -374,7 +374,8 @@ python3 -m ryotaos code webapp \
 - MVP で生成できるのは TODO アプリのみ。非対応の仕様はエラー終了する
 - 既存ファイルがある場合は `--force` なしで拒否する。秘密情報・`.env` は生成しない
 - 生成物は `data/workspace` に閉じ、commit / push は行わない。起動は README の手順で手動実行する
-- 詳細: `docs/web_app_generator.md`
+- E2E 検証: `python scripts/webapp_e2e.py --workspace webapp-e2e-script`
+- 詳細: `docs/web_app_generator.md` / `docs/web_app_generator_e2e.md`
 
 ### Main Agent (CLI)
 既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・通知候補・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
