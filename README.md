@@ -363,6 +363,19 @@ python3 -m ryotaos code agent --task-file task.md --workspace demo --model qwen2
 - 有料 API へのフォールバックはない。commit / push / PR / merge は行わない
 - 詳細: `docs/local_coding_agent.md`
 
+### Web App Generator (CLI)
+自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。
+```bash
+python3 -m ryotaos code webapp \
+  --spec "TODO管理アプリ。タスクを追加・完了・削除できる。" \
+  --workspace todo-app \
+  --title "My TODO"
+```
+- MVP で生成できるのは TODO アプリのみ。非対応の仕様はエラー終了する
+- 既存ファイルがある場合は `--force` なしで拒否する。秘密情報・`.env` は生成しない
+- 生成物は `data/workspace` に閉じ、commit / push は行わない。起動は README の手順で手動実行する
+- 詳細: `docs/web_app_generator.md`
+
 ### Main Agent (CLI)
 既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・通知候補・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
 ```bash
