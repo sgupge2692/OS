@@ -72,7 +72,7 @@ Agent Control Center（`/control`）に以下を追加する。
 | Phase | 内容 | Issue |
 |---|---|---|
 | 1 | Agent Role Registry | #119 |
-| 2 | Multi-Agent Review | #120 |
+| 2 | Multi-Agent Review（実装済み: `docs/multi_agent_review.md`） | #120 |
 | 3 | Meeting Orchestrator | #121 |
 | 4 | Coding Agent 連携 | #122 |
 | 5 | Agent Control Center GUI 拡張 | #123 |

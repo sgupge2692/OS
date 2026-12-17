@@ -377,6 +377,19 @@ python3 -m ryotaos code webapp \
 - E2E 検証: `python scripts/webapp_e2e.py --workspace webapp-e2e-script`
 - 詳細: `docs/web_app_generator.md` / `docs/web_app_generator_e2e.md`
 
+### Multi-Agent Review (CLI)
+既存の 8 役職レジストリを再利用し、コード差分と実際のテスト結果から役職別レビューを生成する。通常は PM / CTO / Engineer / QA、重要な変更は Security / DevOps も参加する。
+```bash
+git diff main...HEAD > /tmp/change.diff
+pytest -q > /tmp/tests.log 2>&1
+python3 -m ryotaos review --diff /tmp/change.diff --test-log /tmp/tests.log
+python3 -m ryotaos review --diff /tmp/change.diff --test-log /tmp/tests.log --json
+```
+- 各役職は評価・根拠・懸念・代替案・推奨判断を出力する
+- テスト結果未提供・失敗時は `request_changes`、危険パターンや削除時は `needs_user_approval`
+- LLM・外部 API・DB 書き込みなし
+- 詳細: `docs/multi_agent_review.md`
+
 ### Main Agent (CLI)
 既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・通知候補・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
 ```bash
