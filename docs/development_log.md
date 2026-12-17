@@ -531,4 +531,4 @@
 - 機能: 学習目標、集中セッション（開始/終了/中断/振り返り/一覧）、同意ベースのアプリ使用ログ、当日状況、期間分析、ルールベースの Soft Focus 提案を `data/focus.db` に保存。`focus goal/consent/app/session/status/analyze/suggest`。
 - 安全: アプリ使用ログは `--confirm` による明示同意後のみ収集し、同意撤回後も既存ログを保持。アプリの強制終了・制限・外部送信・LLM/有料 API は行わない（`enforce_app_blocking=False`）。macOS の強制制限は OS 権限/API 確認後に別 Issue。
 - テスト: ruff 成功、pytest 463 passed（Focus 14 件）。同意なし拒否、撤回後の保持、セッション/中断/振り返り、期間分析、提案、CLI の JSON/検証エラーを確認。
-- PR: 作成予定
+- PR: #136 / マージ: Squash `9c495e6`

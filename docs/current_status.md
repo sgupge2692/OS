@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-17  
-基準コミット: `eb24d10`（#129 Web App Generator 後）
+基準コミット: `9c495e6`（#135 Focus System 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,15 +10,15 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「日々の情報を判断に変えること」と「安全な書き込みの実装判断」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center・Multi-Agent Company の役職レジストリ（Phase 1）・Local LLM Provider（Ollama）・Web App Generator（TODO テンプレート）・Docker パッケージング・リリースバージョニングは実装済み。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Multi-Agent のレビュー・会議・GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Local LLM Provider（Ollama）・Web App Generator（TODO テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Soft Focus MVP）・Docker パッケージング・リリースバージョニングは実装済み。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Focus の GUI/分析連携、Multi-Agent の会議・Coding Agent 連携、知識検索の強化、フィットネス分析の高度化である。
 
 ## 2. Git / CI
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR はマージ済み（`eb24d10`） |
+| main | クリーン。最新の機能 PR はマージ済み（`9c495e6`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 432 passed |
+| テスト | `pytest` 463 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -36,7 +36,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/agent_log.py`: Main Agent の実行意図・Skill・状態をローカル JSONL に記録。個人 payload は保存しない。
 - `core/version.py`: `__version__` を唯一のバージョン源にし、`pyproject.toml` と Dockerfile の既定値同期をテスト。
 - `core/study.py`: `StudyStore(readonly=True)` により、既存の分析・計画APIをDB書き込みなしで再利用。
-- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest/analytics`、`career company/applications/interview/question/task/deadlines/summary`、`agent ask/route/intents/propose`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status`、`gui`（読み取り専用ローカル GUI、`--enable-dry-run` で承認フローを有効化）。
+- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`focus goal/consent/app/session/status/analyze/suggest`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest/analytics`、`career company/applications/interview/question/task/deadlines/summary`、`review`、`agent ask/route/intents/propose`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status/webapp/agent`、`gui`（読み取り専用ローカル GUI、`--enable-dry-run` で承認フローを有効化）。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
@@ -51,10 +51,11 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/agent_control.py`: Agent 実行ログ、講義ジョブ、承認操作、Watcher、Coding Agent の状態を `mode=ro` で集約。DB・ログ・外部サービスを変更しない。
 - `core/agent_roles.py`: Multi-Agent Company の8役職（責務・判断基準・Skill・権限・出力スキーマ・レビュー観点）とスキーマ検証。安全ルールを無効化できる役職を持たない。LLM・DB書き込みなし。
 - `core/llm.py` / `ryotaos/llm_cli.py`: Ollama 接続、モデル一覧・詳細・ライセンス、推論、Tool Calling、JSON、タイムアウト、推論時間・メモリ計測。loopback のみ、有料 API への自動フォールバックなし。
+- `core/focus.py` / `ryotaos/focus_cli.py`: 学習目標、集中セッション、中断、振り返り、同意ベースのアプリ使用ログを `data/focus.db` に保存し、期間分析とルールベースの Soft Focus 提案を生成。アプリ強制制限・外部送信・LLM は使わない。
 - `core/tools.py`: Coding Agent 向け Tool Registry。workspace 制限、読み/書き/実行権限、サイズ制限、秘密情報拒否、timeout、実行ログ、重複防止。
 - `agents/local_coding_agent.py` / `ryotaos/coding_cli.py code agent`: ローカル LLM による生成・編集・テスト・最大3回修正。`data/workspace` のみを操作し、commit/push/PR/merge は行わない。
 - `services/approval_flow.py` / `services/gui_write_server.py`: プレビュー・承認・拒否・Dry-run実行・監査・通知・一括承認・Undo設計・自然言語案のGUI。ドメインDBへ書き込まない。
-- `services/web_app_generator.py` / `ryotaos/coding_cli.py code webapp`: 自然言語の仕様から TODO アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下にテンプレート生成。MVP は TODO のみで、既存ファイルは `--force` なしで拒否。commit/push は行わない。
+- `services/web_app_generator.py` / `ryotaos/coding_cli.py code webapp`: 自然言語の仕様から TODO アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下にテンプレート生成。MVP は TODO のみで、既存ファイルは `--force` なしで拒否。commit/push は行わない。`/healthz`・frontend Dockerfile・Vitest・loopback 限定 Compose を含み、`scripts/webapp_e2e.py` とローカル E2E で backend/frontend/Compose を検証済み。
 
 ### Agents
 
@@ -64,6 +65,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `agents/daily_assistant.py`: 学習・復習・試験・課題・就活を横断し、期限・重要度・見積時間で優先順位を付ける読み取り専用アシスタント。未登録項目は生成しない。
 - `agents/main_agent.py`: 試験問題生成を `university.exam`、通知候補を `personal.notifications` にルーティング。科目未指定時は確認質問を返す。
 - `agents/coding_agent.py`: タスク/Issueからブランチ作成・パッチ適用・テスト・PR手順を扱う dry-run オーケストレーター。commit/push/PRは自動実行しない。
+- `agents/multi_agent_review.py` / `ryotaos/review_cli.py`: 既存8役職レジストリを再利用し、diff とテストログから役職別レビューを決定論的に生成。通常4役職、重要変更は Security/DevOps を追加。テスト失敗・未提供は `request_changes`、危険パターン・秘密情報・削除・認証関連は `needs_user_approval`。読み取り専用で LLM/外部 API なし。
 
 ### Skills
 
@@ -100,12 +102,12 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `config/courses.json`: 科目名と判定パターン。現在はマルチメディア情報処理とオペレーティングシステムを登録。
 - `config/settings.example.json`: 設定例。`config/settings.json` は Git 管理外。
 - `data/jobs.db`: 講義処理ジョブ。`data/university/<slug>/{lectures,audio,transcripts,notes,assignments,anki,exams}`。
-- `data/study.db`: 学習記録・計画・レビュー（`user_version` 3）。`data/fitness.db`: 筋トレ・体重・体調（`user_version` 1）。`data/career.db`: 企業・応募・選考・面接・TODO（`user_version` 1）。`data/knowledge.db`: 知識ソース・タグ・検索（`user_version` 1）。
+- `data/study.db`: 学習記録・計画・レビュー（`user_version` 3）。`data/fitness.db`: 筋トレ・体重・体調（`user_version` 1）。`data/career.db`: 企業・応募・選考・面接・TODO（`user_version` 1）。`data/knowledge.db`: 知識ソース・タグ・検索（`user_version` 1）。`data/focus.db`: 学習目標・同意・集中セッション・中断・振り返り・アプリ使用ログ。
 - `data/`、`logs/*.log`、`.venv/`、`config/settings.json` は Git 管理外。
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、計画・レビュー、フィットネス記録・分析、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、GUI データ集計・HTTP・CLI
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、Focus 記録・分析・提案、計画・レビュー、フィットネス記録・分析、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、Multi-Agent Review、Web App Generator テンプレート/E2E スクリプト、GUI データ集計・HTTP・CLI
 - SQLite 接続の close 回帰テスト
 - Docker: test イメージ内の ruff + pytest、runtime イメージの `--help` / `--version` / uid=10001 / OCI ラベル、compose 設定、GUI の `/healthz` を確認
 - リリース: version / pyproject / Dockerfile の同期、`--version`、タグ限定 workflow、タグ不一致の拒否を確認
@@ -135,7 +137,10 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | 就活 | 企業・応募・選考履歴・ES期限・面接・質問・TODO・期間分析 | ES本文、自己分析、OB/OG、SPI計画、カレンダー連携 |
 | Main Agent | 自然言語を学習・計画・フィットネス・就活・知識・Daily Assistant の Skill にルーティング。読み取り即時/書き込み承認、スロット確認、GUI 読み取り実行、自然言語からの操作案生成 | 複数ステップ分解、長期記憶、LLM意図判定、本番書き込み |
 | Knowledge | Markdown/テキスト/PDF取り込み、抽出的要約、タグ、FTS5検索、Obsidian向け書き出し。GUIで一覧・検索・詳細を閲覧 | YouTube/URL自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UIでの編集 |
-| Coding Agent | Issue/タスクからplan/apply/status。パッチ検証、テスト、ブランチ作成、PR手順の提示 | LLMコード生成、自動commit/push/PR、複数パッチ、レビュー、GUIからの実行 |
+| Coding Agent | Issue/タスクからplan/apply/status。パッチ検証、テスト、ブランチ作成、PR手順の提示 | LLMコード生成、自動commit/push/PR、複数パッチ、GUIからの実行 |
+| Web App Generator | 自然言語から TODO アプリを `data/workspace` に生成。`/healthz`、Vitest、frontend Dockerfile、loopback Compose、E2E スクリプト | TODO 以外のアプリ種別、認証、マイグレーション、本番デプロイ、GUI 連携 |
+| Multi-Agent Review | diff とテストログから 4/6 役職の決定論的レビューと判定。SQLite 既存データや外部 API に依存しない | LLM による意見生成・会議、Coding Agent/CI 連携、GUI、複数 LLM |
+| Focus System | 目標・集中セッション・中断・振り返り・同意ベースのアプリ使用ログ・期間分析・Soft Focus 提案 | アプリ強制制限（OS 権限/API 確認後）、GUI、通知/計画連携、バックアップ方針 |
 | GUI | 読み取り専用のローカル Web UI に `/control`（Agent Control Center）、`--enable-dry-run` で承認センター、操作プレビュー、監査ダッシュボード、通知センター、実行履歴、一括承認、Undo設計、自然言語操作案を提供 | 本番書き込み実装、Agent 停止/再開の実行、ページネーション、グラフ |
 | Exam | ノート・過去問から出典・解答・解説付き問題を生成。CLI/Skill/Main Agent/GUI、弱点候補 | 解答履歴の保存、正答率分析、問題編集、PDF/画像取り込み |
 | Notifications | 期限・試験・面接・ES期限を重大度付き通知候補として横断表示。CLI/Skill/Main Agent/GUI | OS通知・メール送信、既読・スヌーズ保存、重複抑止の永続化 |
@@ -158,6 +163,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 - Main Agent の複数ステップ分解、長期記憶、LLM意図判定
 - Daily Assistant の筋トレ予定・開発Issue・目標データ連携
+- Focus の OS 権限/API 確認後のアプリ強制制限、GUI、通知/計画連携
+- Multi-Agent の会議・Coding Agent 連携・LLM 意見生成
 - Approval-first Write foundation、認証、Low/Medium/High 書き込み
 - Coding Agent の LLMコード生成、自動commit/push/PR、複数パッチ
 - GHCR への実公開、マルチアーキテクチャ配布、イメージ署名
@@ -199,10 +206,11 @@ University System の中核パイプラインと常駐監視は実装済みで�
 19. リリースは `v*` タグ push で GHCR へ公開される。タグ作成前に version / pyproject / Dockerfile の一致とテストを確認する。イメージは linux/amd64 のみで、GHCR の公開範囲は GitHub Packages 設定に依存する。
 20. Exam Generator はノートの定義・箇条書き・強調語と過去問の Q/A のみを材料にする。解答履歴を保存しないため、弱点候補は学習記録・期限・計画不足・出題タグに基づく。正答率分析は未実装。
 21. Smart Notifications はアプリ内の通知候補のみで、OS通知・メール送信・外部API配信・既読/スヌーズ保存は行わない。通知は毎回既存DBから再計算する。
-22. Multi-Agent Company は Phase 1（役職レジストリ）のみ実装済み（`docs/multi_agent_company.md`）。レビュー・会議・Coding Agent 連携・GUI 拡張・複数 LLM は未実装。CEO を含むどの役職も安全ルールを無効化できない。
+22. Multi-Agent Company は Phase 1（役職レジストリ）と Phase 2（決定論的レビュー、`docs/multi_agent_review.md`）を実装済み。会議・Coding Agent 連携・GUI 拡張・LLM による意見生成は未実装。CEO を含むどの役職も安全ルールを無効化できない。レビューは diff とテストログのルール判定で、LLM の意味理解は行わない。
 23. Local LLM Provider は Ollama の loopback 接続のみ（`docs/local_llm_provider.md` / `docs/model_evaluation.md`）。有料 API への自動フォールバックはない。24GB 環境では `qwen2.5-coder:14b` を主候補とし、32B はメモリ不足のため未評価。
 24. Local Coding Agent は `data/workspace` 配下の小〜中規模タスク向け MVP（`docs/local_coding_agent.md`）。`qwen2.5-coder:14b` で hello.py + pytest の生成・実行・完了を実機確認済み。Web アプリ全体の生成、GUI 実行、Multi-Agent レビュー連携は未実装。
-25. Web App Generator は TODO アプリ限定のテンプレート MVP（`docs/web_app_generator.md`）。出力は `data/workspace` 配下に閉じ、秘密情報・`.env` を生成せず、commit/push は行わない。認証・マイグレーション・本番デプロイ・任意アプリ種別・GUI 連携は未実装。
+25. Web App Generator は TODO アプリ限定のテンプレート MVP（`docs/web_app_generator.md` / `docs/web_app_generator_e2e.md`）。出力は `data/workspace` 配下に閉じ、秘密情報・`.env` を生成せず、commit/push は行わない。E2E はローカルで backend/frontend/Compose を確認済み。認証・マイグレーション・本番デプロイ・任意アプリ種別・GUI 連携は未実装。生成アプリの `npm audit` は開発依存で脆弱性を報告するため、`npm audit fix --force` は未適用。
+26. Focus System は Soft Focus MVP（`docs/focus_system.md`）。目標・集中セッション・中断・振り返り・アプリ使用ログを `data/focus.db` にローカル保存し、記録・分析・提案のみを行う。アプリ使用ログは `--confirm` の明示同意後で、撤回しても既存ログは削除しない。強制アプリ制限は macOS の Screen Time/FamilyControls 等の権限・API 制約を確認後に別 Issue とする。外部送信・LLM・有料 API は使わない。
 
 ## 8. 更新ルール
 
