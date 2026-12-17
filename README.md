@@ -315,6 +315,17 @@ python3 -m ryotaos agent ask "今日のまとめ"
 - GUI の `/daily` と、Main Agent の `今日のまとめ` から同じサマリを利用できる
 - Skill Registry では `daily.summary` として利用できる
 
+### Personal Improvement Loop (CLI / Approval)
+行動分析から改善提案を生成・保存し、採用・拒否・変更を Approval-first Write で管理する。
+```bash
+python3 -m ryotaos improvement generate
+python3 -m ryotaos improvement list --status PROPOSED
+python3 -m ryotaos improvement show <proposal_id>
+```
+- 提案は実測根拠・対象指標・基準値・期待方向・確信度を持ち、重複生成しない
+- 採用・拒否・変更は `ApprovalFlow` 経由のみ。CLI に直接変更コマンドは置かない
+- 詳細は `docs/improvement_loop.md`
+
 ### Behavior Analysis (CLI)
 学習・集中ログを読み取り専用で詳細分析し、時間帯・アプリ利用・中断・再開・計画達成・進捗・休憩・曜日・予定差を表示する。
 ```bash

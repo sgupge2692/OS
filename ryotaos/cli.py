@@ -59,6 +59,7 @@ from ryotaos.exam_cli import add_exam_parser, run_exam
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
 from ryotaos.focus_cli import add_focus_parser, run_focus
 from ryotaos.gui_cli import GuiError, add_gui_parser, run_gui
+from ryotaos.improvement_cli import add_improvement_parser, run_improvement
 from ryotaos.insights_cli import add_insights_parser, run_insights
 from ryotaos.knowledge_cli import add_knowledge_parser, run_knowledge
 from ryotaos.llm_cli import add_llm_parser, run_llm
@@ -132,6 +133,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_daily_parser(sub)
     add_behavior_parser(sub)
     add_insights_parser(sub)
+    add_improvement_parser(sub)
     add_exam_parser(sub)
     add_notify_parser(sub)
     add_knowledge_parser(sub)
@@ -378,6 +380,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_behavior(args, settings)
         if args.command == "insights":
             return run_insights(args, settings)
+        if args.command == "improvement":
+            return run_improvement(args, settings)
         if args.command == "exam":
             return run_exam(args, settings)
         if args.command == "notify":
