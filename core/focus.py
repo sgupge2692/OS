@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 LOCAL_TIMEZONE = ZoneInfo("Asia/Tokyo")
 EXPERIMENT_METRICS = (
     "focus_minutes",
@@ -60,6 +60,10 @@ CREATE TABLE IF NOT EXISTS focus_sessions (
     reflection TEXT,
     rating INTEGER CHECK (rating IS NULL OR (rating >= 1 AND rating <= 5)),
     paused_at TEXT,
+    study_task_id TEXT,
+    study_session_id TEXT,
+    study_outcome TEXT,
+    carryover_task_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -309,6 +313,10 @@ class FocusSession:
     interruption_count: int = 0
     paused_at: str | None = None
     break_count: int = 0
+    study_task_id: str | None = None
+    study_session_id: str | None = None
+    study_outcome: str | None = None
+    carryover_task_id: str | None = None
 
     @property
     def paused(self) -> bool:
@@ -333,6 +341,10 @@ class FocusSession:
             interruption_count=row["interruption_count"] if "interruption_count" in keys else 0,
             paused_at=row["paused_at"] if "paused_at" in keys else None,
             break_count=row["break_count"] if "break_count" in keys else 0,
+            study_task_id=row["study_task_id"] if "study_task_id" in keys else None,
+            study_session_id=row["study_session_id"] if "study_session_id" in keys else None,
+            study_outcome=row["study_outcome"] if "study_outcome" in keys else None,
+            carryover_task_id=row["carryover_task_id"] if "carryover_task_id" in keys else None,
         )
 
     def to_dict(self) -> dict:
@@ -351,6 +363,10 @@ class FocusSession:
             "paused": self.paused_at is not None,
             "paused_at": self.paused_at,
             "break_count": self.break_count,
+            "study_task_id": self.study_task_id,
+            "study_session_id": self.study_session_id,
+            "study_outcome": self.study_outcome,
+            "carryover_task_id": self.carryover_task_id,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -733,6 +749,19 @@ class FocusStore:
                 "ON focus_experiment_runs(experiment_id)"
             )
             conn.execute("PRAGMA user_version = 4")
+            current = 4
+        if current < 5:
+            session_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(focus_sessions)")
+            }
+            for column in ("study_task_id", "study_session_id", "study_outcome", "carryover_task_id"):
+                if column not in session_columns:
+                    conn.execute(f"ALTER TABLE focus_sessions ADD COLUMN {column} TEXT")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_focus_sessions_study_task "
+                "ON focus_sessions(study_task_id)"
+            )
+            conn.execute("PRAGMA user_version = 5")
 
     # ---- goals ---------------------------------------------------------
     def _ensure_writable(self) -> None:
@@ -1021,11 +1050,15 @@ class FocusStore:
         *,
         started_on: str | date | None = None,
         started_at: str | datetime | None = None,
+        study_task_id: str | None = None,
     ) -> FocusSession:
         self._ensure_writable()
         topic_value = _clean_text(topic)
         if not topic_value:
             raise FocusError("topic は必須です")
+        task_id_value = _clean_text(study_task_id)
+        if task_id_value and len(task_id_value) > 64:
+            raise FocusError("study_task_id は 64 文字以内にしてください")
         planned = _positive_int(planned_minutes, "planned_minutes")
         if self.active_session() is not None:
             raise FocusError("進行中の集中セッションがあります。先に終了してください")
@@ -1049,13 +1082,14 @@ class FocusStore:
             created_at=now,
             updated_at=now,
             interruption_count=0,
+            study_task_id=task_id_value,
         )
         with self._connection() as conn:
             conn.execute(
                 "INSERT INTO focus_sessions "
                 "(id, topic, started_on, started_at, ended_at, planned_minutes, actual_minutes, "
-                " status, reflection, rating, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " status, reflection, rating, study_task_id, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     session.id,
                     session.topic,
@@ -1067,6 +1101,7 @@ class FocusStore:
                     session.status,
                     session.reflection,
                     session.rating,
+                    session.study_task_id,
                     session.created_at,
                     session.updated_at,
                 ),
@@ -1287,6 +1322,49 @@ class FocusStore:
                 (ended_at_value, minutes, status, now, session.id),
             )
         return self.get_session(session.id)
+
+    def list_interruptions(self, *, session_id: str | None = None) -> list[FocusInterruption]:
+        query = "SELECT * FROM focus_interruptions"
+        params: list = []
+        if session_id is not None:
+            query += " WHERE session_id = ?"
+            params.append(session_id)
+        query += " ORDER BY occurred_at, rowid"
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [FocusInterruption.from_row(row) for row in rows]
+
+    def record_study_result(
+        self,
+        session_id: str,
+        *,
+        study_session_id: str | None,
+        outcome: str,
+        carryover_task_id: str | None = None,
+    ) -> FocusSession:
+        self._ensure_writable()
+        if outcome not in ("completed", "not_completed", "carried_over"):
+            raise FocusError(f"不正な study outcome です: {outcome}")
+        session = self.get_session(session_id)
+        if session.status == "active":
+            raise FocusError("進行中のセッションは先に終了してください")
+        if session.study_task_id is None:
+            raise FocusError("このセッションは学習タスクに紐付いていません")
+        if session.study_outcome is not None:
+            raise FocusError("このセッションの学習結果は既に確定しています")
+        with self._connection() as conn:
+            conn.execute(
+                "UPDATE focus_sessions SET study_session_id = ?, study_outcome = ?, "
+                "carryover_task_id = ?, updated_at = ? WHERE id = ?",
+                (
+                    _clean_text(study_session_id),
+                    outcome,
+                    _clean_text(carryover_task_id),
+                    _now(),
+                    session_id,
+                ),
+            )
+        return self.get_session(session_id)
 
     def reflect_session(
         self,

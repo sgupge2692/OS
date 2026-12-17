@@ -408,9 +408,10 @@ python3 -m ryotaos focus suggest --days 7
 - Adaptive Focus は `focus adaptive show` で時間帯・アプリ切り替え・休憩復帰を根拠付きで提案し、`focus adaptive apply --confirm` または GUI 承認フローでのみローカル設定を変更する（自動変更・強制制限なし）
 - Focus Experiment は `focus experiment create/record/compare` で条件 A/B の集中時間・中断・進捗・主観評価・疲労を比較する（自己記録の傾向であり結論を断定しない）
 - macOS のアプリ強制制限は未実装（調査結果と前提条件は `docs/macos_app_restriction.md`。OS 回避や強制終了は行わない）
+- Focus × Study 連携は `focus study tasks/start/review/finish` で学習タスクから集中を開始し、終了後のユーザー完了確認でのみ学習履歴を更新・未完了分を繰り越す（`docs/focus_study_integration.md`）
 - ローカル GUI は PWA manifest / Service Worker により iPhone のホーム画面に追加できる。個人データはキャッシュせず、公開設定・認証は変更しない（`docs/pwa_iphone.md`）
 - LLM・有料 API・外部送信なし。全コマンドで `--json` 対応
-- 詳細: `docs/focus_system.md` / `docs/focus_gui.md` / `docs/focus_adaptive.md` / `docs/focus_experiment.md` / `docs/macos_app_restriction.md` / `docs/pwa_iphone.md`
+- 詳細: `docs/focus_system.md` / `docs/focus_gui.md` / `docs/focus_adaptive.md` / `docs/focus_experiment.md` / `docs/macos_app_restriction.md` / `docs/pwa_iphone.md` / `docs/focus_study_integration.md`
 
 ### Main Agent (CLI)
 既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・通知候補・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。

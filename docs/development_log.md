@@ -573,3 +573,12 @@
 - 方針: 個人データを含むページ・書き込み系・API は Service Worker でキャッシュしない。外部送信・外部 URL・認証変更・公開設定の自動変更なし。
 - テスト: ruff 成功、pytest 成功。manifest/アイコン PNG/Service Worker 非キャッシュ/同一オリジン登録/CSP/HEAD/404 を確認。
 - PR: #147 / マージ: Squash `8de9d7a`
+
+
+### #149 Focus × Study Integration
+
+- 変更: `core/focus.py` (v5), `core/study.py`, `core/focus_study.py`, `core/gui_data.py`, `ryotaos/focus_cli.py`, `services/gui_server.py`, `tests/test_focus_study.py`, `tests/test_focus.py`, `docs/focus_study_integration.md`, `README.md`
+- 内容: 学習タスクに紐付く Focus セッション開始、終了後の review、ユーザー完了確認 (`--confirm`) 後の学習履歴追加、タスク完了または未完了分の期限・残り推定時間の繰越、二重確定防止、v4→v5 マイグレーション、`/focus` 読み取り専用 Study 連携表示。
+- 方針: 集中時間だけではタスク完了・履歴更新を行わない。`auto_completed` は常に false。既存の Focus/Study/Planner/Analytics を再利用。
+- テスト: ruff 成功、pytest 490 passed（#149 追加後）。
+- PR: 作成予定
