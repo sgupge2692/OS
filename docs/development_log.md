@@ -608,4 +608,4 @@
 - 内容: サーバーを起動せず PWA manifest、アイコンサイズ、Service Worker の非キャッシュ方針、PWA 登録、CSP/Cache-Control、外部 URL なしを確認する `gui --readiness [--json]` を追加。iPhone 接続前の安全チェックリスト、HTTPS / Service Worker 条件、Cookie セッションなし、Mac スリープ、オフライン、外部公開・認証変更の承認ゲートを文書化。
 - 方針: 既存の loopback / Host 制限、認証なしの読み取り専用設計、承認フロー既定無効を維持。外部公開・LAN 公開・認証変更・TLS 自動設定・個人データキャッシュは行わない。チェックは読み取り専用。
 - テスト: ruff 成功、pytest 507 passed（#152 追加後）。
-- PR: 作成予定
+- PR: #156 / マージ: Squash `59da408`
