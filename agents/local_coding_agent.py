@@ -215,6 +215,7 @@ class LocalCodingAgent:
         max_steps: int = MAX_STEPS,
         max_fixes: int = MAX_FIX_ATTEMPTS,
         timeout_sec: float | None = None,
+        python_executable: str | Path | None = None,
     ) -> None:
         if max_steps < 1:
             raise CodingAgentRunError("max_steps は 1 以上です")
@@ -229,6 +230,9 @@ class LocalCodingAgent:
         self.max_steps = max_steps
         self.max_fixes = max_fixes
         self.timeout_sec = timeout_sec
+        self.python_executable = (
+            str(Path(python_executable).expanduser()) if python_executable else None
+        )
         self.trace_id = hashlib.sha256(
             f"{self.workspace}:{time.time()}".encode()
         ).hexdigest()[:12]
@@ -249,6 +253,7 @@ class LocalCodingAgent:
             allow_test=True,
             log_file=self.log_file,
             trace_id=self.trace_id,
+            python_executable=self.python_executable,
         )
         messages: list[dict] = [
             {

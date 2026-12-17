@@ -55,6 +55,7 @@ class ToolContext:
     allow_test: bool = True
     log_file: Path | None = None
     trace_id: str = ""
+    python_executable: str | None = None
 
 
 @dataclass
@@ -364,6 +365,12 @@ def _tool_run_tests(context: ToolContext, arguments: dict) -> dict:
         command = detect_test_command(context.workspace)
         if command is None:
             raise ToolError("テストコマンドを検出できません")
+    if context.python_executable:
+        python = context.python_executable
+        if command[0] == "pytest":
+            command = [python, "-m", "pytest", *command[1:]]
+        elif command[0] in ("python", "python3", sys.executable):
+            command = [python, *command[1:]]
     timeout = arguments.get("timeout", 120)
     if not isinstance(timeout, int) or not 1 <= timeout <= 300:
         raise ToolError("timeout は 1〜300 秒です")

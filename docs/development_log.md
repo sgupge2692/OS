@@ -609,3 +609,13 @@
 - 方針: 既存の loopback / Host 制限、認証なしの読み取り専用設計、承認フロー既定無効を維持。外部公開・LAN 公開・認証変更・TLS 自動設定・個人データキャッシュは行わない。チェックは読み取り専用。
 - テスト: ruff 成功、pytest 507 passed（#152 追加後）。
 - PR: #156 / マージ: Squash `59da408`
+
+
+### #158 Coding Agent E2E
+
+- 変更: `services/coding_e2e.py`, `core/tools.py`, `agents/local_coding_agent.py`, `ryotaos/coding_cli.py`, `tests/test_coding_e2e.py`, `docs/coding_agent_e2e.md`, `README.md`
+- 内容: 自然言語から要件定義、Web App Generator による TODO アプリ生成、Local Coding Agent によるテスト確認・修正、backend/frontend テスト、127.0.0.1 でのローカル起動と CRUD smoke test まで実行する `code e2e` を追加。Tool 実行に専用 Python 実行パスを渡せるようにし、既存プロジェクトを上書きしない専用ワークスペース運用を維持。
+- 安全: 既存の非空ワークスペースを拒否。commit/push/PR なし。loopback 起動のみ。外部 API なし。
+- 実機: `qwen2.5-coder:14b` で `code e2e --task "TODO管理Webアプリを作って" --workspace coding-e2e-todo` を実行し completed（agent 2 steps, fixes 0、backend/frontend/local smoke すべて OK）。
+- テスト: ruff 成功、pytest 512 passed（#158 追加後）。
+- PR: 作成予定
