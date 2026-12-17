@@ -654,4 +654,13 @@
 - 内容: Behavior Analysis の実測値から根拠・対象指標・基準値・変更案・期待方向・確信度付きの改善提案を生成し、重複を `source_key` で防止する `improvement generate/list/show` を追加。採用・拒否・更新は `improvement.proposal.accept/reject/update` として Approval-first Write に登録し、`--enable-improvement-write` の loopback 起動かつ承認トークン実行時のみ `improvement.db` を更新する。
 - 安全: 根拠のない提案を生成しない。データ不足時は提案なし。CLI に直接の採用・拒否・変更コマンドなし。Dry-run ではドメインDB不変、二重実行防止・状態遷移検証をテスト。
 - テスト: ruff 成功、pytest 537 passed（#168 追加後）。
+- PR: #169 / マージ: Squash `c436b29`
+
+
+### #170 Personal Improvement Experiments
+
+- 変更: `core/improvement_loop.py`, `core/gui_write.py`, `services/approval_flow.py`, `ryotaos/improvement_cli.py`, `tests/test_improvement_experiment.py`, `docs/improvement_loop.md`, `README.md`
+- 内容: 採用済み提案の実験を追加。開始前の同じ日数分の指標・交絡要因を読み取り専用で保存し、実験期間中の実測値と比較する。期間は1〜90日（既定14日）、開始・終了・評価は `improvement.experiment.start/finish/evaluate` の Approval-first Write 経由。実験・評価結果を `improvement_experiments` に保存し、提案状態を ACTIVE → COMPLETED → EVALUATED へ遷移させる。
+- 安全: サンプル不足時は `effect: unknown`、因果関係は主張せず `causality_claimed: false`、交絡要因（科目・睡眠・疲労・曜日・メモ）と制約を保存。終了予定日前の終了を拒否。Dry-run ではドメインDB不変、二重実行防止をテスト。
+- テスト: ruff 成功、pytest 541 passed（#170 追加後）。
 - PR: 作成予定

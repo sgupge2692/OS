@@ -151,7 +151,7 @@ STORE_TABLES: dict[str, tuple[str, ...]] = {
         "focus_experiments",
         "focus_experiment_runs",
     ),
-    "improvement": ("improvement_proposals",),
+    "improvement": ("improvement_proposals", "improvement_experiments"),
 }
 
 
@@ -401,6 +401,40 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
         },
         store="improvement",
         core_method="ImprovementStore.update",
+    ),
+    "improvement.experiment.start": OperationSpec(
+        kind="improvement.experiment.start",
+        risk="low",
+        fields={
+            "proposal_id": FieldSpec("str", required=True, max_length=64),
+            "duration_days": FieldSpec("int", minimum=1, maximum=90),
+            "started_on": FieldSpec("str", max_length=10),
+            "variant_a": FieldSpec("str", max_length=300),
+            "variant_b": FieldSpec("str", max_length=300),
+            "confounders_note": FieldSpec("str", max_length=1000),
+        },
+        store="improvement",
+        core_method="ImprovementStore.start_experiment",
+    ),
+    "improvement.experiment.finish": OperationSpec(
+        kind="improvement.experiment.finish",
+        risk="low",
+        fields={
+            "experiment_id": FieldSpec("str", required=True, max_length=64),
+            "ended_on": FieldSpec("str", max_length=10),
+            "confounders_note": FieldSpec("str", max_length=1000),
+        },
+        store="improvement",
+        core_method="ImprovementStore.finish_experiment",
+    ),
+    "improvement.experiment.evaluate": OperationSpec(
+        kind="improvement.experiment.evaluate",
+        risk="low",
+        fields={
+            "experiment_id": FieldSpec("str", required=True, max_length=64),
+        },
+        store="improvement",
+        core_method="ImprovementStore.evaluate_experiment",
     ),
 }
 

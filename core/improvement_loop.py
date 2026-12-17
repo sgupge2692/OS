@@ -12,11 +12,13 @@ import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from core.behavior_analysis import BehaviorAnalysisError, analyze_behavior
+from core.focus import FocusError, FocusStore
+from core.study import StudyError, StudyStore
 
 LOCAL_TIMEZONE = ZoneInfo("Asia/Tokyo")
 PROPOSAL_STATUSES = (
@@ -57,7 +59,42 @@ CREATE TABLE IF NOT EXISTS improvement_proposals (
 );
 CREATE INDEX IF NOT EXISTS idx_improvement_proposals_status
     ON improvement_proposals(status);
+
+CREATE TABLE IF NOT EXISTS improvement_experiments (
+    experiment_id TEXT PRIMARY KEY,
+    proposal_id TEXT NOT NULL REFERENCES improvement_proposals(proposal_id),
+    title TEXT NOT NULL,
+    variant_a TEXT NOT NULL,
+    variant_b TEXT NOT NULL,
+    duration_days INTEGER NOT NULL CHECK (duration_days BETWEEN 1 AND 90),
+    started_on TEXT NOT NULL,
+    ends_on TEXT NOT NULL,
+    ended_on TEXT,
+    status TEXT NOT NULL CHECK (status IN ('RUNNING', 'COMPLETED', 'EVALUATED')),
+    baseline_json TEXT NOT NULL,
+    confounders_json TEXT NOT NULL,
+    result_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_improvement_experiments_proposal
+    ON improvement_experiments(proposal_id);
+CREATE INDEX IF NOT EXISTS idx_improvement_experiments_status
+    ON improvement_experiments(status);
 """
+
+EXPERIMENT_STATUSES = ("RUNNING", "COMPLETED", "EVALUATED")
+MIN_EXPERIMENT_SAMPLES = 3
+COMPARISON_METRICS = (
+    "focus_minutes",
+    "interruptions_per_session",
+    "study_pages",
+    "plan_achievement_pct",
+    "plan_vs_actual_ratio",
+    "focus_completion_rate",
+    "subjective_focus",
+    "fatigue",
+)
 
 
 class ImprovementError(Exception):
@@ -90,6 +127,235 @@ def _today(value: str | date | None) -> date:
         return date.fromisoformat(str(value))
     except ValueError as exc:
         raise ImprovementError("today は YYYY-MM-DD で指定してください") from exc
+
+
+def _json_dict(value: str | None) -> dict:
+    if not value:
+        return {}
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _safe_mean(values: list[float]) -> float | None:
+    if not values:
+        return None
+    return round(sum(values) / len(values), 2)
+
+
+def _window_metrics(data_root: Path, start: date, end: date) -> dict:
+    """指定期間（両端含む）の実測値と交絡要因を読み取り専用で集計する。"""
+    start_s = start.isoformat()
+    end_s = end.isoformat()
+    metrics: dict[str, float | None] = {
+        "focus_minutes": None,
+        "interruptions_per_session": None,
+        "study_pages": None,
+        "plan_achievement_pct": None,
+        "plan_vs_actual_ratio": None,
+        "focus_completion_rate": None,
+        "subjective_focus": None,
+        "fatigue": None,
+    }
+    sample = {"focus_sessions": 0, "study_sessions": 0}
+    confounders: dict = {
+        "courses": [],
+        "avg_sleep_hours": None,
+        "avg_fatigue": None,
+        "high_fatigue_days": 0,
+        "focus_weekdays": [],
+        "study_weekdays": [],
+    }
+    warnings: list[str] = []
+
+    try:
+        focus = FocusStore(data_root / "focus.db", readonly=True)
+        sessions = [
+            item
+            for item in focus.list_sessions(since=start, limit=100000)
+            if start_s <= item.started_on <= end_s
+        ]
+    except (FocusError, sqlite3.Error, OSError):
+        sessions = []
+    ended = [item for item in sessions if item.status in ("completed", "abandoned")]
+    completed = [item for item in sessions if item.status == "completed"]
+    sample["focus_sessions"] = len(ended)
+    if ended:
+        interruptions = sum(int(item.interruption_count or 0) for item in ended)
+        metrics["interruptions_per_session"] = round(interruptions / len(ended), 2)
+        metrics["focus_completion_rate"] = round(len(completed) / len(ended), 2)
+    if completed:
+        metrics["focus_minutes"] = sum(int(item.actual_minutes or 0) for item in completed)
+    ratings = [float(item.rating) for item in completed if item.rating is not None]
+    if ratings:
+        metrics["subjective_focus"] = _safe_mean(ratings)
+    confounders["focus_weekdays"] = sorted(
+        {date.fromisoformat(item.started_on).isoweekday() for item in ended}
+    )
+    if len(ended) < MIN_EXPERIMENT_SAMPLES:
+        warnings.append("集中セッション数が少なく、傾向を判断できません")
+
+    try:
+        study = StudyStore(data_root / "study.db", readonly=True)
+        study_sessions = [
+            item
+            for item in study.list_sessions(since=start, limit=100000)
+            if start_s <= item.studied_on <= end_s
+        ]
+        tasks = [
+            item
+            for item in study.list_tasks(limit=100000)
+            if start_s <= (item.plan_date or item.due_on or "") <= end_s
+        ]
+    except (StudyError, sqlite3.Error, OSError):
+        study_sessions = []
+        tasks = []
+    sample["study_sessions"] = len(study_sessions)
+    if study_sessions:
+        metrics["study_pages"] = sum(
+            max(0, int(item.end_page or 0) - int(item.start_page or 0))
+            for item in study_sessions
+            if item.start_page is not None and item.end_page is not None
+        )
+        confounders["courses"] = sorted({item.course for item in study_sessions})
+        confounders["study_weekdays"] = sorted(
+            {date.fromisoformat(item.studied_on).isoweekday() for item in study_sessions}
+        )
+    if tasks:
+        active_tasks = [item for item in tasks if item.status != "cancelled"]
+        if active_tasks:
+            done = sum(1 for item in active_tasks if item.status == "done")
+            metrics["plan_achievement_pct"] = round(done / len(active_tasks) * 100, 1)
+            estimated = sum(int(item.estimated_minutes or 0) for item in active_tasks)
+            if estimated > 0:
+                actual = sum(int(item.minutes) for item in study_sessions)
+                if actual > 0:
+                    metrics["plan_vs_actual_ratio"] = round(actual / estimated, 2)
+    if len(study_sessions) < MIN_EXPERIMENT_SAMPLES:
+        warnings.append("学習セッション数が少なく、傾向を判断できません")
+
+    fitness_db = data_root / "fitness.db"
+    if fitness_db.exists():
+        try:
+            conn = sqlite3.connect(f"file:{fitness_db}?mode=ro", uri=True, timeout=5)
+            conn.row_factory = sqlite3.Row
+            try:
+                rows = conn.execute(
+                    "SELECT sleep_hours, fatigue FROM wellness_logs "
+                    "WHERE logged_on >= ? AND logged_on <= ?",
+                    (start_s, end_s),
+                ).fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            rows = []
+        sleeps = [float(row["sleep_hours"]) for row in rows if row["sleep_hours"] is not None]
+        fatigues = [float(row["fatigue"]) for row in rows if row["fatigue"] is not None]
+        if sleeps:
+            confounders["avg_sleep_hours"] = _safe_mean(sleeps)
+        if fatigues:
+            metrics["fatigue"] = _safe_mean(fatigues)
+            confounders["avg_fatigue"] = metrics["fatigue"]
+        confounders["high_fatigue_days"] = sum(1 for value in fatigues if value >= 7)
+
+    return {
+        "period": {"start": start_s, "end": end_s},
+        "metrics": metrics,
+        "sample": sample,
+        "confounders": confounders,
+        "warnings": warnings,
+    }
+
+
+def _compare_windows(
+    baseline: dict,
+    current: dict,
+    *,
+    target_metric: str,
+    expected_direction: str,
+    note: str | None = None,
+) -> dict:
+    base_metrics = baseline.get("metrics") or {}
+    cur_metrics = current.get("metrics") or {}
+    comparison: dict[str, dict] = {}
+    for metric in COMPARISON_METRICS:
+        base_value = base_metrics.get(metric)
+        cur_value = cur_metrics.get(metric)
+        if base_value is None or cur_value is None:
+            comparison[metric] = {
+                "baseline": base_value,
+                "current": cur_value,
+                "delta": None,
+                "status": "insufficient",
+            }
+            continue
+        delta = round(float(cur_value) - float(base_value), 2)
+        comparison[metric] = {
+            "baseline": base_value,
+            "current": cur_value,
+            "delta": delta,
+            "status": "ok",
+        }
+
+    base_sample = baseline.get("sample") or {}
+    cur_sample = current.get("sample") or {}
+    enough = all(
+        int(sample.get("focus_sessions") or 0) >= MIN_EXPERIMENT_SAMPLES
+        or int(sample.get("study_sessions") or 0) >= MIN_EXPERIMENT_SAMPLES
+        for sample in (base_sample, cur_sample)
+    )
+    effect = "unknown"
+    reason = "開始前または実施期間中のデータが不足しているため効果を判断できません"
+    if enough and target_metric in comparison and comparison[target_metric]["status"] == "ok":
+        delta = float(comparison[target_metric]["delta"])
+        base_value = float(comparison[target_metric]["baseline"])
+        if abs(delta) < 1e-9:
+            effect = "no_clear_change"
+            reason = "対象指標に明確な変化は見られませんでした"
+        elif expected_direction == "maintain":
+            tolerance = max(abs(base_value) * 0.1, 1e-9)
+            effect = "consistent_with_expectation" if abs(delta) <= tolerance else "not_consistent"
+            reason = "変化が基準値の±10%以内かどうかで判定しました"
+        elif expected_direction == "increase":
+            effect = "consistent_with_expectation" if delta > 0 else "not_consistent"
+            reason = "対象指標の増減が期待方向と一致するかで判定しました"
+        elif expected_direction == "decrease":
+            effect = "consistent_with_expectation" if delta < 0 else "not_consistent"
+            reason = "対象指標の増減が期待方向と一致するかで判定しました"
+    elif enough:
+        reason = "対象指標のデータが不足しているため効果を判断できません"
+
+    total_sessions = min(
+        int(base_sample.get("focus_sessions") or 0)
+        + int(base_sample.get("study_sessions") or 0),
+        int(cur_sample.get("focus_sessions") or 0) + int(cur_sample.get("study_sessions") or 0),
+    )
+    confidence = "low" if total_sessions < 7 else "medium"
+    return {
+        "target_metric": target_metric,
+        "expected_direction": expected_direction,
+        "effect": effect,
+        "effect_unknown": effect == "unknown",
+        "reason": reason,
+        "causality_claimed": False,
+        "confidence": confidence,
+        "sample": {"baseline": base_sample, "current": cur_sample},
+        "comparison": comparison,
+        "confounders": {
+            "baseline": baseline.get("confounders") or {},
+            "current": current.get("confounders") or {},
+            "user_note": note,
+            "automatic_factors": ["科目", "睡眠時間", "疲労度", "曜日", "ログ記録の有無"],
+        },
+        "limitations": [
+            "短期間の自然な記録の比較であり、因果関係を証明しません",
+            "睡眠・疲労・科目・生活イベントなど未記録の交絡要因があります",
+            "自己申告の主観的集中度を含みます",
+        ],
+        "warnings": list(baseline.get("warnings") or []) + list(current.get("warnings") or []),
+    }
 
 
 class ImprovementStore:
@@ -349,6 +615,233 @@ class ImprovementStore:
             proposal_id, ("COMPLETED",), "EVALUATED", timestamp_field="evaluated_at"
         )
 
+    def _experiment_from_row(self, row: sqlite3.Row) -> dict:
+        item = dict(row)
+        item["baseline"] = _json_dict(item.pop("baseline_json", None))
+        item["confounders"] = _json_dict(item.pop("confounders_json", None))
+        item["result"] = _json_dict(item.pop("result_json", None)) or None
+        return item
+
+    def start_experiment(
+        self,
+        proposal_id: str,
+        *,
+        duration_days: int | str = 14,
+        started_on: str | date | None = None,
+        variant_a: str | None = None,
+        variant_b: str | None = None,
+        confounders_note: str | None = None,
+    ) -> dict:
+        self._ensure_writable()
+        proposal_id = _required(proposal_id, "proposal_id", 100)
+        try:
+            duration = int(duration_days)
+        except (TypeError, ValueError) as exc:
+            raise ImprovementError("duration_days は整数で指定してください") from exc
+        if duration < 1 or duration > 90:
+            raise ImprovementError("duration_days は 1〜90 で指定してください")
+        proposal = self.get(proposal_id)
+        if proposal is None:
+            raise ImprovementError(f"提案が見つかりません: {proposal_id}")
+        if proposal["status"] != "ACCEPTED":
+            raise ImprovementError("採用済み（ACCEPTED）の提案のみ実験を開始できます")
+        start_date = _today(started_on)
+        ends_date = start_date + timedelta(days=duration - 1)
+        variant_a_value = _clean(variant_a) or "通常の進め方"
+        variant_b_value = _clean(variant_b) or _clean(proposal["proposed_change"])
+        if len(variant_a_value) > 300 or len(variant_b_value) > 300:
+            raise ImprovementError("比較条件は 300 文字以内にしてください")
+        note = _clean(confounders_note)
+        if len(note) > 1000:
+            raise ImprovementError("交絡要因メモは 1000 文字以内にしてください")
+        baseline_start = start_date - timedelta(days=duration)
+        baseline_end = start_date - timedelta(days=1)
+        baseline = _window_metrics(self.database.parent, baseline_start, baseline_end)
+        confounders = {
+            "user_note": note or None,
+            "automatic_factors": baseline.get("confounders") or {},
+        }
+        experiment_id = uuid.uuid4().hex[:12]
+        now = _now()
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT status FROM improvement_proposals WHERE proposal_id = ?",
+                (proposal_id,),
+            ).fetchone()
+            if row is None:
+                raise ImprovementError(f"提案が見つかりません: {proposal_id}")
+            if row["status"] != "ACCEPTED":
+                raise ImprovementError("採用済み（ACCEPTED）の提案のみ実験を開始できます")
+            running = conn.execute(
+                "SELECT experiment_id FROM improvement_experiments "
+                "WHERE proposal_id = ? AND status = 'RUNNING'",
+                (proposal_id,),
+            ).fetchone()
+            if running is not None:
+                raise ImprovementError("この提案には実行中の実験があります")
+            conn.execute(
+                """
+                INSERT INTO improvement_experiments (
+                    experiment_id, proposal_id, title, variant_a, variant_b,
+                    duration_days, started_on, ends_on, status, baseline_json,
+                    confounders_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'RUNNING', ?, ?, ?, ?)
+                """,
+                (
+                    experiment_id,
+                    proposal_id,
+                    proposal["title"],
+                    variant_a_value,
+                    variant_b_value,
+                    duration,
+                    start_date.isoformat(),
+                    ends_date.isoformat(),
+                    json.dumps(baseline, ensure_ascii=False),
+                    json.dumps(confounders, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE improvement_proposals SET status = 'ACTIVE', "
+                "activated_at = ?, updated_at = ? WHERE proposal_id = ?",
+                (now, now, proposal_id),
+            )
+        created = self.get_experiment(experiment_id)
+        assert created is not None
+        return created
+
+    def get_experiment(self, experiment_id: str) -> dict | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM improvement_experiments WHERE experiment_id = ?",
+                (experiment_id,),
+            ).fetchone()
+        return self._experiment_from_row(row) if row else None
+
+    def list_experiments(
+        self,
+        *,
+        status: str | None = None,
+        proposal_id: str | None = None,
+        limit: int = 100,
+    ) -> list[dict]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if status is not None:
+            if status not in EXPERIMENT_STATUSES:
+                raise ImprovementError(
+                    f"status は {', '.join(EXPERIMENT_STATUSES)} のいずれかです"
+                )
+            clauses.append("status = ?")
+            params.append(status)
+        if proposal_id:
+            clauses.append("proposal_id = ?")
+            params.append(proposal_id)
+        query = "SELECT * FROM improvement_experiments"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        params.append(int(limit))
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [self._experiment_from_row(row) for row in rows]
+
+    def finish_experiment(
+        self,
+        experiment_id: str,
+        *,
+        ended_on: str | date | None = None,
+        confounders_note: str | None = None,
+    ) -> dict:
+        self._ensure_writable()
+        experiment_id = _required(experiment_id, "experiment_id", 100)
+        experiment = self.get_experiment(experiment_id)
+        if experiment is None:
+            raise ImprovementError(f"実験が見つかりません: {experiment_id}")
+        if experiment["status"] != "RUNNING":
+            raise ImprovementError("実行中の実験のみ終了できます")
+        end_date = _today(ended_on)
+        start_date = date.fromisoformat(experiment["started_on"])
+        planned_end = date.fromisoformat(experiment["ends_on"])
+        if end_date < start_date:
+            raise ImprovementError("ended_on は開始日以降にしてください")
+        if end_date < planned_end:
+            raise ImprovementError(
+                f"実験期間が終了していません（終了予定日: {planned_end.isoformat()}）"
+            )
+        proposal = self.get(experiment["proposal_id"])
+        if proposal is None:
+            raise ImprovementError("対象の提案が見つかりません")
+        current = _window_metrics(self.database.parent, start_date, end_date)
+        note = _clean(confounders_note)
+        if len(note) > 1000:
+            raise ImprovementError("交絡要因メモは 1000 文字以内にしてください")
+        start_note = (experiment.get("confounders") or {}).get("user_note")
+        combined_note = note or start_note
+        result = _compare_windows(
+            experiment["baseline"],
+            current,
+            target_metric=proposal["target_metric"],
+            expected_direction=proposal["expected_direction"],
+            note=combined_note,
+        )
+        result["confounders"]["start_note"] = start_note
+        result["confounders"]["finish_note"] = note or None
+        result["period"] = {
+            "started_on": experiment["started_on"],
+            "planned_end_on": experiment["ends_on"],
+            "ended_on": end_date.isoformat(),
+            "duration_days": experiment["duration_days"],
+        }
+        now = _now()
+        with self._connection() as conn:
+            conn.execute(
+                "UPDATE improvement_experiments SET status = 'COMPLETED', "
+                "ended_on = ?, result_json = ?, updated_at = ? "
+                "WHERE experiment_id = ? AND status = 'RUNNING'",
+                (
+                    end_date.isoformat(),
+                    json.dumps(result, ensure_ascii=False),
+                    now,
+                    experiment_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE improvement_proposals SET status = 'COMPLETED', "
+                "completed_at = ?, updated_at = ? "
+                "WHERE proposal_id = ? AND status = 'ACTIVE'",
+                (now, now, proposal["proposal_id"]),
+            )
+        finished = self.get_experiment(experiment_id)
+        assert finished is not None
+        return finished
+
+    def evaluate_experiment(self, experiment_id: str) -> dict:
+        self._ensure_writable()
+        experiment_id = _required(experiment_id, "experiment_id", 100)
+        experiment = self.get_experiment(experiment_id)
+        if experiment is None:
+            raise ImprovementError(f"実験が見つかりません: {experiment_id}")
+        if experiment["status"] != "COMPLETED":
+            raise ImprovementError("終了済み（COMPLETED）の実験のみ評価できます")
+        now = _now()
+        with self._connection() as conn:
+            conn.execute(
+                "UPDATE improvement_experiments SET status = 'EVALUATED', "
+                "updated_at = ? WHERE experiment_id = ? AND status = 'COMPLETED'",
+                (now, experiment_id),
+            )
+            conn.execute(
+                "UPDATE improvement_proposals SET status = 'EVALUATED', "
+                "evaluated_at = ?, updated_at = ? "
+                "WHERE proposal_id = ? AND status = 'COMPLETED'",
+                (now, now, experiment["proposal_id"]),
+            )
+        evaluated = self.get_experiment(experiment_id)
+        assert evaluated is not None
+        return evaluated
+
 
 def _candidates(report: dict) -> list[dict]:
     candidates: list[dict] = []
@@ -477,3 +970,17 @@ def list_proposals(
     if not path.exists():
         return []
     return ImprovementStore(path, readonly=True).list_proposals(status=status)
+
+
+def list_experiments(
+    data_root: str | Path,
+    *,
+    status: str | None = None,
+    proposal_id: str | None = None,
+) -> list[dict]:
+    database = Path(data_root).expanduser() / "improvement.db"
+    if not database.exists():
+        return []
+    return ImprovementStore(database, readonly=True).list_experiments(
+        status=status, proposal_id=proposal_id
+    )
