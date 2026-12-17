@@ -525,13 +525,26 @@ _TASK_SELECT = """
 
 
 class CareerStore:
-    def __init__(self, database: str | Path):
+    def __init__(self, database: str | Path, *, readonly: bool = False):
         self.database = Path(database).expanduser()
+        self.readonly = readonly
+        if readonly:
+            if not self.database.exists():
+                raise CareerError(f"就活DBがありません: {self.database}")
+            return
         self.database.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
             self._migrate(conn)
 
     def _connect(self) -> sqlite3.Connection:
+        if self.readonly:
+            conn = sqlite3.connect(
+                f"{self.database.resolve().as_uri()}?mode=ro", uri=True, timeout=10
+            )
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA foreign_keys=ON")
+            return conn
         conn = sqlite3.connect(str(self.database), timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")

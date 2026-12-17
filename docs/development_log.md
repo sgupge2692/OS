@@ -1,6 +1,6 @@
 # RyotaOS 開発履歴
 
-最終更新: 2026-12-15
+最終更新: 2026-12-17
 
 この文書は、Issue ごとの変更・テスト・PR・マージ・運用影響を記録する。
 個人情報、絶対パス、実際の講義ファイル名は記載しない。
@@ -618,4 +618,13 @@
 - 安全: 既存の非空ワークスペースを拒否。commit/push/PR なし。loopback 起動のみ。外部 API なし。
 - 実機: `qwen2.5-coder:14b` で `code e2e --task "TODO管理Webアプリを作って" --workspace coding-e2e-todo` を実行し completed（agent 2 steps, fixes 0、backend/frontend/local smoke すべて OK）。
 - テスト: ruff 成功、pytest 512 passed（#158 追加後）。
+- PR: #162 / マージ: Squash `f4a6690`
+
+
+### #159 Personal Insights
+
+- 変更: `core/career.py`, `core/personal_insights.py`, `ryotaos/insights_cli.py`, `ryotaos/cli.py`, `tests/test_personal_insights.py`, `docs/personal_insights.md`, `README.md`
+- 内容: 学習・集中・筋トレ・就活の既存分析を横断する読み取り専用 Personal Insights を追加。`CareerStore` に readonly 接続を追加し、DB未作成時はファイルを作らず、記録なし・分析不可を明示。提案には実データの件数・数値を根拠として付与し、データ不足時は判断を保留する。
+- 安全: 外部 API・LLM・書き込み・通知送信なし。全DBを読み取り専用で開き、既存データを変更しない。既存 DB ハッシュ不変をテストで確認。
+- テスト: ruff 成功、pytest 520 passed（#159 追加後）。
 - PR: 作成予定

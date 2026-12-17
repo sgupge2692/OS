@@ -40,6 +40,7 @@ from core.gui_data import (
     study_page,
 )
 from core.notifications import NotificationEngine
+from core.personal_insights import generate_personal_insights
 from skills.registry import build_registry
 
 LOGGER = logging.getLogger("ryotaos.gui")
@@ -59,6 +60,7 @@ NAV = (
     ("/", "概要"),
     ("/control", "Agent"),
     ("/daily", "今日"),
+    ("/insights", "改善"),
     ("/notifications", "通知"),
     ("/assistant", "アシスタント"),
     ("/exam", "試験問題"),
@@ -1201,6 +1203,69 @@ def render_daily(settings: Settings) -> str:
     return _page("今日", "/daily", content)
 
 
+def render_insights(settings: Settings) -> str:
+    data = generate_personal_insights(settings.data_root)
+    period = data.get("period") or {}
+    domains = data.get("domains") or {}
+    ok_count = sum(1 for item in domains.values() if item.get("status") == "ok")
+    cards = [
+        _card("対象ドメイン", f"{ok_count}/{len(domains)}", "期間内記録あり"),
+        _card("改善提案", len(data.get("suggestions") or []), "実測値の根拠付き"),
+        _card("データ不足", len(data.get("data_gaps") or []), "推測で補完しない"),
+    ]
+    domain_rows = []
+    for name, item in domains.items():
+        status_label = {
+            "ok": "分析可能",
+            "insufficient": "記録不足",
+            "unavailable": "利用不可",
+        }.get(item.get("status"), str(item.get("status")))
+        evidence = " / ".join(str(line) for line in item.get("evidence") or [])
+        if not evidence:
+            evidence = " / ".join(str(line) for line in item.get("warnings") or [])
+        domain_rows.append([name, status_label, evidence or "-"])
+    suggestion_parts = []
+    for item in data.get("suggestions") or []:
+        evidence_html = "".join(
+            f"<li>{escape(str(line))}</li>" for line in item.get("evidence") or []
+        )
+        suggestion_parts.append(
+            f'<div class="section"><div class="split">'
+            f'<strong>{escape(str(item.get("title")))}</strong>'
+            f'{_badge(str(item.get("priority")), "info")}</div>'
+            f'<p class="muted">対象: {escape(", ".join(item.get("domains") or []))}</p>'
+            f'<ul class="recommend">{evidence_html}</ul>'
+            f'<p>{escape(str(item.get("action")))}</p></div>'
+        )
+    limitations = "".join(
+        f"<li>{escape(str(line))}</li>" for line in data.get("limitations") or []
+    )
+    suggestions_html = (
+        "".join(suggestion_parts)
+        if suggestion_parts
+        else '<div class="section"><p class="empty">提案はありません。</p></div>'
+    )
+    content = f"""
+<div class="dash-hero">
+  <div>
+    <p class="sub">学習・集中・筋トレ・就活の実測値を横断し、根拠のある改善提案だけを表示します。</p>
+    <div class="metric-inline">
+      <span>期間 <strong>{escape(str(period.get("start")))} 〜 {escape(str(period.get("end")))}</strong></span>
+      <span>読み取り専用・外部送信なし</span>
+    </div>
+  </div>
+</div>
+<div class="grid">{''.join(cards)}</div>
+<h2>ドメイン別の実測値</h2>
+<div class="section">{_table(["ドメイン", "状態", "根拠"], domain_rows)}</div>
+<h2>改善提案</h2>
+{suggestions_html}
+<h2>分析の制約</h2>
+<div class="section"><ul class="recommend">{limitations}</ul></div>
+"""
+    return _page("改善", "/insights", content)
+
+
 def render_notifications(settings: Settings) -> str:
     data = NotificationEngine(settings).build()
     counts = data.get("counts") or {}
@@ -1920,6 +1985,8 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str | bytes]:
         return 200, "text/html; charset=utf-8", render_control(settings)
     if path == "/daily":
         return 200, "text/html; charset=utf-8", render_daily(settings)
+    if path == "/insights":
+        return 200, "text/html; charset=utf-8", render_insights(settings)
     if path == "/notifications":
         return 200, "text/html; charset=utf-8", render_notifications(settings)
     if path == "/assistant":

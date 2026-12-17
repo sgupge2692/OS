@@ -314,6 +314,19 @@ python3 -m ryotaos agent ask "今日のまとめ"
 - GUI の `/daily` と、Main Agent の `今日のまとめ` から同じサマリを利用できる
 - Skill Registry では `daily.summary` として利用できる
 
+### Personal Insights (CLI)
+学習・集中・筋トレ・就活の既存データを横断し、実測値だけを根拠に改善提案を表示する読み取り専用分析。
+```bash
+python3 -m ryotaos insights
+python3 -m ryotaos insights --days 30 --today 2026-12-17
+python3 -m ryotaos insights --json
+```
+- DB が無い場合は作成せず、`unavailable` / `insufficient` としてデータ不足を明示する
+- すべての提案に実データの件数・数値を根拠として付ける。因果関係や心理状態は推定しない
+- 既存 DB は読み取り専用で開き、書き込み・更新・通知送信は行わない
+- GUI の `/insights` から同じ分析結果を閲覧できる
+- 詳細は `docs/personal_insights.md`
+
 ### Smart Notifications (CLI / GUI / Agent)
 学習・就活の期限、試験、面接を横断し、重大度付きの通知候補を読み取り専用で表示する。外部通知・メール送信・既読保存は行わない。
 ```bash
