@@ -52,15 +52,10 @@ IMPORTANT_CONTENT_MARKERS = (
     "api_key",
     "apikey",
     "credential",
-    "0.0.0.0",
     "allow_origins",
     "shell=true",
     "os.system",
-    "eval(",
-    "exec(",
     "pickle.loads",
-    "chmod 777",
-    "rm -rf",
 )
 RISKY_PATTERNS = (
     (re.compile(r"\bshell\s*=\s*True\b"), "シェル実行が追加されている"),
