@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-17  
-基準コミット: `58a8c39`（#141 macOS 制限調査後、#142 iPhone PWA ブランチ作業時）
+基準コミット: `8de9d7a`（#142 iPhone PWA 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,9 +16,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR はマージ済み（`58a8c39`） |
-| 未マージ PR | #142 iPhone PWA を実装中 |
-| テスト | `pytest` 482 passed（#142 追加後） |
+| main | クリーン。最新の機能 PR はマージ済み（`8de9d7a`） |
+| 未マージ PR | 調査時点でなし |
+| テスト | `pytest` 482 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
