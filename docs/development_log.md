@@ -514,4 +514,13 @@
 - E2E: `data/workspace/webapp-e2e` で生成 → backend pytest 3 passed → npm test 3 passed → npm run build 成功 → FastAPI 起動・`/healthz`・SQLite CRUD → Docker Compose 起動・frontend 200 を確認。自動スクリプトは `--skip-docker` でも成功。
 - 安全: 上書きは `--force` なしで拒否、`../` 等のワークスペース外指定を拒否、外部公開なし。
 - テスト: ruff 成功、pytest 433 passed（テンプレート検証 1 件追加）。
+- PR: #133 / マージ: Squash `97df857`
+
+### #120 Multi-Agent Review（Phase 2）
+
+- 変更: `agents/multi_agent_review.py`, `ryotaos/review_cli.py`, `ryotaos/cli.py`, `tests/test_multi_agent_review.py`, `docs/multi_agent_review.md`, `docs/multi_agent_company.md`, `README.md`
+- 機能: 既存 8 役職レジストリを再利用し、unified diff とテストログから役職別レビュー（評価・根拠・懸念・代替案・推奨判断）を生成。通常は PM / CTO / Engineer / QA、重要変更は Security / DevOps を追加。`review --diff --test-log [--important] [--json]`。
+- 判定: 危険パターン・秘密情報・削除・認証関連は `needs_user_approval`、テスト失敗・テスト結果未提供は `request_changes`。各役職の `opinion` は既存 `OPINION_SCHEMA` で検証。
+- 安全: 読み取り専用・LLM/外部 API/DB 書き込みなし。決定論的ルールのみ。
+- テスト: ruff 成功、pytest 449 passed（Multi-Agent Review 16 件）。
 - PR: 作成予定

@@ -60,6 +60,7 @@ from ryotaos.knowledge_cli import add_knowledge_parser, run_knowledge
 from ryotaos.llm_cli import add_llm_parser, run_llm
 from ryotaos.notify_cli import add_notify_parser, run_notify
 from ryotaos.planning_cli import add_planning_parser, run_planning
+from ryotaos.review_cli import add_review_parser, run_review
 from ryotaos.study_cli import add_study_parser, run_study
 from services.lecture_pipeline import (
     PipelineError,
@@ -129,6 +130,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_notify_parser(sub)
     add_knowledge_parser(sub)
     add_coding_parser(sub)
+    add_review_parser(sub)
     add_llm_parser(sub)
     add_gui_parser(sub)
 
@@ -371,6 +373,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_knowledge(args, settings)
         if args.command == "code":
             return run_coding(args, settings)
+        if args.command == "review":
+            return run_review(args, settings)
         if args.command == "llm":
             return run_llm(args, settings)
         if args.command == "gui":
