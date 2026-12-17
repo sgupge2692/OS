@@ -53,5 +53,6 @@ python3 -m ryotaos gui --enable-focus-write
 ## 5. 制限
 
 - 一時停止・再開は GUI/CLI から行う手動操作で、OS のスリープやアプリ切り替えを自動検知しない
+- Phase 2 の Adaptive Focus は `/focus` に分析と提案理由を表示し、適用は `/write/focus` の `focus.adaptive.apply` 承認フロー経由（`docs/focus_adaptive.md`）
 - 複数端末・PWA 対応は別 Issue（Phase 5）
 - 実書き込みの有効化前にバックアップを取得する場合は `data/focus.db` を手動コピーする

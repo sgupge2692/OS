@@ -162,6 +162,9 @@ def test_focus_page_shows_active_goal_analytics_and_history(tmp_path):
         status, _, body = request(gui, "GET", "/focus")
         assert status == 200
         assert "Focus Analytics" in body
+        assert "Adaptive Focus" in body
+        assert "時間帯別" in body
+        assert "提案は要承認" in body
         assert "OS" in body
         assert "DB" in body
         assert "一時停止中" in body or "集中中" in body

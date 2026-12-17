@@ -257,3 +257,168 @@ def test_focus_cli_validation_errors(tmp_path, capsys):
 
     assert main(["focus", "analyze", "--days", "0"], settings=cfg) == 2
     assert "1〜366" in capsys.readouterr().err
+
+
+def test_focus_adaptive_cli_requires_confirmation(tmp_path, capsys):
+    cfg = settings(tmp_path)
+    assert (
+        main(
+            [
+                "focus",
+                "app",
+                "switch",
+                "--from-app",
+                "VS Code",
+                "--to-app",
+                "YouTube",
+            ],
+            settings=cfg,
+        )
+        == 2
+    )
+    assert "同意" in capsys.readouterr().err
+
+    assert main(["focus", "consent", "enable", "--confirm"], settings=cfg) == 0
+    capsys.readouterr()
+    assert main(["focus", "goal", "set", "--daily-minutes", "60"], settings=cfg) == 0
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "focus",
+                "app",
+                "log",
+                "YouTube",
+                "--minutes",
+                "40",
+                "--date",
+                "2026-12-16",
+                "--category",
+                "entertainment",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "focus",
+                "session",
+                "start",
+                "--topic",
+                "OS",
+                "--goal-minutes",
+                "50",
+                "--date",
+                "2026-12-16",
+                "--started-at",
+                "2026-12-16T09:00:00+09:00",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "focus",
+                "app",
+                "switch",
+                "--from-app",
+                "VS Code",
+                "--to-app",
+                "YouTube",
+                "--occurred-at",
+                "2026-12-16T09:20:00+09:00",
+                "--json",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["to_app"] == "YouTube"
+    assert main(["focus", "session", "pause"], settings=cfg) == 0
+    capsys.readouterr()
+    assert main(["focus", "session", "resume"], settings=cfg) == 0
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "focus",
+                "session",
+                "end",
+                "--ended-at",
+                "2026-12-16T09:50:00+09:00",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "focus",
+                "adaptive",
+                "show",
+                "--today",
+                "2026-12-16",
+                "--json",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    adaptive = json.loads(capsys.readouterr().out)
+    assert adaptive["observations"]["app_switches"]["count"] == 1
+    assert adaptive["automatic_changes"] is False
+    assert adaptive["enforce_app_blocking"] is False
+    assert adaptive["suggestions"]
+
+    assert (
+        main(
+            [
+                "focus",
+                "adaptive",
+                "apply",
+                "--suggestion-id",
+                "break_45_10",
+                "--today",
+                "2026-12-16",
+            ],
+            settings=cfg,
+        )
+        == 2
+    )
+    assert "確認" in capsys.readouterr().err
+
+    assert (
+        main(
+            [
+                "focus",
+                "adaptive",
+                "apply",
+                "--suggestion-id",
+                "break_45_10",
+                "--today",
+                "2026-12-16",
+                "--confirm",
+                "--json",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    applied = json.loads(capsys.readouterr().out)
+    assert applied["auto_applied"] is False
+    assert applied["settings"]["session_minutes"] == 45
+    assert applied["settings"]["break_minutes"] == 10
+
+    assert main(["focus", "adaptive", "show", "--today", "2026-12-16"], settings=cfg) == 0
+    output = capsys.readouterr().out
+    assert "時間帯別" in output
+    assert "すべてユーザー承認が必要" in output

@@ -540,4 +540,12 @@
 - 安全: 既定は読み取り専用。`--enable-focus-write` は loopback 限定で `focus.*` のみ実際に `focus.db` へ反映し、他操作は拒否。`--enable-dry-run` は従来どおり全操作 Dry-run。`/focus` は `mode=ro` で DB 非作成・無変更。
 - データ: Focus DB をスキーマ v2 に更新。`focus_breaks` と `paused_at` で一時停止区間を管理し、休憩を除いた実集中時間を計算。目標に科目・既定セッション時間を追加。
 - テスト: ruff 成功、pytest（新規テスト含む）成功。承認フロー経由の Focus 実書き込み、非 Focus 操作拒否、Dry-run 維持、休憩除外、読み取り専用 DB 不変を確認。
+- PR: #143 / マージ: Squash `cf01fa4`
+
+### #139 Adaptive Focus（Phase 2）
+
+- 変更: `core/focus.py`, `ryotaos/focus_cli.py`, `core/gui_data.py`, `services/gui_server.py`, `services/gui_write_server.py`, `services/approval_flow.py`, `core/gui_write.py`, `docs/focus_adaptive.md`, `docs/focus_gui.md`, `README.md`, tests
+- 機能: Focus DB スキーマ v3（`focus_app_switches`, `focus_settings`）。同意後のアプリ切り替え記録、時間帯別（Asia/Tokyo）分析、休憩からの復帰時間、期間/週次の目標達成率を追加。`focus adaptive show` と `focus adaptive apply --confirm`、GUI の分析表示と承認フロー適用。
+- 安全: 提案は理由・根拠・`requires_user_approval: true` を返し、自動変更しない。`apply` は `--confirm` 必須、GUI は `focus.adaptive.apply` のプレビュー→承認→実行で loopback の `--enable-focus-write` のみ。娯楽アプリ警告はローカル設定の表示フラグで、アプリ強制終了・制限・OS 設定変更は行わない。既存 DB は追加テーブルのみで v3 移行。
+- テスト: ruff 成功、pytest 成功。同意なし拒否、切り替え/復帰/時間帯/目標達成分析、提案の根拠と未適用、確認なし拒否、適用後の設定保持、v2→v3 移行、CLI/GUI 承認フローを確認。
 - PR: 作成予定

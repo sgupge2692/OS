@@ -483,6 +483,10 @@ def test_focus_write_mode_executes_session_lifecycle_via_approval_flow(settings)
         assert session.status == "completed"
         assert session.actual_minutes == 30
         assert store.active_session() is None
+        suggestion_id = store.adaptive_suggest(days=7)["suggestions"][0]["id"]
+        adaptive_result = propose("adaptive_apply", suggestion_id=suggestion_id)
+        assert adaptive_result["status"] == "SUCCEEDED"
+        assert store.get_settings()["suggestion_id"] == suggestion_id
         assert flow.audit()["chain_valid"] is True
     finally:
         gui.shutdown()

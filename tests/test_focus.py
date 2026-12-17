@@ -347,3 +347,155 @@ def test_suggestions_are_soft_focus_and_rules_based(store):
     assert "娯楽系アプリ" in joined
     assert "振り返り評価" in joined
     assert result["soft_focus"]["enforce_app_blocking"] is False
+
+
+def test_app_switch_analysis_and_break_return_require_consent(store):
+    with pytest.raises(FocusError):
+        store.record_app_switch("VS Code", "YouTube")
+    store.set_consent(True, confirmed=True)
+    store.set_goal(daily_minutes=30, weekly_minutes=300)
+    session = store.start_session(
+        "OS", 50, started_on="2026-12-16", started_at="2026-12-16T00:00:00+00:00"
+    )
+    store.pause_session(paused_at="2026-12-16T00:20:00+00:00")
+    store.resume_session(resumed_at="2026-12-16T00:30:00+00:00")
+    store.add_interruption("通知", occurred_at="2026-12-16T00:35:00+00:00")
+    store.record_app_switch(
+        "VS Code",
+        "YouTube",
+        session_id=session.id,
+        occurred_at="2026-12-16T00:40:00+00:00",
+    )
+    store.end_session(ended_at="2026-12-16T00:50:00+00:00")
+    assert store.get_session(session.id).actual_minutes == 40
+
+    switches = store.list_app_switches(since="2026-12-16", until="2026-12-16")
+    assert [(item.from_app, item.to_app) for item in switches] == [
+        ("VS Code", "YouTube")
+    ]
+    with pytest.raises(FocusError):
+        store.record_app_switch(" ", "YouTube")
+    with pytest.raises(FocusError):
+        store.record_app_switch("A", "B", session_id="missing")
+
+    analysis = store.analyze(days=7, today="2026-12-16")
+    assert analysis["app_switches"]["count"] == 1
+    assert analysis["app_switches"]["by_pair"] == [
+        {"from_app": "VS Code", "to_app": "YouTube", "count": 1}
+    ]
+    assert analysis["break_return"] == {
+        "count": 1,
+        "avg_minutes": 10.0,
+        "median_minutes": 10,
+        "min_minutes": 10,
+        "max_minutes": 10,
+    }
+    morning = next(item for item in analysis["time_of_day"] if item["window"] == "morning")
+    assert morning["sessions"] == 1
+    assert morning["focus_minutes"] == 40
+    assert morning["interruptions"] == 1
+    assert analysis["goal_progress"]["days_met"] == 1
+    assert analysis["goal_progress"]["weekly_achievement"] == 0.13
+
+
+def test_adaptive_suggestions_require_confirmation_and_never_auto_apply(store):
+    empty = store.adaptive_suggest(today="2026-12-16")
+    assert [item["id"] for item in empty["suggestions"]] == ["start_small"]
+    assert empty["automatic_changes"] is False
+    assert empty["enforce_app_blocking"] is False
+    assert empty["settings"]["session_minutes"] == 45
+    assert empty["suggestions"][0]["requires_user_approval"] is True
+
+    store.set_goal(daily_minutes=60, weekly_minutes=300)
+    store.set_consent(True, confirmed=True)
+    store.record_app_usage(
+        "YouTube", 40, used_on="2026-12-16", category="entertainment"
+    )
+    session = store.start_session(
+        "OS", 50, started_on="2026-12-16", started_at="2026-12-16T00:00:00+00:00"
+    )
+    store.add_interruption("通知", occurred_at="2026-12-16T00:10:00+00:00")
+    store.add_interruption("通知", occurred_at="2026-12-16T00:20:00+00:00")
+    store.end_session(
+        abandon=True, actual_minutes=20, ended_at="2026-12-16T00:30:00+00:00"
+    )
+    assert store.get_settings()["suggestion_id"] is None
+
+    adaptive = store.adaptive_suggest(days=7, today="2026-12-16")
+    by_id = {item["id"]: item for item in adaptive["suggestions"]}
+    assert {"break_45_10", "task_split", "sns_warning", "start_time"} <= set(by_id)
+    for item in adaptive["suggestions"]:
+        assert item["reason"]
+        assert item["requires_user_approval"] is True
+        assert item["evidence"]
+    assert adaptive["settings"]["suggestion_id"] is None
+    assert adaptive["enforce_app_blocking"] is False
+
+    with pytest.raises(FocusError):
+        store.apply_adaptive_suggestion("break_45_10", today="2026-12-16")
+    with pytest.raises(FocusError):
+        store.apply_adaptive_suggestion(
+            "missing", today="2026-12-16", confirmed=True
+        )
+    assert store.get_settings()["session_minutes"] == 45
+
+    applied = store.apply_adaptive_suggestion(
+        "break_45_10", today="2026-12-16", confirmed=True
+    )
+    assert applied["applied"] == "break_45_10"
+    assert applied["auto_applied"] is False
+    assert applied["settings"]["session_minutes"] == 45
+    assert applied["settings"]["break_minutes"] == 10
+    assert applied["settings"]["suggestion_id"] == "break_45_10"
+
+    applied_warning = store.apply_adaptive_suggestion(
+        "sns_warning", today="2026-12-16", confirmed=True
+    )
+    assert applied_warning["settings"]["app_warning_enabled"] is True
+    assert applied_warning["settings"]["session_minutes"] == 45
+    assert applied_warning["enforce_app_blocking"] is False
+    assert store.get_settings()["app_warning_enabled"] is True
+    assert session.id
+
+
+def test_focus_v2_database_migrates_to_v3(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "focus.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "\n".join(
+            [
+                "CREATE TABLE focus_consent (id INTEGER PRIMARY KEY CHECK (id = 1),"
+                " enabled INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);",
+                "CREATE TABLE focus_goals (id TEXT PRIMARY KEY, daily_minutes INTEGER NOT NULL,"
+                " weekly_minutes INTEGER, description TEXT, created_at TEXT NOT NULL,"
+                " subject TEXT, default_session_minutes INTEGER NOT NULL DEFAULT 45);",
+                "CREATE TABLE focus_sessions (id TEXT PRIMARY KEY, topic TEXT NOT NULL,"
+                " started_on TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT,"
+                " planned_minutes INTEGER NOT NULL, actual_minutes INTEGER, status TEXT NOT NULL,"
+                " reflection TEXT, rating INTEGER, created_at TEXT NOT NULL,"
+                " updated_at TEXT NOT NULL, paused_at TEXT);",
+                "CREATE TABLE focus_interruptions (id TEXT PRIMARY KEY,"
+                " session_id TEXT NOT NULL REFERENCES focus_sessions(id),"
+                " occurred_at TEXT NOT NULL, reason TEXT NOT NULL,"
+                " category TEXT NOT NULL, created_at TEXT NOT NULL);",
+                "CREATE TABLE focus_app_usage (id TEXT PRIMARY KEY, app_name TEXT NOT NULL,"
+                " minutes INTEGER NOT NULL, used_on TEXT NOT NULL, category TEXT NOT NULL,"
+                " note TEXT, created_at TEXT NOT NULL);",
+                "CREATE TABLE focus_breaks (id TEXT PRIMARY KEY,"
+                " session_id TEXT NOT NULL REFERENCES focus_sessions(id),"
+                " started_at TEXT NOT NULL, ended_at TEXT, created_at TEXT NOT NULL);",
+                "PRAGMA user_version = 2;",
+            ]
+        )
+    )
+    conn.commit()
+    conn.close()
+
+    store = FocusStore(path)
+    assert store.get_settings()["session_minutes"] == 45
+    assert store.list_app_switches() == []
+    with sqlite3.connect(path) as check:
+        version = check.execute("PRAGMA user_version").fetchone()[0]
+    assert version == 3

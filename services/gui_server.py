@@ -1613,6 +1613,38 @@ def render_focus(settings: Settings) -> str:
         f"<li>{escape(str(item))}</li>"
         for item in suggestion_data.get("suggestions") or []
     )
+    adaptive = data.get("adaptive") or {}
+    observations = adaptive.get("observations") or {}
+    time_rows = [
+        [
+            item.get("label"),
+            item.get("sessions"),
+            _format_minutes(item.get("focus_minutes")),
+            item.get("avg_session_minutes"),
+            item.get("interruptions"),
+        ]
+        for item in observations.get("time_of_day") or []
+    ]
+    switch_rows = [
+        [item.get("from_app"), item.get("to_app"), item.get("count")]
+        for item in (observations.get("app_switches") or {}).get("by_pair") or []
+    ]
+    return_data = observations.get("break_return") or {}
+    adaptive_cards = "".join(
+        f"<div class=\"section\"><p><strong>{escape(str(item.get('title')))}</strong>"
+        f" <span class=\"muted\">（{escape(str(item.get('id')))} / 要承認）</span></p>"
+        f"<p>{escape(str(item.get('reason')))}</p>"
+        f"<p class=\"muted\">提案設定: {escape(str(item.get('proposed_settings')))}"
+        " / 自動変更なし</p></div>"
+        for item in adaptive.get("suggestions") or []
+    )
+    adaptive_metrics = (
+        f"<p>アプリ切り替え {escape(str((observations.get('app_switches') or {}).get('count', 0)))} 回 / "
+        f"休憩復帰 {escape(str(return_data.get('count', 0)))} 回"
+        f"（平均 {escape(str(return_data.get('avg_minutes')))} 分、"
+        f"中央値 {escape(str(return_data.get('median_minutes')))} 分） / "
+        f"目標達成 {escape(str((observations.get('goal_progress') or {}).get('days_met', 0)))} 日</p>"
+    )
     metrics = (
         f"<p>セッション {analysis.get('sessions', 0)} / 集中 "
         f"{_format_minutes(analysis.get('focus_minutes'))} / 平均 "
@@ -1644,6 +1676,18 @@ def render_focus(settings: Settings) -> str:
   <h3>改善提案（Soft Focus）</h3>
   <ul class="recommend">{suggestion_items or '<li>提案はありません</li>'}</ul>
   <p class="muted">Soft Focus は記録・分析・提案のみで、アプリを強制制限しません。</p>
+</div>
+<h2>Adaptive Focus（7日・提案は要承認）</h2>
+<div class="section">
+  {adaptive_metrics}
+  <h3>時間帯別</h3>
+  {_table(["時間帯", "セッション", "集中時間", "平均(分)", "中断"], time_rows)}
+  <h3>アプリ切り替え（上位）</h3>
+  {_table(["切り替え前", "切り替え後", "回数"], switch_rows)}
+  <h3>Adaptive 提案</h3>
+  {adaptive_cards or '<p class="empty">提案はありません</p>'}
+  <p class="muted">{escape(str(adaptive.get('disclaimer', '')))}</p>
+  <p class="muted">設定変更は <a href="/write/focus">Focus 操作</a> からプレビュー→承認→実行します。</p>
 </div>
 <h2>セッション履歴</h2>
 <div class="section">

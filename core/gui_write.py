@@ -140,7 +140,14 @@ STORE_TABLES: dict[str, tuple[str, ...]] = {
     "fitness": ("workout_sets", "body_metrics", "wellness_logs"),
     "career": ("career_tasks",),
     "knowledge": ("knowledge_sources", "knowledge_tags"),
-    "focus": ("focus_goals", "focus_sessions", "focus_interruptions", "focus_breaks"),
+    "focus": (
+        "focus_goals",
+        "focus_sessions",
+        "focus_interruptions",
+        "focus_breaks",
+        "focus_app_switches",
+        "focus_settings",
+    ),
 }
 
 
@@ -310,6 +317,17 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
         },
         store="focus",
         core_method="FocusStore.end_session",
+    ),
+    "focus.adaptive.apply": OperationSpec(
+        kind="focus.adaptive.apply",
+        risk="low",
+        fields={
+            "suggestion_id": FieldSpec("str", required=True, max_length=64),
+            "days": FieldSpec("int", minimum=1, maximum=366),
+            "today": FieldSpec("str", max_length=10),
+        },
+        store="focus",
+        core_method="FocusStore.apply_adaptive_suggestion",
     ),
 }
 
