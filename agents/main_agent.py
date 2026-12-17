@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -818,6 +819,7 @@ class MainAgent:
         readonly_only: bool = False,
         log_execution: bool = False,
     ) -> AgentResult:
+        started = time.perf_counter()
         plan = self.route(text, today=today, overrides=overrides)
         result = self._handle_plan(
             plan,
@@ -840,6 +842,8 @@ class MainAgent:
                     errors=result.errors,
                     trace_id=str(output.get("trace_id", "")),
                     spec=spec,
+                    agent="main_agent",
+                    duration_ms=int((time.perf_counter() - started) * 1000),
                 )
             except OSError:
                 LOGGER.exception("Main Agent の実行ログを書き込めませんでした")

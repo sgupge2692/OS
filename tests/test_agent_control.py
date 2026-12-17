@@ -33,6 +33,7 @@ def test_control_center_empty_does_not_create_databases(tmp_path):
     assert [agent["name"] for agent in data["agents"]] == [
         "Main Agent",
         "Coding Agent",
+        "Local Coding Agent",
         "Downloads Watcher",
     ]
 
@@ -104,3 +105,162 @@ def test_control_center_reads_jobs_and_approvals(tmp_path):
     assert data["approvals"]["available"] is True
     assert data["approvals"]["pending"][0]["id"] == pending.id
     assert data["approvals"]["dry_run"] is True
+
+
+def test_control_center_agent_skill_tool_and_model_analytics(tmp_path):
+    cfg = settings(tmp_path)
+    log_dir = cfg.log_file.parent
+    log_dir.mkdir(parents=True)
+    main_entries = [
+        {
+            "timestamp": "2026-12-16T00:00:00+00:00",
+            "agent": "main_agent",
+            "intent": "daily.summary",
+            "skill": "personal.daily",
+            "read_only": True,
+            "status": "ok",
+            "message": "ok",
+            "errors": [],
+            "duration_ms": 100,
+        },
+        {
+            "timestamp": "2026-12-16T00:05:00+00:00",
+            "agent": "main_agent",
+            "intent": "study.log",
+            "skill": "university.study",
+            "read_only": False,
+            "status": "error",
+            "message": "失敗",
+            "errors": ["Ollama timeout"],
+            "duration_ms": 300,
+        },
+        {
+            "timestamp": "2026-12-16T00:06:00+00:00",
+            "agent": "main_agent",
+            "intent": "study.log",
+            "skill": "university.study",
+            "read_only": False,
+            "status": "needs_confirmation",
+            "message": "確認待ち",
+            "errors": [],
+            "duration_ms": 50,
+        },
+    ]
+    (log_dir / "agent_executions.jsonl").write_text(
+        "\n".join(json.dumps(entry, ensure_ascii=False) for entry in main_entries) + "\n",
+        encoding="utf-8",
+    )
+    coding_entries = [
+        {
+            "timestamp": "2026-12-16T01:00:00+00:00",
+            "status": "completed",
+            "summary": "実装完了",
+            "model": "qwen2.5-coder:14b",
+            "duration_ms": 1000,
+            "errors": [],
+            "tool_calls": [
+                {"tool": "write_file", "ok": True, "duration_ms": 100},
+                {"tool": "run_tests", "ok": True, "duration_ms": 200},
+            ],
+        },
+        {
+            "timestamp": "2026-12-16T01:05:00+00:00",
+            "status": "incomplete",
+            "summary": "テスト失敗",
+            "model": "qwen2.5-coder:14b",
+            "duration_ms": 500,
+            "errors": ["tests failed: assert 1 == 2"],
+            "tool_calls": [
+                {"tool": "run_tests", "ok": False, "duration_ms": 300},
+            ],
+        },
+        {
+            "timestamp": "2026-12-16T01:10:00+00:00",
+            "status": "error",
+            "summary": "権限エラー",
+            "model": "llama3.2:3b",
+            "duration_ms": 200,
+            "errors": ["permission denied"],
+            "tool_calls": [
+                {"tool": "edit_file", "ok": False, "duration_ms": 50},
+            ],
+        },
+    ]
+    coding_dir = cfg.data_root / "logs"
+    coding_dir.mkdir(parents=True)
+    (coding_dir / "coding_agent.jsonl").write_text(
+        "\n".join(json.dumps(entry, ensure_ascii=False) for entry in coding_entries) + "\n",
+        encoding="utf-8",
+    )
+
+    data = control_center(cfg, now=datetime(2026, 12, 16, 1, 15, tzinfo=UTC))
+
+    agents = {item["agent"]: item for item in data["agent_analytics"]}
+    assert agents["main_agent"]["runs"] == 3
+    assert agents["main_agent"]["successes"] == 1
+    assert agents["main_agent"]["errors"] == 1
+    assert agents["main_agent"]["avg_ms"] == 150
+    assert agents["Local Coding Agent"]["runs"] == 3
+    assert agents["Local Coding Agent"]["successes"] == 1
+    assert agents["Local Coding Agent"]["errors"] == 2
+    assert agents["Local Coding Agent"]["p95_ms"] == 1000
+
+    skills = {item["skill"]: item for item in data["skill_history"]}
+    assert skills["university.study"]["calls"] == 2
+    assert skills["university.study"]["errors"] == 1
+    assert skills["local_coding_agent"]["calls"] == 3
+
+    categories = {item["category"]: item for item in data["error_categories"]}
+    assert categories["timeout"]["count"] == 1
+    assert categories["llm"]["count"] == 1
+    assert categories["permission"]["count"] == 1
+    assert categories["test_failure"]["count"] == 1
+
+    assert data["tool_calling"]["total"] == 4
+    assert data["tool_calling"]["ok"] == 2
+    assert data["tool_calling"]["failed"] == 2
+    assert data["tool_calling"]["success_rate"] == 0.5
+    tools = {item["tool"]: item for item in data["tool_calling"]["by_tool"]}
+    assert tools["run_tests"]["calls"] == 2
+    assert tools["run_tests"]["failed"] == 1
+    assert tools["write_file"]["success_rate"] == 1.0
+
+    models = {item["model"]: item for item in data["model_usage"]}
+    assert models["qwen2.5-coder:14b"]["runs"] == 2
+    assert models["qwen2.5-coder:14b"]["errors"] == 1
+    assert models["llama3.2:3b"]["runs"] == 1
+
+    assert data["coding_history"][0]["agent"] == "Local Coding Agent"
+    assert data["coding_history"][0]["message"] == "権限エラー"
+    assert any(item["source"] == "coding" for item in data["errors"])
+    assert data["agents"][2]["name"] == "Local Coding Agent"
+    assert data["agents"][2]["state"] == "要確認"
+
+
+def test_agent_control_cli_json(tmp_path, capsys):
+    from ryotaos.cli import main
+
+    cfg = settings(tmp_path)
+    log_dir = cfg.log_file.parent
+    log_dir.mkdir(parents=True)
+    (log_dir / "agent_executions.jsonl").write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-12-16T00:00:00+00:00",
+                "agent": "main_agent",
+                "skill": "personal.daily",
+                "status": "ok",
+                "message": "ok",
+                "duration_ms": 12,
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    assert main(["agent", "control", "--json"], settings=cfg) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["agent_analytics"][0]["agent"] == "main_agent"
+    assert data["tool_calling"]["total"] == 0
+    assert not (cfg.data_root / "gui_operations.db").exists()

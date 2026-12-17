@@ -1453,12 +1453,21 @@ def render_control(settings: Settings) -> str:
     data = control_center(settings)
     approvals = data.get("approvals") or {}
     jobs = data.get("jobs") or {}
+    tools = data.get("tool_calling") or {}
+    models = data.get("model_usage") or []
     agent_tones = {"要確認": "danger", "最近実行": "ok", "実行中": "ok", "待機中": ""}
+    tool_rate = tools.get("success_rate")
     cards = [
         _card("承認待ち", _num(len(approvals.get("pending") or [])), "Approval Center / dry-run"),
         _card("実行中ジョブ", _num(jobs.get("active")), "講義パイプライン"),
         _card("要対応", _num(jobs.get("attention")), "FAILED / NEEDS_REVIEW"),
         _card("エラー", _num(len(data.get("errors") or [])), "Agent / Job / Approval"),
+        _card(
+            "Tool Calling 成功率",
+            f"{tool_rate:.1%}" if tool_rate is not None else "-",
+            f"{tools.get('ok', 0)}/{tools.get('total', 0)} 回",
+        ),
+        _card("使用モデル", _num(len(models)), "ローカル Ollama 実行ログ"),
     ]
     agent_rows = [
         [
@@ -1499,9 +1508,78 @@ def render_control(settings: Settings) -> str:
             item.get("skill"),
             item.get("status"),
             "読み取り" if item.get("read_only") else "書き込み",
+            item.get("duration_ms"),
             item.get("message"),
         ]
         for item in data.get("history") or []
+    ]
+    coding_history_rows = [
+        [
+            item.get("timestamp"),
+            item.get("status"),
+            item.get("model"),
+            item.get("duration_ms"),
+            item.get("message"),
+        ]
+        for item in data.get("coding_history") or []
+    ]
+    agent_analytics_rows = [
+        [
+            item.get("agent"),
+            item.get("runs"),
+            item.get("successes"),
+            item.get("errors"),
+            item.get("avg_ms"),
+            item.get("p95_ms"),
+            item.get("last_run"),
+            item.get("last_status"),
+            item.get("last_model"),
+        ]
+        for item in data.get("agent_analytics") or []
+    ]
+    skill_rows = [
+        [
+            item.get("skill"),
+            item.get("calls"),
+            item.get("errors"),
+            item.get("avg_ms"),
+            item.get("last_run"),
+            item.get("last_status"),
+        ]
+        for item in data.get("skill_history") or []
+    ]
+    category_rows = [
+        [
+            item.get("category"),
+            item.get("count"),
+            "; ".join(
+                str(example.get("message") or "")
+                for example in (item.get("examples") or [])[:2]
+            ),
+        ]
+        for item in data.get("error_categories") or []
+    ]
+    tool_rows = [
+        [
+            item.get("tool"),
+            item.get("calls"),
+            item.get("ok"),
+            item.get("failed"),
+            f"{item.get('success_rate', 0):.1%}",
+            item.get("avg_ms"),
+        ]
+        for item in tools.get("by_tool") or []
+    ]
+    model_rows = [
+        [
+            item.get("model"),
+            item.get("runs"),
+            item.get("errors"),
+            item.get("avg_ms"),
+            item.get("last_run"),
+            item.get("last_status"),
+        ]
+        for item in models
     ]
     error_rows = [
         [
@@ -1532,8 +1610,23 @@ def render_control(settings: Settings) -> str:
 <div class="section">{_table(["ID", "操作", "リスク", "状態", "作成", "期限"], pending_rows)}</div>
 <p class="muted">詳細・承認・監査は承認フローのログイン後に
 <a href="/write">Approval Center</a> と <a href="/write/audit">Audit Dashboard</a> で確認できます。</p>
-<h2>実行履歴</h2>
-<div class="section">{_table(["日時", "Skill", "結果", "種別", "メッセージ"], history_rows)}</div>
+<h2>Agent 実行分析</h2>
+<div class="section">{_table(
+  ["Agent", "実行", "成功", "エラー", "平均(ms)", "p95(ms)", "最終実行", "最終状態", "モデル"],
+  agent_analytics_rows,
+)}</div>
+<h2>Skill 呼び出し履歴</h2>
+<div class="section">{_table(["Skill", "呼び出し", "エラー", "平均(ms)", "最終実行", "最終状態"], skill_rows)}</div>
+<h2>Tool Calling 成功率</h2>
+<div class="section">{_table(["Tool", "呼び出し", "成功", "失敗", "成功率", "平均(ms)"], tool_rows)}</div>
+<h2>モデル使用状況</h2>
+<div class="section">{_table(["モデル", "実行", "エラー", "平均(ms)", "最終実行", "最終状態"], model_rows)}</div>
+<h2>エラー分類</h2>
+<div class="section">{_table(["分類", "件数", "例"], category_rows)}</div>
+<h2>Main Agent 実行履歴</h2>
+<div class="section">{_table(["日時", "Skill", "結果", "種別", "時間(ms)", "メッセージ"], history_rows)}</div>
+<h2>Local Coding Agent 実行履歴</h2>
+<div class="section">{_table(["日時", "結果", "モデル", "時間(ms)", "概要"], coding_history_rows)}</div>
 <h2>エラー</h2>
 <div class="section">{_table(["種別", "日時", "対象", "内容"], error_rows)}</div>
 <div class="notice">この画面は読み取り専用です。Agent の停止・再開は既存の Approval-first Write を経由し、

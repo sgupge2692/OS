@@ -582,3 +582,12 @@
 - 方針: 集中時間だけではタスク完了・履歴更新を行わない。`auto_completed` は常に false。既存の Focus/Study/Planner/Analytics を再利用。
 - テスト: ruff 成功、pytest 490 passed（#149 追加後）。
 - PR: 作成予定
+
+
+### #150 Agent Control Center 強化
+
+- 変更: `core/agent_log.py`, `agents/main_agent.py`, `core/agent_control.py`, `ryotaos/agent_cli.py`, `services/gui_server.py`, `tests/test_agent_control.py`, `tests/test_gui_server.py`, `docs/agent_control_center.md`, `README.md`
+- 内容: Agent 実行ログに agent / duration_ms / model / tool_calls を後方互換で追加。Main Agent の実行時間を記録。Local Coding Agent の `data/logs/coding_agent.jsonl` を読み取り、Agent 別実行分析、Skill 呼び出し履歴、エラー分類、平均/p95 実行時間、Tool Calling 成功率、モデル使用状況、Agent 別履歴を `/control` と `agent control` に追加。
+- 方針: 既存の読み取り専用設計を維持。DB・ログ・ファイルを作成/変更しない。停止・再開・承認の実行は行わない。
+- テスト: ruff 成功、pytest 492 passed（#150 追加後）。
+- PR: 作成予定
