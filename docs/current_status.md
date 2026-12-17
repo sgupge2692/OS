@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
-最終更新: 2026-12-16  
-基準コミット: `712dd11`（#107 Natural Language Actions 後）
+最終更新: 2026-12-17  
+基準コミット: `eb24d10`（#129 Web App Generator 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,9 +16,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR はマージ済み（`b8be72a`） |
+| main | クリーン。最新の機能 PR はマージ済み（`eb24d10`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 412 passed |
+| テスト | `pytest` 432 passed |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
