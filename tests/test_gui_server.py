@@ -101,6 +101,12 @@ def test_dashboard_and_pages(server):
     assert "Main Agent" in body
     assert "承認待ち操作" in body
     assert "読み取り専用" in body
+    assert "Agent 実行分析" in body
+    assert "Skill 呼び出し履歴" in body
+    assert "Tool Calling 成功率" in body
+    assert "モデル使用状況" in body
+    assert "エラー分類" in body
+    assert "Local Coding Agent 実行履歴" in body
 
     status, _, body = request(gui, "GET", f"/knowledge?{urlencode({'q': '機械学習'})}")
     assert status == 200

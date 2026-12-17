@@ -7,6 +7,7 @@ import json
 from datetime import date
 
 from agents.main_agent import EXAMPLES, RULES, AgentResult, MainAgent, RoutePlan
+from core.agent_control import control_center
 from core.config import Settings
 from skills.registry import build_registry
 
@@ -40,6 +41,9 @@ def add_agent_parser(sub: argparse._SubParsersAction) -> None:
 
     intents = agent_sub.add_parser("intents", help="対応する意図の一覧")
     intents.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    control = agent_sub.add_parser("control", help="Agent Control Center の分析を表示する")
+    control.add_argument("--json", action="store_true", help="JSON で出力する")
 
     propose = agent_sub.add_parser("propose", help="自然言語から書き込み操作案を作る（DB変更なし）")
     _add_common_options(propose, execute=False)
@@ -91,6 +95,31 @@ def _print_result(result: AgentResult) -> None:
 
 
 def run_agent(args: argparse.Namespace, settings: Settings) -> int:
+    if args.agent_command == "control":
+        data = control_center(settings)
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False))
+            return 0
+        print(f"生成: {data['generated_at']}")
+        print("Agent 実行分析:")
+        for item in data.get("agent_analytics") or []:
+            avg = f"{item['avg_ms']} ms" if item.get("avg_ms") is not None else "-"
+            print(
+                f"  {item['agent']}: 実行 {item['runs']} / 成功 {item['successes']} / "
+                f"エラー {item['errors']} / 平均 {avg} / 最終 {item.get('last_run') or '-'}"
+            )
+        tools = data.get("tool_calling") or {}
+        rate = tools.get("success_rate")
+        print(
+            f"Tool Calling: {tools.get('ok', 0)}/{tools.get('total', 0)} 成功"
+            f" ({rate:.1%})" if rate is not None else "Tool Calling: 記録なし"
+        )
+        print(f"承認待ち: {len((data.get('approvals') or {}).get('pending') or [])} 件")
+        for item in data.get("model_usage") or []:
+            print(f"モデル {item['model']}: {item['runs']} 回 / エラー {item['errors']}")
+        for item in data.get("error_categories") or []:
+            print(f"エラー分類 {item['category']}: {item['count']} 件")
+        return 0
     if args.agent_command == "intents":
         if args.json:
             print(

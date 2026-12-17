@@ -1,6 +1,7 @@
 # Agent Control Center（読み取り専用）
 
-最終更新: 2026-12-16
+最終更新: 2026-12-17
+Issue: #150
 
 ## 1. 目的
 
@@ -11,14 +12,19 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 
 | 区分 | 内容 | データソース |
 |---|---|---|
-| Agent 状態 | Main Agent / Coding Agent / Downloads Watcher の状態・最終実行・Skill | `logs/agent_executions.jsonl`、git 状態、launchd 状態 |
+| Agent 状態 | Main Agent / Coding Agent / Local Coding Agent / Downloads Watcher の状態・最終実行・Skill | `logs/agent_executions.jsonl`、`data/logs/coding_agent.jsonl`、git 状態、launchd 状態 |
 | 実行中ジョブ | 変換・文字起こし・整理中の講義ジョブ | `data/jobs.db`（`mode=ro`） |
 | 承認待ち | 操作 ID、種別、リスク、状態、期限 | `data/gui_operations.db`（`mode=ro`） |
-| 実行履歴 | Main Agent の直近実行（Skill、結果、読み取り/書き込み） | `logs/agent_executions.jsonl` |
-| エラー | Agent / Job / Approval の失敗・要確認 | 各ストアの読み取り |
+| Agent 実行分析 | Agent ごとの実行回数・成功・エラー・平均/p95/最大時間・最終状態・モデル | `logs/agent_executions.jsonl`、`data/logs/coding_agent.jsonl` |
+| Skill 呼び出し履歴 | Skill ごとの呼び出し回数・エラー・平均時間・最終実行 | 同上 |
+| Tool Calling 成功率 | Tool ごとの呼び出し・成功・失敗・成功率・平均時間 | `data/logs/coding_agent.jsonl` |
+| モデル使用状況 | モデルごとの実行回数・エラー・平均時間・最終状態 | `data/logs/coding_agent.jsonl` |
+| エラー分類 | timeout / connection / permission / validation / test_failure / llm など | 両ログのエラーとメッセージ |
+| 実行履歴 | Main Agent / Local Coding Agent の直近実行 | 両ログ |
+| エラー | Agent / Coding / Job / Approval の失敗・要確認 | 各ストアの読み取り |
 | 導線 | Approval Center / Audit Dashboard | 既存 `/write`、`/write/audit` |
 
-承認待ちの payload や個人データ本文は表示しない。件数・ID・種別・状態・時刻に限定する。
+承認待ちの payload や個人データ本文は表示しない。件数・ID・種別・状態・時刻・所要時間・モデル名に限定する。CLI では `ryotaos agent control [--json]` で同じ集計を確認できる。
 
 ## 3. 安全設計
 
@@ -66,4 +72,4 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 - 認証方式の変更
 - 外部公開
 - モバイル PWA 対応（別 Issue）
-- Local Coding Agent（別 Issue）
+- Local Coding Agent の実行・停止操作（本 Issue では実行ログの読み取り分析のみ）

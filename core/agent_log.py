@@ -33,6 +33,10 @@ def record_execution(
     errors: list[str] | None = None,
     trace_id: str = "",
     spec: SkillSpec | None = None,
+    agent: str = "main_agent",
+    duration_ms: int | None = None,
+    model: str | None = None,
+    tool_calls: list[dict] | None = None,
 ) -> Path:
     path = log_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -47,6 +51,10 @@ def record_execution(
         "message": message,
         "errors": list(errors or []),
         "trace_id": trace_id,
+        "agent": agent,
+        "duration_ms": duration_ms,
+        "model": model,
+        "tool_calls": list(tool_calls or []),
     }
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     with _LOCK, path.open("a", encoding="utf-8") as handle:

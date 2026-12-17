@@ -21,11 +21,27 @@ from core.state import STATUSES as JOB_STATUSES
 from services.downloads_watcher import watcher_status
 
 AGENT_LOG_NAME = "agent_executions.jsonl"
+CODING_LOG_NAME = "coding_agent.jsonl"
 OPERATIONS_DB_NAME = "gui_operations.db"
 PENDING_STATUSES = ("DRAFT", "PREVIEWED", "PREVIEW_STALE", "APPROVED", "EXECUTING")
 ERROR_STATUSES = ("FAILED", "EXECUTION_UNKNOWN")
 HISTORY_LIMIT = 20
+ANALYTICS_LIMIT = 500
 RECENT_WINDOW_MINUTES = 5
+SUCCESS_STATUSES = ("ok", "completed")
+FAILURE_STATUSES = ("error", "failed", "incomplete")
+ERROR_CATEGORIES = (
+    ("timeout", ("timeout", "timed out", "タイムアウト")),
+    ("connection", ("connection", "connect", "refused", "network", "dns", "接続")),
+    ("permission", ("permission", "forbidden", "unauthorized", "auth", "denied", "権限", "認証")),
+    ("not_found", ("not found", "no such", "見つかりません", "404")),
+    ("validation", ("invalid", "validation", "必須", "不正", "unsupported", "指定してください")),
+    ("test_failure", ("test failed", "tests failed", "pytest", "assert", "テスト失敗", "テストが失敗")),
+    ("duplicate", ("duplicate", "重複")),
+    ("sandbox", ("sandbox", "outside workspace", "ワークスペース外", "path traversal")),
+    ("llm", ("ollama", "llm", "model")),
+    ("approval", ("approval", "承認")),
+)
 
 
 @contextmanager
@@ -303,6 +319,259 @@ def _coding(settings: Settings) -> dict:
     }
 
 
+def _normalize_entry(entry: dict, *, agent: str, default_skill: str | None = None) -> dict:
+    status = str(entry.get("status") or "unknown")
+    errors = [str(item) for item in entry.get("errors") or []]
+    tool_calls = []
+    for call in entry.get("tool_calls") or []:
+        if not isinstance(call, dict):
+            continue
+        tool_calls.append(
+            {
+                "tool": str(call.get("tool") or call.get("name") or "unknown"),
+                "ok": bool(call.get("ok")),
+                "duration_ms": call.get("duration_ms"),
+                "error": _short(call.get("error"), 200),
+            }
+        )
+    return {
+        "timestamp": entry.get("timestamp"),
+        "agent": str(entry.get("agent") or agent),
+        "intent": entry.get("intent"),
+        "skill": entry.get("skill") or default_skill,
+        "read_only": bool(entry.get("read_only")),
+        "status": status,
+        "message": _short(entry.get("message") or entry.get("summary"), 200),
+        "errors": [_short(error, 200) for error in errors],
+        "trace_id": entry.get("trace_id") or "",
+        "duration_ms": _optional_int(entry.get("duration_ms")),
+        "model": entry.get("model"),
+        "tool_calls": tool_calls,
+    }
+
+
+def _optional_int(value: object) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _coding_log(settings: Settings, *, limit: int = ANALYTICS_LIMIT) -> dict:
+    path = settings.data_root / "logs" / CODING_LOG_NAME
+    result: dict = {"available": path.exists(), "recent": []}
+    if not path.exists():
+        return result
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            lines = deque(handle, maxlen=limit)
+    except OSError as exc:
+        result["error"] = str(exc)
+        return result
+    entries: list[dict] = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(entry, dict):
+            entries.append(
+                _normalize_entry(
+                    entry,
+                    agent="Local Coding Agent",
+                    default_skill="local_coding_agent",
+                )
+            )
+    result["recent"] = list(reversed(entries))
+    return result
+
+
+def _analytics_entries(settings: Settings) -> list[dict]:
+    path = settings.log_file.parent / AGENT_LOG_NAME
+    entries: list[dict] = []
+    if path.exists():
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as handle:
+                lines = deque(handle, maxlen=ANALYTICS_LIMIT)
+        except OSError:
+            lines = deque()
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(entry, dict):
+                entries.append(
+                    _normalize_entry(
+                        entry,
+                        agent=str(entry.get("agent") or "Main Agent"),
+                        default_skill=None,
+                    )
+                )
+    entries.extend(_coding_log(settings)["recent"])
+    return entries
+
+
+def _is_error(entry: dict) -> bool:
+    return bool(entry.get("errors")) or entry.get("status") in FAILURE_STATUSES
+
+
+def _duration_stats(entries: list[dict]) -> dict:
+    values = sorted(
+        value
+        for value in (_optional_int(entry.get("duration_ms")) for entry in entries)
+        if value is not None
+    )
+    if not values:
+        return {"count": 0, "avg_ms": None, "p95_ms": None, "max_ms": None}
+    p95_index = max(0, min(len(values) - 1, int(round((len(values) - 1) * 0.95))))
+    return {
+        "count": len(values),
+        "avg_ms": round(sum(values) / len(values)),
+        "p95_ms": values[p95_index],
+        "max_ms": values[-1],
+    }
+
+
+def _agent_analytics(entries: list[dict]) -> list[dict]:
+    groups: dict[str, list[dict]] = {}
+    for entry in entries:
+        groups.setdefault(str(entry.get("agent") or "unknown"), []).append(entry)
+    result = []
+    for agent, items in groups.items():
+        items = sorted(items, key=lambda item: str(item.get("timestamp") or ""), reverse=True)
+        successes = sum(1 for item in items if item.get("status") in SUCCESS_STATUSES)
+        errors = sum(1 for item in items if _is_error(item))
+        result.append(
+            {
+                "agent": agent,
+                "runs": len(items),
+                "successes": successes,
+                "errors": errors,
+                "last_run": items[0].get("timestamp"),
+                "last_status": items[0].get("status"),
+                "last_skill": items[0].get("skill"),
+                "last_model": items[0].get("model"),
+                **_duration_stats(items),
+            }
+        )
+    return sorted(result, key=lambda item: (-item["runs"], item["agent"]))
+
+
+def _skill_history(entries: list[dict]) -> list[dict]:
+    groups: dict[str, list[dict]] = {}
+    for entry in entries:
+        skill = entry.get("skill")
+        if skill:
+            groups.setdefault(str(skill), []).append(entry)
+    result = []
+    for skill, items in groups.items():
+        items = sorted(items, key=lambda item: str(item.get("timestamp") or ""), reverse=True)
+        result.append(
+            {
+                "skill": skill,
+                "calls": len(items),
+                "errors": sum(1 for item in items if _is_error(item)),
+                "last_run": items[0].get("timestamp"),
+                "last_status": items[0].get("status"),
+                **_duration_stats(items),
+            }
+        )
+    return sorted(result, key=lambda item: (-item["calls"], item["skill"]))[:20]
+
+
+def _classify_error(entry: dict) -> list[str]:
+    text = " ".join(
+        [entry.get("message") or "", entry.get("status") or "", *(entry.get("errors") or [])]
+    ).casefold()
+    return [
+        category
+        for category, keywords in ERROR_CATEGORIES
+        if any(keyword.casefold() in text for keyword in keywords)
+    ]
+
+
+def _error_categories(entries: list[dict]) -> list[dict]:
+    buckets: dict[str, dict] = {}
+    for entry in entries:
+        if not _is_error(entry):
+            continue
+        categories = _classify_error(entry) or ["other"]
+        for category in categories:
+            bucket = buckets.setdefault(category, {"category": category, "count": 0, "examples": []})
+            bucket["count"] += 1
+            if len(bucket["examples"]) < 3:
+                bucket["examples"].append(
+                    {
+                        "agent": entry.get("agent"),
+                        "skill": entry.get("skill"),
+                        "timestamp": entry.get("timestamp"),
+                        "message": entry.get("errors", [None])[0]
+                        or entry.get("message")
+                        or entry.get("status"),
+                    }
+                )
+    return sorted(buckets.values(), key=lambda item: (-item["count"], item["category"]))
+
+
+def _tool_calling(entries: list[dict]) -> dict:
+    calls: list[dict] = []
+    for entry in entries:
+        calls.extend(entry.get("tool_calls") or [])
+    by_tool: dict[str, dict] = {}
+    for call in calls:
+        name = str(call.get("tool") or "unknown")
+        bucket = by_tool.setdefault(
+            name,
+            {"tool": name, "calls": 0, "ok": 0, "failed": 0, "durations": []},
+        )
+        bucket["calls"] += 1
+        if call.get("ok"):
+            bucket["ok"] += 1
+        else:
+            bucket["failed"] += 1
+        duration = _optional_int(call.get("duration_ms"))
+        if duration is not None:
+            bucket["durations"].append(duration)
+    tools = []
+    for bucket in by_tool.values():
+        durations = bucket.pop("durations")
+        bucket["avg_ms"] = round(sum(durations) / len(durations)) if durations else None
+        bucket["success_rate"] = round(bucket["ok"] / bucket["calls"], 4) if bucket["calls"] else 0.0
+        tools.append(bucket)
+    total = len(calls)
+    ok = sum(1 for call in calls if call.get("ok"))
+    return {
+        "total": total,
+        "ok": ok,
+        "failed": total - ok,
+        "success_rate": round(ok / total, 4) if total else None,
+        "by_tool": sorted(tools, key=lambda item: (-item["calls"], item["tool"])),
+    }
+
+
+def _model_usage(entries: list[dict]) -> list[dict]:
+    groups: dict[str, list[dict]] = {}
+    for entry in entries:
+        model = entry.get("model")
+        if model:
+            groups.setdefault(str(model), []).append(entry)
+    result = []
+    for model, items in groups.items():
+        items = sorted(items, key=lambda item: str(item.get("timestamp") or ""), reverse=True)
+        result.append(
+            {
+                "model": model,
+                "runs": len(items),
+                "errors": sum(1 for item in items if _is_error(item)),
+                "last_run": items[0].get("timestamp"),
+                "last_status": items[0].get("status"),
+                **_duration_stats(items),
+            }
+        )
+    return sorted(result, key=lambda item: (-item["runs"], item["model"]))
+
+
 def _agent_state(log: dict, *, now: datetime) -> str:
     last = log.get("last")
     if not last:
@@ -322,6 +591,17 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
     approvals = _approvals(settings)
     watcher = watcher_status(settings)
     coding = _coding(settings)
+    coding_log = _coding_log(settings)
+    analytics_entries = _analytics_entries(settings)
+    agent_analytics = _agent_analytics(analytics_entries)
+    main_analytics = next(
+        (item for item in agent_analytics if item["agent"] == "main_agent"),
+        {},
+    )
+    coding_analytics = next(
+        (item for item in agent_analytics if item["agent"] == "Local Coding Agent"),
+        {},
+    )
     agents = [
         {
             "name": "Main Agent",
@@ -330,20 +610,44 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
             "last_run": (log.get("last") or {}).get("timestamp"),
             "last_skill": (log.get("last") or {}).get("skill"),
             "read_only": (log.get("last") or {}).get("read_only"),
-            "detail": "読み取りは即時実行、書き込みは承認フロー経由",
+            "detail": (
+                "読み取りは即時実行、書き込みは承認フロー経由"
+                + (
+                    f" / 平均 {main_analytics['avg_ms']} ms / 実行 {main_analytics['runs']} 回"
+                    if main_analytics.get("avg_ms") is not None
+                    else ""
+                )
+            ),
         },
         {
             "name": "Coding Agent",
             "role": "Issue / パッチ支援",
             "state": "待機中" if coding.get("available") else "利用不可",
-            "last_run": None,
-            "last_skill": None,
+            "last_run": coding_analytics.get("last_run"),
+            "last_skill": coding_analytics.get("last_skill") or "local_coding_agent",
             "read_only": True,
             "detail": (
                 f"branch {coding.get('branch') or '-'} / "
                 f"{'クリーン' if coding.get('clean') else '未コミット変更あり'}"
                 if coding.get("available")
                 else coding.get("error") or "状態を取得できません"
+            ),
+        },
+        {
+            "name": "Local Coding Agent",
+            "role": "Ollama コード生成・テスト修正",
+            "state": (
+                "要確認"
+                if coding_analytics.get("errors")
+                else ("最近実行" if coding_analytics.get("last_run") else "未実行")
+            ),
+            "last_run": coding_analytics.get("last_run"),
+            "last_skill": coding_analytics.get("last_skill") or "local_coding_agent",
+            "read_only": True,
+            "detail": (
+                f"実行 {coding_analytics.get('runs', 0)} 回 / "
+                f"平均 {coding_analytics.get('avg_ms') or '-'} ms / "
+                "ワークスペース内のみ"
             ),
         },
         {
@@ -366,6 +670,11 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
     errors.extend(
         {"source": "approval", **item} for item in approvals.get("errors", [])
     )
+    errors.extend(
+        {"source": "coding", **item}
+        for item in coding_log.get("recent", [])
+        if item.get("errors") or item.get("status") in FAILURE_STATUSES
+    )
     return {
         "generated_at": moment.isoformat(timespec="seconds"),
         "agents": agents,
@@ -374,6 +683,12 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
         "watcher": watcher,
         "coding": coding,
         "history": log.get("recent", []),
+        "coding_history": coding_log.get("recent", [])[:HISTORY_LIMIT],
+        "agent_analytics": agent_analytics,
+        "skill_history": _skill_history(analytics_entries),
+        "error_categories": _error_categories(analytics_entries),
+        "tool_calling": _tool_calling(analytics_entries),
+        "model_usage": _model_usage(analytics_entries),
         "errors": errors[:HISTORY_LIMIT],
         "running_jobs": jobs.get("active_jobs", []),
     }
