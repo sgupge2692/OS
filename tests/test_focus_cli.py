@@ -422,3 +422,109 @@ def test_focus_adaptive_cli_requires_confirmation(tmp_path, capsys):
     output = capsys.readouterr().out
     assert "時間帯別" in output
     assert "すべてユーザー承認が必要" in output
+
+
+def test_focus_experiment_cli_create_record_compare(tmp_path, capsys):
+    cfg = settings(tmp_path)
+    assert (
+        main(
+            [
+                "focus",
+                "experiment",
+                "create",
+                "--name",
+                "朝 vs 夜",
+                "--hypothesis",
+                "朝が集中できる",
+                "--variant-a",
+                "朝",
+                "--variant-b",
+                "夜",
+                "--json",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    created = json.loads(capsys.readouterr().out)
+    experiment_id = created["id"]
+    assert created["variant_a"] == "朝"
+
+    assert main(["focus", "experiment", "list", "--json"], settings=cfg) == 0
+    assert json.loads(capsys.readouterr().out)[0]["name"] == "朝 vs 夜"
+
+    for variant, minutes in (("a", "40"), ("a", "20"), ("a", "30"), ("b", "25"), ("b", "35"), ("b", "55")):
+        assert (
+            main(
+                [
+                    "focus",
+                    "experiment",
+                    "record",
+                    "--experiment-id",
+                    experiment_id,
+                    "--variant",
+                    variant,
+                    "--minutes",
+                    minutes,
+                    "--progress-pct",
+                    "70",
+                    "--focus-rating",
+                    "4",
+                    "--fatigue",
+                    "2",
+                    "--date",
+                    "2026-12-16",
+                ],
+                settings=cfg,
+            )
+            == 0
+        )
+        capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "focus",
+                "experiment",
+                "compare",
+                experiment_id,
+                "--json",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    comparison = json.loads(capsys.readouterr().out)
+    assert comparison["counts"] == {"a": 3, "b": 3, "total": 6}
+    assert comparison["sufficient_data"] is True
+    assert comparison["conclusive"] is False
+    assert comparison["primary_delta"] == 8.33
+
+    assert (
+        main(["focus", "experiment", "compare", experiment_id], settings=cfg)
+        == 0
+    )
+    output = capsys.readouterr().out
+    assert "記録数: A 3 / B 3" in output
+    assert "結論を断定: いいえ" in output
+
+    assert (
+        main(
+            [
+                "focus",
+                "experiment",
+                "record",
+                "--experiment-id",
+                experiment_id,
+                "--variant",
+                "a",
+                "--minutes",
+                "10",
+                "--focus-rating",
+                "9",
+            ],
+            settings=cfg,
+        )
+        == 2
+    )
+    assert "1〜5" in capsys.readouterr().err

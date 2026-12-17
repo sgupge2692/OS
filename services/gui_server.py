@@ -1645,6 +1645,38 @@ def render_focus(settings: Settings) -> str:
         f"中央値 {escape(str(return_data.get('median_minutes')))} 分） / "
         f"目標達成 {escape(str((observations.get('goal_progress') or {}).get('days_met', 0)))} 日</p>"
     )
+    experiment_rows = []
+    experiment_notes = []
+    for experiment in data.get("experiments") or []:
+        comparison = experiment.get("comparison") or {}
+        counts = comparison.get("counts") or {}
+        experiment_rows.append(
+            [
+                experiment.get("name"),
+                f"{experiment.get('variant_a')} vs {experiment.get('variant_b')}",
+                f"A {counts.get('a', 0)} / B {counts.get('b', 0)}",
+                comparison.get("primary_metric"),
+                comparison.get("primary_delta"),
+                "はい" if comparison.get("sufficient_data") else "いいえ",
+                "いいえ",
+            ]
+        )
+        experiment_notes.append(
+            f"<li><strong>{escape(str(experiment.get('name')))}</strong>: "
+            f"{escape(str(comparison.get('interpretation', '')))} "
+            f"<span class=\"muted\">{escape(str(comparison.get('disclaimer', '')))}</span></li>"
+        )
+    experiments_html = (
+        _table(
+            ["実験", "条件", "記録数", "主要指標", "差(B-A)", "十分なデータ", "結論断定"],
+            experiment_rows,
+        )
+        + (
+            '<ul class="recommend">' + "".join(experiment_notes) + "</ul>"
+            if experiment_notes
+            else '<p class="empty">実験はまだありません。CLI または承認フローから作成できます。</p>'
+        )
+    )
     metrics = (
         f"<p>セッション {analysis.get('sessions', 0)} / 集中 "
         f"{_format_minutes(analysis.get('focus_minutes'))} / 平均 "
@@ -1688,6 +1720,12 @@ def render_focus(settings: Settings) -> str:
   {adaptive_cards or '<p class="empty">提案はありません</p>'}
   <p class="muted">{escape(str(adaptive.get('disclaimer', '')))}</p>
   <p class="muted">設定変更は <a href="/write/focus">Focus 操作</a> からプレビュー→承認→実行します。</p>
+</div>
+<h2>Focus Experiment（自己比較・断定しない）</h2>
+<div class="section">
+  {experiments_html}
+  <p class="muted">自己記録の傾向比較であり、因果効果を断定しません。</p>
+  <p class="muted">記録の追加は <a href="/write/focus">Focus 操作</a> から行えます。</p>
 </div>
 <h2>セッション履歴</h2>
 <div class="section">

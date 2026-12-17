@@ -155,6 +155,10 @@ def test_focus_page_shows_active_goal_analytics_and_history(tmp_path):
         started_on="2026-12-16",
         started_at="2026-12-16T10:00:00+00:00",
     )
+    experiment = store.create_experiment("朝 vs 夜", variant_a="朝", variant_b="夜")
+    store.record_experiment_run(
+        experiment.id, "a", focus_minutes=30, occurred_on="2026-12-16"
+    )
     gui = create_server(cfg, "127.0.0.1", 0)
     thread = threading.Thread(target=gui.serve_forever, daemon=True)
     thread.start()
@@ -165,6 +169,9 @@ def test_focus_page_shows_active_goal_analytics_and_history(tmp_path):
         assert "Adaptive Focus" in body
         assert "時間帯別" in body
         assert "提案は要承認" in body
+        assert "Focus Experiment" in body
+        assert "朝 vs 夜" in body
+        assert "断定しません" in body
         assert "OS" in body
         assert "DB" in body
         assert "一時停止中" in body or "集中中" in body

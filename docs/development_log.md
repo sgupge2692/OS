@@ -548,4 +548,12 @@
 - 機能: Focus DB スキーマ v3（`focus_app_switches`, `focus_settings`）。同意後のアプリ切り替え記録、時間帯別（Asia/Tokyo）分析、休憩からの復帰時間、期間/週次の目標達成率を追加。`focus adaptive show` と `focus adaptive apply --confirm`、GUI の分析表示と承認フロー適用。
 - 安全: 提案は理由・根拠・`requires_user_approval: true` を返し、自動変更しない。`apply` は `--confirm` 必須、GUI は `focus.adaptive.apply` のプレビュー→承認→実行で loopback の `--enable-focus-write` のみ。娯楽アプリ警告はローカル設定の表示フラグで、アプリ強制終了・制限・OS 設定変更は行わない。既存 DB は追加テーブルのみで v3 移行。
 - テスト: ruff 成功、pytest 成功。同意なし拒否、切り替え/復帰/時間帯/目標達成分析、提案の根拠と未適用、確認なし拒否、適用後の設定保持、v2→v3 移行、CLI/GUI 承認フローを確認。
+- PR: #144 / マージ: Squash `466aa5d`
+
+### #140 Focus Experiment（Phase 3）
+
+- 変更: `core/focus.py`, `ryotaos/focus_cli.py`, `core/gui_data.py`, `services/gui_server.py`, `services/gui_write_server.py`, `services/approval_flow.py`, `core/gui_write.py`, `docs/focus_experiment.md`, `docs/focus_gui.md`, `README.md`, tests
+- 機能: Focus DB スキーマ v4（`focus_experiments`, `focus_experiment_runs`）。`focus experiment create/list/record/compare` を追加し、集中時間・中断回数・進捗率・主観的集中度・疲労度を条件 A/B ごとに平均比較。終了済みセッションからの記録自動補完、GUI の比較表・注意書き表示、承認フローの作成/記録を追加。
+- 安全: 比較は自己記録の傾向であり `conclusive: false` を常に返す。各条件3回未満はデータ不十分として判断を保留し、十分でも因果関係を断定しない。既存 DB は追加テーブルのみで v4 移行、記録は追記専用。外部送信・アプリ制限なし。
+- テスト: ruff 成功、pytest 成功。実験作成/記録/比較、不十分データ判定、非断定・注意書き、入力検証、進行中セッション拒否、v2→v4 移行、CLI/GUI/承認フローを確認。
 - PR: 作成予定

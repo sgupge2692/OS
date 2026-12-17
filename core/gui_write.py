@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from core.config import Settings
+from core.focus import EXPERIMENT_METRICS
 from core.knowledge import KINDS
 
 OPERATION_DB = "gui_operations.db"
@@ -147,6 +148,8 @@ STORE_TABLES: dict[str, tuple[str, ...]] = {
         "focus_breaks",
         "focus_app_switches",
         "focus_settings",
+        "focus_experiments",
+        "focus_experiment_runs",
     ),
 }
 
@@ -328,6 +331,37 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
         },
         store="focus",
         core_method="FocusStore.apply_adaptive_suggestion",
+    ),
+    "focus.experiment.create": OperationSpec(
+        kind="focus.experiment.create",
+        risk="low",
+        fields={
+            "name": FieldSpec("str", required=True, max_length=100),
+            "hypothesis": FieldSpec("str", max_length=1000),
+            "variant_a": FieldSpec("str", max_length=40),
+            "variant_b": FieldSpec("str", max_length=40),
+            "metric": FieldSpec("str", enum=EXPERIMENT_METRICS),
+        },
+        store="focus",
+        core_method="FocusStore.create_experiment",
+    ),
+    "focus.experiment.record": OperationSpec(
+        kind="focus.experiment.record",
+        risk="low",
+        fields={
+            "experiment_id": FieldSpec("str", required=True, max_length=64),
+            "variant": FieldSpec("str", required=True, enum=("a", "b")),
+            "session_id": FieldSpec("str", max_length=64),
+            "minutes": FieldSpec("int", minimum=0, maximum=1440),
+            "interruptions": FieldSpec("int", minimum=0, maximum=1000),
+            "progress_pct": FieldSpec("int", minimum=0, maximum=100),
+            "focus_rating": FieldSpec("int", minimum=1, maximum=5),
+            "fatigue": FieldSpec("int", minimum=1, maximum=5),
+            "note": FieldSpec("str", max_length=2000),
+            "occurred_on": FieldSpec("str", max_length=10),
+        },
+        store="focus",
+        core_method="FocusStore.record_experiment_run",
     ),
 }
 
