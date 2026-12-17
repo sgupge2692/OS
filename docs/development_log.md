@@ -572,4 +572,4 @@
 - 内容: manifest、Service Worker、PWA 登録スクリプト、192/512/apple-touch アイコン、iPhone 向けレスポンシブ CSS、必要最小限の CSP 追加（`default-src 'none'` 維持）、docs 追加。
 - 方針: 個人データを含むページ・書き込み系・API は Service Worker でキャッシュしない。外部送信・外部 URL・認証変更・公開設定の自動変更なし。
 - テスト: ruff 成功、pytest 成功。manifest/アイコン PNG/Service Worker 非キャッシュ/同一オリジン登録/CSP/HEAD/404 を確認。
-- PR: 作成予定
+- PR: #147 / マージ: Squash `8de9d7a`
