@@ -151,7 +151,11 @@ STORE_TABLES: dict[str, tuple[str, ...]] = {
         "focus_experiments",
         "focus_experiment_runs",
     ),
-    "improvement": ("improvement_proposals", "improvement_experiments"),
+    "improvement": (
+        "improvement_proposals",
+        "improvement_experiments",
+        "plan_adjustments",
+    ),
 }
 
 
@@ -435,6 +439,26 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
         },
         store="improvement",
         core_method="ImprovementStore.evaluate_experiment",
+    ),
+    "improvement.plan.apply": OperationSpec(
+        kind="improvement.plan.apply",
+        risk="low",
+        fields={
+            "adjustment_id": FieldSpec("str", required=True, max_length=64),
+            "today": FieldSpec("str", max_length=10),
+        },
+        store="improvement",
+        core_method="adaptive_planning.apply_plan_adjustment",
+    ),
+    "improvement.plan.reject": OperationSpec(
+        kind="improvement.plan.reject",
+        risk="low",
+        fields={
+            "adjustment_id": FieldSpec("str", required=True, max_length=64),
+            "note": FieldSpec("str", max_length=2000),
+        },
+        store="improvement",
+        core_method="adaptive_planning.reject_plan_adjustment",
     ),
 }
 

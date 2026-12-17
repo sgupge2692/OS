@@ -81,6 +81,26 @@ CREATE INDEX IF NOT EXISTS idx_improvement_experiments_proposal
     ON improvement_experiments(proposal_id);
 CREATE INDEX IF NOT EXISTS idx_improvement_experiments_status
     ON improvement_experiments(status);
+
+CREATE TABLE IF NOT EXISTS plan_adjustments (
+    adjustment_id TEXT PRIMARY KEY,
+    experiment_id TEXT NOT NULL REFERENCES improvement_experiments(experiment_id),
+    proposal_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    adjustment_type TEXT NOT NULL CHECK (adjustment_type IN ('daily_minutes')),
+    before_json TEXT NOT NULL,
+    after_json TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('PROPOSED', 'APPLIED', 'REJECTED')),
+    decision_note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    applied_at TEXT,
+    rejected_at TEXT,
+    UNIQUE(experiment_id, plan_id, adjustment_type)
+);
+CREATE INDEX IF NOT EXISTS idx_plan_adjustments_status
+    ON plan_adjustments(status);
 """
 
 EXPERIMENT_STATUSES = ("RUNNING", "COMPLETED", "EVALUATED")

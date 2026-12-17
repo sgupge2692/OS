@@ -74,6 +74,26 @@ CLI には採用・拒否・更新コマンドを置かない。
 .venv/bin/python -m ryotaos improvement experiment-show <experiment_id>
 ```
 
+## Adaptive Planning
+
+評価済み（EVALUATED）で結果が期待方向と一致した実験だけを根拠に、翌週以降の学習計画への小さな調整案を保存する。
+計画そのものは `plan-adjust` では変更しない。
+
+- 対象: 有効な学習計画1件（`--plan-id` で指定、未指定なら最新の有効計画）
+- 調整: 1日の学習時間を10%相当（1〜10分）だけ増やす。上限180分、増分は最大10分
+- 効果不明・期待と不一致・計画へ直接対応しない指標・180分上限の場合は調整案を作らない
+- 状態: `PROPOSED` → `APPLIED` / `REJECTED`。`UNIQUE(experiment_id, plan_id, adjustment_type)` で重複生成を防止
+- 変更前の計画全体と変更後の計画（適用時は新リビジョン全体）を `plan_adjustments` に保存
+- 適用は `improvement.plan.apply`、拒否は `improvement.plan.reject` の Approval-first Write 経由のみ
+- 適用時に対象計画が変更されていれば「再プレビューが必要」として拒否する
+- 適用すると既存の `replan` で新リビジョンを作成し、旧計画を `superseded` にする
+
+```bash
+.venv/bin/python -m ryotaos improvement plan-adjust --plan-id <plan_id> --today 2026-12-17
+.venv/bin/python -m ryotaos improvement plan-adjustments --status PROPOSED
+.venv/bin/python -m ryotaos improvement plan-adjustment-show <adjustment_id>
+```
+
 ## データ
 
 `data/improvement.db` の `improvement_proposals` テーブルのみを使用する。

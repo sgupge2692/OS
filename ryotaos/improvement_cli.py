@@ -6,6 +6,11 @@ import argparse
 import json
 import sys
 
+from core.adaptive_planning import (
+    AdaptivePlanningError,
+    generate_plan_adjustments,
+    list_plan_adjustments,
+)
 from core.config import Settings
 from core.improvement_loop import (
     ImprovementError,
@@ -45,6 +50,25 @@ def add_improvement_parser(sub: argparse._SubParsersAction) -> None:
     experiment_show.add_argument("experiment_id")
     experiment_show.add_argument("--json", action="store_true")
 
+    plan_adjust = commands.add_parser(
+        "plan-adjust", help="評価済み実験から次週計画の調整案を生成する（計画は変更しない）"
+    )
+    plan_adjust.add_argument("--plan-id")
+    plan_adjust.add_argument("--today")
+    plan_adjust.add_argument("--json", action="store_true")
+
+    plan_adjustments = commands.add_parser(
+        "plan-adjustments", help="計画調整案の一覧を表示する"
+    )
+    plan_adjustments.add_argument("--status", help="PROPOSED / APPLIED / REJECTED")
+    plan_adjustments.add_argument("--json", action="store_true")
+
+    plan_adjustment_show = commands.add_parser(
+        "plan-adjustment-show", help="計画調整案を表示する"
+    )
+    plan_adjustment_show.add_argument("adjustment_id")
+    plan_adjustment_show.add_argument("--json", action="store_true")
+
 
 def _print_proposal(proposal: dict) -> None:
     print(f"{proposal['proposal_id']} [{proposal['status']}] {proposal['title']}")
@@ -78,6 +102,16 @@ def _print_experiment(experiment: dict) -> None:
                 f" (差分 {values['delta']})"
             )
         print("  制約: 短期間の自然な記録の比較であり因果関係を証明しません")
+
+
+def _print_adjustment(adjustment: dict) -> None:
+    print(
+        f"{adjustment['adjustment_id']} [{adjustment['status']}]"
+        f" plan={adjustment['plan_id']} type={adjustment['adjustment_type']}"
+    )
+    print(f"  変更前後: {adjustment['before'].get('daily_minutes')} → {adjustment['after'].get('daily_minutes')}分")
+    print(f"  理由: {adjustment['reason']}")
+    print("  適用・拒否は承認フロー経由で実行します。")
 
 
 def run_improvement(args: argparse.Namespace, settings: Settings) -> int:
@@ -153,7 +187,51 @@ def run_improvement(args: argparse.Namespace, settings: Settings) -> int:
             else:
                 _print_experiment(experiment)
             return 0
-    except ImprovementError as exc:
+        if args.improvement_command == "plan-adjust":
+            result = generate_plan_adjustments(
+                settings.data_root, plan_id=args.plan_id, today=args.today
+            )
+            if args.json:
+                print(json.dumps(result, ensure_ascii=False))
+                return 0
+            print(
+                f"計画調整案を生成: 新規 {len(result['created'])}件 / 既存 {len(result['existing'])}件"
+            )
+            for adjustment in result["created"]:
+                _print_adjustment(adjustment)
+            for item in result["skipped"]:
+                print(
+                    f"スキップ: {item.get('experiment_id', '-')} {item.get('reason', '')}"
+                )
+            return 0
+        if args.improvement_command == "plan-adjustments":
+            items = list_plan_adjustments(settings.data_root, status=args.status)
+            if args.json:
+                print(json.dumps(items, ensure_ascii=False))
+                return 0
+            if not items:
+                print("計画調整案はありません。")
+                return 0
+            for adjustment in items:
+                _print_adjustment(adjustment)
+            return 0
+        if args.improvement_command == "plan-adjustment-show":
+            items = list_plan_adjustments(settings.data_root)
+            adjustment = next(
+                (item for item in items if item["adjustment_id"] == args.adjustment_id),
+                None,
+            )
+            if adjustment is None:
+                print(
+                    f"計画調整案が見つかりません: {args.adjustment_id}", file=sys.stderr
+                )
+                return 1
+            if args.json:
+                print(json.dumps(adjustment, ensure_ascii=False))
+            else:
+                _print_adjustment(adjustment)
+            return 0
+    except (ImprovementError, AdaptivePlanningError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
     return 2
