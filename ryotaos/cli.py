@@ -42,6 +42,7 @@ from core.career import CareerError
 from core.config import ConfigError, Settings, load_settings
 from core.exam_generator import ExamError
 from core.fitness import FitnessError
+from core.focus import FocusError
 from core.knowledge import KnowledgeError
 from core.llm import LLMError
 from core.logging import setup_logging
@@ -55,6 +56,7 @@ from ryotaos.coding_cli import add_coding_parser, run_coding
 from ryotaos.daily_cli import add_daily_parser, run_daily
 from ryotaos.exam_cli import add_exam_parser, run_exam
 from ryotaos.fitness_cli import add_fitness_parser, run_fitness
+from ryotaos.focus_cli import add_focus_parser, run_focus
 from ryotaos.gui_cli import GuiError, add_gui_parser, run_gui
 from ryotaos.knowledge_cli import add_knowledge_parser, run_knowledge
 from ryotaos.llm_cli import add_llm_parser, run_llm
@@ -143,6 +145,7 @@ def _build_parser() -> argparse.ArgumentParser:
     skills_specs.add_argument("--json", action="store_true", help="JSON で出力する")
 
     add_study_parser(sub)
+    add_focus_parser(sub)
     add_planning_parser(sub)
     add_fitness_parser(sub)
     add_career_parser(sub)
@@ -355,6 +358,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return _cmd_skills_specs(args, settings)
         if args.command == "study":
             return run_study(args, settings)
+        if args.command == "focus":
+            return run_focus(args, settings)
         if args.command == "planning":
             return run_planning(args, settings)
         if args.command == "fitness":
@@ -383,6 +388,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
         ConfigError,
         PipelineError,
         StudyError,
+        FocusError,
         FitnessError,
         CareerError,
         KnowledgeError,
