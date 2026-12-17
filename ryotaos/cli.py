@@ -51,6 +51,7 @@ from core.state import JobStore
 from core.study import StudyError
 from core.version import __version__
 from ryotaos.agent_cli import add_agent_parser, run_agent
+from ryotaos.behavior_cli import add_behavior_parser, run_behavior
 from ryotaos.career_cli import add_career_parser, run_career
 from ryotaos.coding_cli import add_coding_parser, run_coding
 from ryotaos.daily_cli import add_daily_parser, run_daily
@@ -129,6 +130,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     add_agent_parser(sub)
     add_daily_parser(sub)
+    add_behavior_parser(sub)
     add_insights_parser(sub)
     add_exam_parser(sub)
     add_notify_parser(sub)
@@ -372,6 +374,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_agent(args, settings)
         if args.command == "daily":
             return run_daily(args, settings)
+        if args.command == "behavior":
+            return run_behavior(args, settings)
         if args.command == "insights":
             return run_insights(args, settings)
         if args.command == "exam":
