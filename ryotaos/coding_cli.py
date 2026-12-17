@@ -18,6 +18,18 @@ from agents.local_coding_agent import (
     CodingAgentRunError,
     LocalCodingAgent,
     resolve_workspace,
+    slugify,
+)
+from core.coding_evaluation import (
+    comparison_payload,
+    summarize_model_result,
+)
+from core.coding_requirements import RequirementError, analyze_requirements
+from core.coding_review import (
+    CodingReviewError,
+    build_pr_proposal,
+    latest_log_entry,
+    review_coding_result,
 )
 from core.config import Settings
 from core.llm import provider_from_settings
@@ -61,7 +73,38 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     agent.add_argument("--max-steps", type=int, default=16, help="最大ステップ数")
     agent.add_argument("--max-fixes", type=int, default=3, help="テスト失敗の最大修正回数")
     agent.add_argument("--timeout", type=float, default=300.0, help="LLM 応答のタイムアウト秒")
+    agent.add_argument(
+        "--review", action="store_true", help="完了後に Multi-Agent Review を実行する"
+    )
     agent.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    req = code_sub.add_parser("requirements", help="自然言語タスクから構造化要件を生成する")
+    req_task = req.add_mutually_exclusive_group(required=True)
+    req_task.add_argument("--task", help="タスク内容")
+    req_task.add_argument("--task-file", help="タスク内容のファイル")
+    req.add_argument("--workspace", help="REQUIREMENTS.md を書き出すワークスペース名")
+    req.add_argument("--write", action="store_true", help="ワークスペースへ REQUIREMENTS.md を書き出す")
+    req.add_argument("--force", action="store_true", help="既存の REQUIREMENTS.md を上書きする")
+    req.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    pr_plan = code_sub.add_parser("pr-plan", help="最新の Coding Agent 結果から PR 提案を表示する")
+    pr_plan.add_argument("--workspace", required=True, help="data/workspace 配下のワークスペース名")
+    pr_plan.add_argument("--base", default="main", help="PR の base ブランチ")
+    pr_plan.add_argument("--branch", help="作成するブランチ名")
+    pr_plan.add_argument("--title", help="PR タイトル")
+    pr_plan.add_argument("--review", action="store_true", help="PR 提案前に Multi-Agent Review を実行する")
+    pr_plan.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    evaluate = code_sub.add_parser("evaluate", help="複数 Ollama モデルで同じタスクを実行して比較する")
+    eval_task = evaluate.add_mutually_exclusive_group(required=True)
+    eval_task.add_argument("--task", help="タスク内容")
+    eval_task.add_argument("--task-file", help="タスク内容のファイル")
+    evaluate.add_argument("--model", action="append", required=True, help="比較する Ollama モデル（複数指定可）")
+    evaluate.add_argument("--workspace", help="評価ワークスペース名の接頭辞")
+    evaluate.add_argument("--max-steps", type=int, default=8, help="最大ステップ数")
+    evaluate.add_argument("--max-fixes", type=int, default=2, help="テスト失敗の最大修正回数")
+    evaluate.add_argument("--timeout", type=float, default=180.0, help="LLM 応答のタイムアウト秒")
+    evaluate.add_argument("--json", action="store_true", help="JSON で出力する")
 
     webapp = code_sub.add_parser("webapp", help="自然言語の仕様から TODO Web アプリを生成する")
     webapp.add_argument("--spec", required=True, help="自然言語の仕様")
@@ -106,6 +149,31 @@ def _print_plan(plan: CodingPlan) -> None:
         print(f"  {command}")
 
 
+def _read_task(args) -> str:
+    if getattr(args, "task", None):
+        return args.task
+    task_file = getattr(args, "task_file", None)
+    if not task_file:
+        raise CodingAgentRunError("タスク内容を指定してください")
+    try:
+        return Path(task_file).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CodingAgentRunError(f"タスクファイルを読み取れません: {exc}") from exc
+
+
+def _print_review(review: dict) -> None:
+    print(f"レビュー: {review.get('decision_label') or review.get('decision')}")
+    print(f"  承認要不要: {'必要' if review.get('requires_user_approval') else '不要'}")
+    tests = review.get("tests") or {}
+    if tests:
+        print(
+            f"  テスト根拠: {tests.get('passed', 0)} passed / "
+            f"{tests.get('failed', 0)} failed / {tests.get('errors', 0)} errors"
+        )
+    if review.get("summary"):
+        print(f"  サマリ: {review['summary']}")
+
+
 def _print_agent_result(result) -> None:
     print(f"状態: {result.status}")
     print(f"ワークスペース: {result.workspace}")
@@ -126,14 +194,8 @@ def _print_agent_result(result) -> None:
 
 
 def _run_code_agent(args: argparse.Namespace, settings: Settings) -> int:
-    task = args.task
-    if args.task_file:
-        try:
-            task = Path(args.task_file).read_text(encoding="utf-8")
-        except OSError as exc:
-            print(f"エラー: タスクファイルを読み取れません: {exc}", file=sys.stderr)
-            return 2
     try:
+        task = _read_task(args)
         workspace = resolve_workspace(
             settings.data_root / "workspace", args.workspace, task
         )
@@ -148,14 +210,148 @@ def _run_code_agent(args: argparse.Namespace, settings: Settings) -> int:
             timeout_sec=args.timeout,
         )
         result = agent.run(task)
+        review = None
+        if getattr(args, "review", False):
+            try:
+                review = review_coding_result(workspace, result.to_dict())
+            except CodingReviewError as exc:
+                print(f"エラー: レビュー失敗: {exc}", file=sys.stderr)
+                return 2
     except CodingAgentRunError as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
+    payload = result.to_dict()
+    if review is not None:
+        payload["review"] = review
     if args.json:
-        print(json.dumps(result.to_dict(), ensure_ascii=False))
+        print(json.dumps(payload, ensure_ascii=False))
     else:
         _print_agent_result(result)
+        if review is not None:
+            _print_review(review)
     return 0 if result.status == "completed" else 2
+
+
+def _run_requirements(args, settings: Settings) -> int:
+    try:
+        task = _read_task(args)
+        requirements = analyze_requirements(task)
+        written: Path | None = None
+        if args.write:
+            workspace = resolve_workspace(
+                settings.data_root / "workspace", args.workspace, task
+            )
+            target = workspace / "REQUIREMENTS.md"
+            if target.exists() and not args.force:
+                raise RequirementError("REQUIREMENTS.md が存在します（上書きは --force）")
+            target.write_text(requirements.to_markdown(), encoding="utf-8")
+            written = target
+    except (CodingAgentRunError, RequirementError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        payload = requirements.to_dict()
+        if written is not None:
+            payload["written"] = str(written)
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print(requirements.to_markdown(), end="")
+        if written is not None:
+            print(f"\n書き出し: {written}")
+    return 0
+
+
+def _run_pr_plan(args, settings: Settings) -> int:
+    try:
+        workspace = resolve_workspace(
+            settings.data_root / "workspace", args.workspace, args.workspace
+        )
+        log_file = settings.data_root / "logs" / "coding_agent.jsonl"
+        result = latest_log_entry(log_file, workspace)
+        if result is None:
+            print("エラー: このワークスペースの実行履歴が見つかりません", file=sys.stderr)
+            return 2
+        review = None
+        if args.review:
+            review = review_coding_result(workspace, result)
+        proposal = build_pr_proposal(
+            workspace,
+            result,
+            base=args.base,
+            branch=args.branch,
+            title=args.title,
+            review=review,
+        )
+    except (CodingAgentRunError, CodingReviewError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        payload = dict(proposal)
+        if review is not None:
+            payload["review"] = review
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print("PR 提案（未実行・ユーザー承認が必要）")
+        print(f"ブランチ: {proposal['branch']} -> {proposal['base']}")
+        print(f"タイトル: {proposal['title']}")
+        print("--- body ---")
+        print(proposal["body"])
+        print("--- commands ---")
+        for command in proposal["commands"]:
+            print(f"  {command}")
+        if review is not None:
+            _print_review(review)
+    return 0
+
+
+def _run_evaluate(args, settings: Settings) -> int:
+    try:
+        task = _read_task(args)
+    except CodingAgentRunError as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    prefix = args.workspace or slugify(task)
+    results = []
+    for model in args.model:
+        name = f"{prefix}-{slugify(model)}"
+        try:
+            workspace = resolve_workspace(settings.data_root / "workspace", name, task)
+            provider = provider_from_settings(settings)
+            agent = LocalCodingAgent(
+                provider,
+                model=model,
+                workspace=workspace,
+                log_file=settings.data_root / "logs" / "coding_agent.jsonl",
+                max_steps=args.max_steps,
+                max_fixes=args.max_fixes,
+                timeout_sec=args.timeout,
+            )
+            result = agent.run(task)
+            payload = result.to_dict()
+        except CodingAgentRunError as exc:
+            payload = {
+                "status": "error",
+                "workspace": str(settings.data_root / "workspace" / name),
+                "errors": [str(exc)],
+            }
+        results.append(summarize_model_result(model, payload))
+    comparison = comparison_payload(results)
+    if args.json:
+        print(json.dumps(comparison, ensure_ascii=False))
+    else:
+        print("モデル比較（ローカル Ollama のみ）")
+        print(f"基準: {comparison['criteria']}")
+        for row in comparison["results"]:
+            rate = round(row["tool_success_rate"] * 100, 1)
+            print(
+                f"#{row['rank']} {row['model']}: score={row['score']} "
+                f"status={row['status']} tests={row['tests_passed']}pass/"
+                f"{row['tests_failed']}fail fixes={row['fixes']} "
+                f"steps={row['steps']} tools={rate}% duration={row['duration_ms']}ms"
+            )
+            if row["errors"]:
+                print(f"  error: {row['errors'][0]}")
+    return 0
 
 
 def _run_web_app(args: argparse.Namespace, settings: Settings) -> int:
@@ -187,6 +383,12 @@ def _run_web_app(args: argparse.Namespace, settings: Settings) -> int:
 def run_coding(args: argparse.Namespace, settings: Settings) -> int:
     if args.code_command == "agent":
         return _run_code_agent(args, settings)
+    if args.code_command == "requirements":
+        return _run_requirements(args, settings)
+    if args.code_command == "pr-plan":
+        return _run_pr_plan(args, settings)
+    if args.code_command == "evaluate":
+        return _run_evaluate(args, settings)
     if args.code_command == "webapp":
         return _run_web_app(args, settings)
     if args.code_command == "status":

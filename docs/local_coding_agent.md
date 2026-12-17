@@ -1,6 +1,6 @@
 # Local Coding Agent（MVP）
 
-最終更新: 2026-12-16
+最終更新: 2026-12-17
 
 ## 1. 目的
 
@@ -93,16 +93,66 @@ python -m ryotaos code agent \
 
 終了コードは `completed` のとき 0、それ以外は 2。
 
-## 7. 制限
+## 7. 要件定義・レビュー・PR 提案・モデル比較
+
+### 要件定義
+
+自然言語タスクを決定論的に構造化し、目的・タスク・受け入れ条件・制約・
+対象外・リスク・推定テストコマンドを出力する。LLM は使わない。
+
+```bash
+python3 -m ryotaos code requirements --task "FizzBuzz の CLI と pytest テストを作る"
+python3 -m ryotaos code requirements --task-file task.md --workspace fizzbuzz --write
+```
+
+`--write` はワークスペース内に `REQUIREMENTS.md` を書き出す。既存ファイルは
+`--force` なしで上書きしない。
+
+### Multi-Agent Review 連携
+
+`code agent --review` は完了後にワークスペース内の変更ファイルからレビュー用
+スナップショット差分を生成し、既存の Multi-Agent Review に渡す。差分は現在内容を
+追加行として表現するため、厳密な変更前後 diff ではない。テスト根拠はテスト
+コマンド単位の passed / failed / error 件数。
+
+- 危険パターン・認証・秘密情報らしき変更は Security / DevOps を追加して判定する
+- レビューは読み取り専用で、ファイル・DB・ログを変更しない
+
+### PR 提案
+
+`code pr-plan` は `data/logs/coding_agent.jsonl` の最新結果から PR タイトル・本文・
+ブランチ名・実行予定コマンドを生成する。**git / gh は実行しない**。
+`executed: false`、`requires_user_approval: true` を常に返す。
+
+```bash
+python3 -m ryotaos code pr-plan --workspace fizzbuzz --review
+```
+
+### モデル比較
+
+複数の Ollama モデルで同じタスクを別ワークスペースに実行し、完了状態・テスト結果・
+修正回数・重複呼び出し・Tool 成功率・実行時間を比較する。
+
+```bash
+python3 -m ryotaos code evaluate \
+  --task "hello.py に greet を作り pytest テストを書く" \
+  --model gemma2:2b --model qwen2.5-coder:14b
+```
+
+スコアは完了 40 / テスト成功 30 / ファイル変更 10 / 信頼性 20（修正・重複で減点）の
+目安で、絶対的な品質指標ではない。有料 API は使わない。詳細は
+`docs/model_evaluation.md`。
+
+## 8. 制限
 
 - 生成品質はローカルモデル依存。14B でも長いファイルは時間がかかる。
 - Web アプリ全体の生成は本 Agent だけでは難しいため、テンプレートと
   役割分担を持つ Web App Generator を別途用意する。
-- GUI からの実行、Multi-Agent のレビュー・会議連携は未実装。
+- GUI からの実行、会議連携は未実装。Multi-Agent Review は CLI の `--review` で連携済み。
 - commit / push / PR / merge は行わない。既存の `code plan/apply` と
   承認フローを経由する。
 
-## 8. 実機確認（2026-12-16）
+## 9. 実機確認（2026-12-16）
 
 `qwen2.5-coder:14b` / MacBook M4 24GB で実行。
 
@@ -118,10 +168,10 @@ python -m ryotaos code agent \
 - モデルが最初に絶対パスを指定したが、Tool 側で拒否し、その後 `.` で再実行した
 - テスト実行時に `__pycache__` を削除し、同サイズ編集でも古い bytecode を使わない
 
-## 9. テスト
+## 10. テスト
 
 ```bash
-python -m pytest tests/test_tools.py tests/test_local_coding_agent.py
+python -m pytest tests/test_tools.py tests/test_local_coding_agent.py tests/test_coding_workflow.py
 ```
 
 - パストラバーサル・シンボリックリンク・秘密情報の拒否
@@ -130,3 +180,7 @@ python -m pytest tests/test_tools.py tests/test_local_coding_agent.py
 - 生成→テスト失敗→修正→成功
 - 重複 Tool 呼び出しの抑止
 - 最大ステップ・最大修正回数・LLM エラー
+- 要件抽出・要件ファイル上書き防止
+- Multi-Agent Review 連携・危険変更の承認要求
+- PR 提案が未実行・承認必須であること
+- モデル比較の指標と順位付け

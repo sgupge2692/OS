@@ -581,7 +581,7 @@
 - 内容: 学習タスクに紐付く Focus セッション開始、終了後の review、ユーザー完了確認 (`--confirm`) 後の学習履歴追加、タスク完了または未完了分の期限・残り推定時間の繰越、二重確定防止、v4→v5 マイグレーション、`/focus` 読み取り専用 Study 連携表示。
 - 方針: 集中時間だけではタスク完了・履歴更新を行わない。`auto_completed` は常に false。既存の Focus/Study/Planner/Analytics を再利用。
 - テスト: ruff 成功、pytest 490 passed（#149 追加後）。
-- PR: 作成予定
+- PR: #153 / マージ: Squash `976bfd5`
 
 
 ### #150 Agent Control Center 強化
@@ -590,4 +590,13 @@
 - 内容: Agent 実行ログに agent / duration_ms / model / tool_calls を後方互換で追加。Main Agent の実行時間を記録。Local Coding Agent の `data/logs/coding_agent.jsonl` を読み取り、Agent 別実行分析、Skill 呼び出し履歴、エラー分類、平均/p95 実行時間、Tool Calling 成功率、モデル使用状況、Agent 別履歴を `/control` と `agent control` に追加。
 - 方針: 既存の読み取り専用設計を維持。DB・ログ・ファイルを作成/変更しない。停止・再開・承認の実行は行わない。
 - テスト: ruff 成功、pytest 492 passed（#150 追加後）。
+- PR: #154 / マージ: Squash `4a58cdc`
+
+
+### #151 Local Coding Agent 強化
+
+- 変更: `core/coding_requirements.py`, `core/coding_review.py`, `core/coding_evaluation.py`, `ryotaos/coding_cli.py`, `tests/test_coding_workflow.py`, `docs/local_coding_agent.md`, `docs/model_evaluation.md`, `README.md`
+- 内容: 自然言語タスクから決定的に要件定義（目的・タスク・受け入れ条件・制約・対象外・リスク・テストコマンド）を生成する `code requirements` を追加。`--write` でワークスペース内に `REQUIREMENTS.md` を書き出す。`code agent --review` で変更スナップショット差分とテスト結果を既存の Multi-Agent Review に渡す。`code pr-plan` は最新ログから PR タイトル・本文・コマンドを提案するが実行しない。`code evaluate` は複数 Ollama モデルを別ワークスペースで実行し、完了・テスト・修正・重複・Tool 成功率・時間を比較する。
+- 方針: 有料 API なし。ワークスペース外・秘密情報はレビュー対象外。PR 提案は `executed: false` / `requires_user_approval: true` を固定し、git / gh を実行しない。レビューは現在内容を追加行とするスナップショット差分で、厳密な変更前後 diff ではない。
+- テスト: ruff 成功、pytest 502 passed（#151 追加後）。
 - PR: 作成予定
