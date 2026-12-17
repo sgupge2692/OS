@@ -52,6 +52,12 @@ def add_focus_parser(sub: argparse._SubParsersAction) -> None:
     app_list.add_argument("--days", type=int, default=7, help="直近日数 (既定: 7)")
     app_list.add_argument("--limit", type=int, default=100, help="最大件数 (既定: 100)")
     app_list.add_argument("--json", action="store_true", help="JSON で出力する")
+    app_switch = app_sub.add_parser("switch", help="アプリ切り替えを記録する（同意後のみ）")
+    app_switch.add_argument("--from-app", required=True, help="切り替え前のアプリ")
+    app_switch.add_argument("--to-app", required=True, help="切り替え後のアプリ")
+    app_switch.add_argument("--session-id", help="関連する集中セッションID")
+    app_switch.add_argument("--occurred-at", help="発生時刻 ISO (既定: 現在 UTC)")
+    app_switch.add_argument("--json", action="store_true", help="JSON で出力する")
 
     session = focus_sub.add_parser("session", help="集中セッション")
     session_sub = session.add_subparsers(dest="session_command", required=True)
@@ -106,6 +112,23 @@ def add_focus_parser(sub: argparse._SubParsersAction) -> None:
     suggest.add_argument("--days", type=int, default=7, help="集計日数 (既定: 7)")
     suggest.add_argument("--today", help="基準日 YYYY-MM-DD (既定: 今日)")
     suggest.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    adaptive = focus_sub.add_parser("adaptive", help="Adaptive Focus の分析と提案")
+    adaptive_sub = adaptive.add_subparsers(dest="adaptive_command", required=True)
+    adaptive_show = adaptive_sub.add_parser("show", help="時間帯・切り替え・復帰時間を分析して提案する")
+    adaptive_show.add_argument("--days", type=int, default=7, help="集計日数 (既定: 7)")
+    adaptive_show.add_argument("--today", help="基準日 YYYY-MM-DD (既定: 今日)")
+    adaptive_show.add_argument("--json", action="store_true", help="JSON で出力する")
+    adaptive_apply = adaptive_sub.add_parser(
+        "apply", help="確認済みの提案だけをローカル設定へ適用する"
+    )
+    adaptive_apply.add_argument("--suggestion-id", required=True, help="適用する提案ID")
+    adaptive_apply.add_argument("--days", type=int, default=7, help="集計日数 (既定: 7)")
+    adaptive_apply.add_argument("--today", help="基準日 YYYY-MM-DD (既定: 今日)")
+    adaptive_apply.add_argument(
+        "--confirm", action="store_true", help="設定変更を明示的に確認する（必須）"
+    )
+    adaptive_apply.add_argument("--json", action="store_true", help="JSON で出力する")
 
 
 def _store(settings: Settings) -> FocusStore:
@@ -175,6 +198,8 @@ def run_focus(args: argparse.Namespace, settings: Settings) -> int:
         print(f"推奨セッション: {result['soft_focus']['recommended_session_minutes']} 分")
         print(f"強制アプリ制限: {'有効' if result['soft_focus']['enforce_app_blocking'] else '無効'}")
         return 0
+    if args.focus_command == "adaptive":
+        return _run_adaptive(args, store)
     raise ValueError(f"不明な focus コマンドです: {args.focus_command}")
 
 
@@ -245,6 +270,18 @@ def _run_app(args: argparse.Namespace, store: FocusStore) -> int:
             _print_json(usage.to_dict())
         else:
             print(f"アプリ使用を記録しました: {usage.used_on} {usage.app_name} {usage.minutes} 分")
+        return 0
+    if args.app_command == "switch":
+        switch = store.record_app_switch(
+            args.from_app,
+            args.to_app,
+            session_id=args.session_id,
+            occurred_at=args.occurred_at,
+        )
+        if args.json:
+            _print_json(switch.to_dict())
+        else:
+            print(f"アプリ切り替えを記録しました: {switch.from_app} → {switch.to_app}")
         return 0
     if args.app_command == "list":
         from datetime import date, timedelta
@@ -345,6 +382,56 @@ def _run_session(args: argparse.Namespace, store: FocusStore) -> int:
     raise ValueError(f"不明な session コマンドです: {args.session_command}")
 
 
+def _run_adaptive(args: argparse.Namespace, store: FocusStore) -> int:
+    if args.adaptive_command == "apply":
+        result = store.apply_adaptive_suggestion(
+            args.suggestion_id,
+            days=args.days,
+            today=args.today,
+            confirmed=args.confirm,
+        )
+        if args.json:
+            _print_json(result)
+            return 0
+        settings = result["settings"]
+        print(f"提案を適用しました: {result['title']}")
+        print(
+            f"設定: {settings['session_minutes']} 分集中 / {settings['break_minutes']} 分休憩 / "
+            f"開始時刻 {settings['preferred_start_hour']} / "
+            f"娯楽アプリ警告 {'有効' if settings['app_warning_enabled'] else '無効'}"
+        )
+        print("強制アプリ制限: 無効（警告のみ）")
+        return 0
+    result = store.adaptive_suggest(days=args.days, today=args.today)
+    if args.json:
+        _print_json(result)
+        return 0
+    observations = result["observations"]
+    print(f"Adaptive Focus ({result['period']['start']} 〜 {result['period']['end']})")
+    print("時間帯別:")
+    for item in observations["time_of_day"]:
+        print(
+            f"  {item['label']}: {item['sessions']} セッション / "
+            f"{item['focus_minutes']} 分 / 平均 {item['avg_session_minutes']} 分"
+        )
+    switches = observations["app_switches"]
+    print(f"アプリ切り替え: {switches['count']} 回")
+    for item in switches["by_pair"][:5]:
+        print(f"  {item['from_app']} → {item['to_app']}: {item['count']} 回")
+    returns = observations["break_return"]
+    print(
+        f"休憩からの復帰: {returns['count']} 回 / 平均 {returns['avg_minutes']} 分 "
+        f"/ 中央値 {returns['median_minutes']} 分"
+    )
+    print("改善提案（すべてユーザー承認が必要。自動変更なし）:")
+    for item in result["suggestions"]:
+        print(f"  [{item['id']}] {item['title']}")
+        print(f"    理由: {item['reason']}")
+        print("    適用: focus adaptive apply --suggestion-id " + item["id"] + " --confirm")
+    print(f"強制アプリ制限: {'有効' if result['enforce_app_blocking'] else '無効'}")
+    return 0
+
+
 def _print_analysis(analysis: dict) -> None:
     period = analysis["period"]
     print(f"期間: {period['start']} 〜 {period['end']} ({period['days']}日)")
@@ -373,5 +460,12 @@ def _print_analysis(analysis: dict) -> None:
     if progress["daily_target"]:
         print(
             f"今日の目標: {progress['today_focus_minutes']}/{progress['daily_target']} 分 "
-            f"({progress['achievement']:.0%})"
+            f"({progress['achievement']:.0%}) / 達成 {progress['days_met']} 日"
+        )
+    switches = analysis["app_switches"]
+    print(f"アプリ切り替え: {switches['count']} 回")
+    returns = analysis["break_return"]
+    if returns["count"]:
+        print(
+            f"休憩からの復帰: {returns['count']} 回 / 平均 {returns['avg_minutes']} 分"
         )

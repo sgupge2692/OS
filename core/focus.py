@@ -13,8 +13,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+LOCAL_TIMEZONE = ZoneInfo("Asia/Tokyo")
 SESSION_STATUSES = ("active", "completed", "abandoned")
 INTERRUPTION_CATEGORIES = ("internal", "external", "notification", "other")
 APP_CATEGORIES = ("study", "communication", "entertainment", "other")
@@ -89,6 +91,27 @@ CREATE TABLE IF NOT EXISTS focus_breaks (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_focus_breaks_session ON focus_breaks(session_id);
+
+CREATE TABLE IF NOT EXISTS focus_app_switches (
+    id TEXT PRIMARY KEY,
+    session_id TEXT REFERENCES focus_sessions(id),
+    occurred_at TEXT NOT NULL,
+    from_app TEXT NOT NULL,
+    to_app TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_focus_app_switches_occurred
+    ON focus_app_switches(occurred_at);
+
+CREATE TABLE IF NOT EXISTS focus_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    suggestion_id TEXT,
+    session_minutes INTEGER NOT NULL DEFAULT 45,
+    break_minutes INTEGER NOT NULL DEFAULT 10,
+    preferred_start_hour INTEGER,
+    app_warning_enabled INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -146,6 +169,16 @@ def _positive_int(value: int | str, field_name: str) -> int:
         raise FocusError(f"{field_name} は整数で指定してください: {value}") from e
     if parsed <= 0:
         raise FocusError(f"{field_name} は 1 以上で指定してください")
+    return parsed
+
+
+def _validate_hour(value: int | str) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as e:
+        raise FocusError(f"preferred_start_hour は整数で指定してください: {value}") from e
+    if parsed < 0 or parsed > 23:
+        raise FocusError("preferred_start_hour は 0〜23 で指定してください")
     return parsed
 
 
@@ -336,6 +369,37 @@ class FocusBreak:
 
 
 @dataclass
+class AppSwitch:
+    id: str
+    session_id: str | None
+    occurred_at: str
+    from_app: str
+    to_app: str
+    created_at: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> AppSwitch:
+        return cls(
+            id=row["id"],
+            session_id=row["session_id"],
+            occurred_at=row["occurred_at"],
+            from_app=row["from_app"],
+            to_app=row["to_app"],
+            created_at=row["created_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "session_id": self.session_id,
+            "occurred_at": self.occurred_at,
+            "from_app": self.from_app,
+            "to_app": self.to_app,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass
 class AppUsage:
     id: str
     used_on: str
@@ -372,6 +436,23 @@ class AppUsage:
 def _minutes_between(start: str, end: str) -> int:
     delta = datetime.fromisoformat(end) - datetime.fromisoformat(start)
     return max(0, int(delta.total_seconds() // 60))
+
+
+def _local_hour(timestamp: str) -> int:
+    parsed = datetime.fromisoformat(timestamp)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(LOCAL_TIMEZONE).hour
+
+
+def _time_window(hour: int) -> str:
+    if 5 <= hour < 12:
+        return "morning"
+    if 12 <= hour < 17:
+        return "afternoon"
+    if 17 <= hour < 22:
+        return "evening"
+    return "night"
 
 
 SESSION_SELECT = """
@@ -425,7 +506,7 @@ class FocusStore:
             )
         if current < 1:
             conn.executescript(SCHEMA)
-            conn.execute("PRAGMA user_version = 2")
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return
         if current < 2:
             goal_columns = {row["name"] for row in conn.execute("PRAGMA table_info(focus_goals)")}
@@ -453,6 +534,32 @@ class FocusStore:
                 "CREATE INDEX IF NOT EXISTS idx_focus_breaks_session ON focus_breaks(session_id)"
             )
             conn.execute("PRAGMA user_version = 2")
+            current = 2
+        if current < 3:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS focus_app_switches ("
+                " id TEXT PRIMARY KEY,"
+                " session_id TEXT REFERENCES focus_sessions(id),"
+                " occurred_at TEXT NOT NULL,"
+                " from_app TEXT NOT NULL,"
+                " to_app TEXT NOT NULL,"
+                " created_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_focus_app_switches_occurred "
+                "ON focus_app_switches(occurred_at)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS focus_settings ("
+                " id INTEGER PRIMARY KEY CHECK (id = 1),"
+                " suggestion_id TEXT,"
+                " session_minutes INTEGER NOT NULL DEFAULT 45,"
+                " break_minutes INTEGER NOT NULL DEFAULT 10,"
+                " preferred_start_hour INTEGER,"
+                " app_warning_enabled INTEGER NOT NULL DEFAULT 0,"
+                " updated_at TEXT NOT NULL)"
+            )
+            conn.execute("PRAGMA user_version = 3")
 
     # ---- goals ---------------------------------------------------------
     def _ensure_writable(self) -> None:
@@ -598,6 +705,97 @@ class FocusStore:
         with self._connection() as conn:
             rows = conn.execute(query, params).fetchall()
         return [AppUsage.from_row(row) for row in rows]
+
+    def record_app_switch(
+        self,
+        from_app: str,
+        to_app: str,
+        *,
+        session_id: str | None = None,
+        occurred_at: str | datetime | None = None,
+    ) -> AppSwitch:
+        self._ensure_writable()
+        if not self.consent_status().enabled:
+            raise FocusError("アプリ切り替えログの収集には明示的な同意が必要です")
+        from_value = _clean_text(from_app)
+        to_value = _clean_text(to_app)
+        if not from_value or not to_value:
+            raise FocusError("from_app と to_app は必須です")
+        if len(from_value) > 100 or len(to_value) > 100:
+            raise FocusError("アプリ名は 100 文字以内にしてください")
+        if session_id is not None:
+            self.get_session(session_id)
+        switch = AppSwitch(
+            id=uuid.uuid4().hex,
+            session_id=session_id,
+            occurred_at=_parse_datetime(occurred_at, "occurred_at"),
+            from_app=from_value,
+            to_app=to_value,
+            created_at=_now(),
+        )
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_app_switches "
+                "(id, session_id, occurred_at, from_app, to_app, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    switch.id,
+                    switch.session_id,
+                    switch.occurred_at,
+                    switch.from_app,
+                    switch.to_app,
+                    switch.created_at,
+                ),
+            )
+        return switch
+
+    def list_app_switches(
+        self,
+        *,
+        since: str | date | None = None,
+        until: str | date | None = None,
+        limit: int = 500,
+    ) -> list[AppSwitch]:
+        since_value = _parse_date(since, "since", required=False)
+        until_value = _parse_date(until, "until", required=False)
+        clauses: list[str] = []
+        params: list[object] = []
+        if since_value:
+            clauses.append("occurred_at >= ?")
+            params.append(since_value)
+        if until_value:
+            clauses.append("occurred_at < ?")
+            params.append((date.fromisoformat(until_value) + timedelta(days=1)).isoformat())
+        query = "SELECT * FROM focus_app_switches"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY occurred_at ASC, rowid ASC LIMIT ?"
+        params.append(int(limit))
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [AppSwitch.from_row(row) for row in rows]
+
+    def get_settings(self) -> dict:
+        defaults = {
+            "suggestion_id": None,
+            "session_minutes": DEFAULT_SESSION_MINUTES,
+            "break_minutes": 10,
+            "preferred_start_hour": None,
+            "app_warning_enabled": False,
+            "updated_at": None,
+        }
+        with self._connection() as conn:
+            row = conn.execute("SELECT * FROM focus_settings WHERE id = 1").fetchone()
+        if row is None:
+            return defaults
+        return {
+            "suggestion_id": row["suggestion_id"],
+            "session_minutes": row["session_minutes"],
+            "break_minutes": row["break_minutes"],
+            "preferred_start_hour": row["preferred_start_hour"],
+            "app_warning_enabled": bool(row["app_warning_enabled"]),
+            "updated_at": row["updated_at"],
+        }
 
     # ---- sessions ------------------------------------------------------
     def get_session(self, session_id: str) -> FocusSession:
@@ -1027,6 +1225,19 @@ class FocusStore:
                 "ORDER BY used_on DESC, created_at DESC",
                 (start_text, end_text),
             ).fetchall()
+            switch_rows = conn.execute(
+                "SELECT * FROM focus_app_switches "
+                "WHERE occurred_at >= ? AND occurred_at < ? "
+                "ORDER BY occurred_at ASC, rowid ASC",
+                (start_text, (end + timedelta(days=1)).isoformat()),
+            ).fetchall()
+            break_rows = conn.execute(
+                "SELECT b.started_at, b.ended_at FROM focus_breaks b "
+                "JOIN focus_sessions s ON s.id = b.session_id "
+                "WHERE s.started_on >= ? AND s.started_on <= ? "
+                "AND b.ended_at IS NOT NULL",
+                (start_text, end_text),
+            ).fetchall()
 
         by_reason: dict[str, int] = {}
         by_category: dict[str, int] = {}
@@ -1066,12 +1277,64 @@ class FocusStore:
             app_totals[item.app_name] = app_totals.get(item.app_name, 0) + item.minutes
             category_totals[item.category] = category_totals.get(item.category, 0) + item.minutes
 
+        interruption_counts: dict[str, int] = {}
+        for row in interruption_rows:
+            interruption_counts[row["session_id"]] = (
+                interruption_counts.get(row["session_id"], 0) + 1
+            )
+        window_meta = [
+            ("morning", "午前", 5, 9),
+            ("afternoon", "午後", 12, 13),
+            ("evening", "夕方", 17, 18),
+            ("night", "夜間", 22, 21),
+        ]
+        time_buckets = {
+            key: {
+                "window": key,
+                "label": label,
+                "suggested_start_hour": hour,
+                "sessions": 0,
+                "focus_minutes": 0,
+                "interruptions": 0,
+            }
+            for key, label, _, hour in window_meta
+        }
+        for session in ended:
+            key = _time_window(_local_hour(session.started_at))
+            bucket = time_buckets[key]
+            bucket["sessions"] += 1
+            if session.status == "completed":
+                bucket["focus_minutes"] += session.actual_minutes or 0
+            bucket["interruptions"] += interruption_counts.get(session.id, 0)
+        for bucket in time_buckets.values():
+            bucket["avg_session_minutes"] = (
+                round(bucket["focus_minutes"] / bucket["sessions"], 1)
+                if bucket["sessions"]
+                else 0.0
+            )
+
+        switches = [AppSwitch.from_row(row) for row in switch_rows]
+        pair_counts: dict[tuple[str, str], int] = {}
+        for switch in switches:
+            pair = (switch.from_app, switch.to_app)
+            pair_counts[pair] = pair_counts.get(pair, 0) + 1
+
+        return_minutes = sorted(
+            _minutes_between(row["started_at"], row["ended_at"])
+            for row in break_rows
+            if row["ended_at"] is not None
+        )
         ratings = [item.rating for item in ended if item.rating is not None]
         reflections = [item for item in ended if item.reflection]
         goal = self.get_goal()
         today_focus = next(
             (entry["focus_minutes"] for entry in by_day_map.values() if entry["date"] == end_text),
             0,
+        )
+        days_met = (
+            sum(1 for entry in by_day_map.values() if entry["focus_minutes"] >= goal.daily_minutes)
+            if goal
+            else 0
         )
         return {
             "period": {"start": start_text, "end": end_text, "days": days_value},
@@ -1129,13 +1392,52 @@ class FocusStore:
                     )
                 ],
             },
+            "app_switches": {
+                "count": len(switches),
+                "by_pair": [
+                    {"from_app": pair[0], "to_app": pair[1], "count": count}
+                    for pair, count in sorted(
+                        pair_counts.items(), key=lambda pair: (-pair[1], pair[0])
+                    )
+                ],
+            },
+            "time_of_day": [time_buckets[key] for key, _, _, _ in window_meta],
+            "break_return": {
+                "count": len(return_minutes),
+                "avg_minutes": (
+                    round(sum(return_minutes) / len(return_minutes), 1)
+                    if return_minutes
+                    else None
+                ),
+                "median_minutes": (
+                    return_minutes[len(return_minutes) // 2]
+                    if return_minutes
+                    else None
+                ),
+                "min_minutes": return_minutes[0] if return_minutes else None,
+                "max_minutes": return_minutes[-1] if return_minutes else None,
+            },
             "goal": goal.to_dict() if goal else None,
             "goal_progress": {
                 "today_focus_minutes": today_focus,
+                "period_focus_minutes": focus_minutes,
                 "daily_target": goal.daily_minutes if goal else None,
+                "weekly_target": goal.weekly_minutes if goal else None,
                 "achievement": (
                     round(today_focus / goal.daily_minutes, 2)
                     if goal and goal.daily_minutes
+                    else None
+                ),
+                "days_met": days_met,
+                "days_counted": days_value,
+                "period_achievement": (
+                    round(focus_minutes / goal.daily_minutes / days_value, 2)
+                    if goal and goal.daily_minutes
+                    else None
+                ),
+                "weekly_achievement": (
+                    round(focus_minutes / goal.weekly_minutes, 2)
+                    if goal and goal.weekly_minutes
                     else None
                 ),
             },
@@ -1206,4 +1508,218 @@ class FocusStore:
                 ),
             },
             "analysis": analysis,
+        }
+
+    def adaptive_suggest(self, *, days: int = 7, today: str | date | None = None) -> dict:
+        analysis = self.analyze(days=days, today=today)
+        settings = self.get_settings()
+        suggestions: list[dict] = []
+        sessions = analysis["sessions"]
+        ended_sessions = sessions + analysis["abandoned_sessions"]
+        avg_minutes = analysis["avg_session_minutes"]
+        interruptions_per_session = analysis["interruptions_per_session"]
+        completion_rate = analysis["completion_rate"]
+
+        if ended_sessions > 0 and (avg_minutes >= 40 or interruptions_per_session >= 1.0):
+            suggestions.append(
+                {
+                    "id": "break_45_10",
+                    "title": "45分集中＋10分休憩",
+                    "reason": (
+                        f"平均集中時間は {avg_minutes} 分、1セッションあたりの中断は "
+                        f"{interruptions_per_session} 回です。長すぎる区切りを短くし休憩を挟みます。"
+                    ),
+                    "evidence": {
+                        "avg_session_minutes": avg_minutes,
+                        "interruptions_per_session": interruptions_per_session,
+                        "sessions": sessions,
+                    },
+                    "proposed_settings": {"session_minutes": 45, "break_minutes": 10},
+                    "requires_user_approval": True,
+                }
+            )
+
+        if ended_sessions > 0 and (
+            interruptions_per_session >= 1.5 or completion_rate < 0.7
+        ):
+            suggestions.append(
+                {
+                    "id": "task_split",
+                    "title": "25分単位にタスクを分割",
+                    "reason": (
+                        f"完了率は {round(completion_rate * 100)}%、中断は1セッションあたり "
+                        f"{interruptions_per_session} 回です。作業を25分で切れる単位に分けます。"
+                    ),
+                    "evidence": {
+                        "completion_rate": completion_rate,
+                        "interruptions_per_session": interruptions_per_session,
+                        "abandoned_sessions": analysis["abandoned_sessions"],
+                    },
+                    "proposed_settings": {"session_minutes": 25, "break_minutes": 5},
+                    "requires_user_approval": True,
+                }
+            )
+
+        app_usage = analysis["app_usage"]
+        entertainment = sum(
+            item["minutes"]
+            for item in app_usage["by_category"]
+            if item["category"] == "entertainment"
+        )
+        total_app_minutes = app_usage["total_minutes"]
+        if entertainment >= 20 or (
+            total_app_minutes > 0 and entertainment / total_app_minutes >= 0.2
+        ):
+            suggestions.append(
+                {
+                    "id": "sns_warning",
+                    "title": "娯楽アプリ利用前の警告を有効化",
+                    "reason": (
+                        f"期間中の娯楽系アプリ利用は {entertainment} 分"
+                        f"（アプリ利用合計 {total_app_minutes} 分）です。"
+                        "開始前の警告だけを表示し、強制終了は行いません。"
+                    ),
+                    "evidence": {
+                        "entertainment_minutes": entertainment,
+                        "total_app_minutes": total_app_minutes,
+                    },
+                    "proposed_settings": {"app_warning_enabled": True},
+                    "requires_user_approval": True,
+                }
+            )
+
+        active_windows = [item for item in analysis["time_of_day"] if item["sessions"] > 0]
+        if active_windows:
+            best = sorted(
+                active_windows,
+                key=lambda item: (-item["avg_session_minutes"], -item["focus_minutes"], item["window"]),
+            )[0]
+            if settings["preferred_start_hour"] != best["suggested_start_hour"]:
+                suggestions.append(
+                    {
+                        "id": "start_time",
+                        "title": f"{best['label']}（{best['suggested_start_hour']}時台）から開始",
+                        "reason": (
+                            f"時間帯別の平均集中時間は「{best['label']}」が "
+                            f"{best['avg_session_minutes']} 分で最も長く、"
+                            f"集中は {best['focus_minutes']} 分でした。"
+                        ),
+                        "evidence": {
+                            "window": best["window"],
+                            "label": best["label"],
+                            "avg_session_minutes": best["avg_session_minutes"],
+                            "focus_minutes": best["focus_minutes"],
+                            "sessions": best["sessions"],
+                        },
+                        "proposed_settings": {
+                            "preferred_start_hour": best["suggested_start_hour"]
+                        },
+                        "requires_user_approval": True,
+                    }
+                )
+
+        if not suggestions:
+            suggestions.append(
+                {
+                    "id": "start_small",
+                    "title": "25分のセッションから開始",
+                    "reason": "十分な記録がまだありません。まず25分の集中と5分の休憩を試します。",
+                    "evidence": {"sessions": sessions, "days": analysis["period"]["days"]},
+                    "proposed_settings": {"session_minutes": 25, "break_minutes": 5},
+                    "requires_user_approval": True,
+                }
+            )
+
+        return {
+            "period": analysis["period"],
+            "observations": {
+                "time_of_day": analysis["time_of_day"],
+                "app_switches": analysis["app_switches"],
+                "break_return": analysis["break_return"],
+                "goal_progress": analysis["goal_progress"],
+                "avg_session_minutes": avg_minutes,
+                "interruptions_per_session": interruptions_per_session,
+            },
+            "suggestions": suggestions,
+            "settings": settings,
+            "automatic_changes": False,
+            "requires_user_approval_for_changes": True,
+            "enforce_app_blocking": False,
+            "disclaimer": (
+                "提案は記録の傾向に基づく仮説です。設定変更はユーザーが確認した場合のみ行い、"
+                "アプリの強制終了や制限は行いません。"
+            ),
+        }
+
+    def apply_adaptive_suggestion(
+        self,
+        suggestion_id: str,
+        *,
+        days: int = 7,
+        today: str | date | None = None,
+        confirmed: bool = False,
+    ) -> dict:
+        self._ensure_writable()
+        if not confirmed:
+            raise FocusError("提案の適用には明示的な確認が必要です")
+        suggestion_key = _clean_text(suggestion_id)
+        if not suggestion_key:
+            raise FocusError("suggestion_id は必須です")
+        adaptive = self.adaptive_suggest(days=days, today=today)
+        match = next(
+            (item for item in adaptive["suggestions"] if item["id"] == suggestion_key),
+            None,
+        )
+        if match is None:
+            raise FocusError(f"適用可能な提案が見つかりません: {suggestion_key}")
+        proposed = match["proposed_settings"]
+        current = adaptive["settings"]
+        merged = {
+            "session_minutes": current["session_minutes"],
+            "break_minutes": current["break_minutes"],
+            "preferred_start_hour": current["preferred_start_hour"],
+            "app_warning_enabled": current["app_warning_enabled"],
+        }
+        for key, value in proposed.items():
+            if key not in merged:
+                continue
+            if key == "app_warning_enabled":
+                merged[key] = bool(value)
+            elif key == "preferred_start_hour":
+                merged[key] = _validate_hour(value)
+            else:
+                merged[key] = _positive_int(value, key)
+        if merged["session_minutes"] > 600:
+            raise FocusError("session_minutes は 600 以下にしてください")
+        if merged["break_minutes"] > 120:
+            raise FocusError("break_minutes は 120 以下にしてください")
+        updated_at = _now()
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_settings "
+                "(id, suggestion_id, session_minutes, break_minutes, preferred_start_hour, "
+                " app_warning_enabled, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET suggestion_id = excluded.suggestion_id, "
+                " session_minutes = excluded.session_minutes, "
+                " break_minutes = excluded.break_minutes, "
+                " preferred_start_hour = excluded.preferred_start_hour, "
+                " app_warning_enabled = excluded.app_warning_enabled, "
+                " updated_at = excluded.updated_at",
+                (
+                    suggestion_key,
+                    merged["session_minutes"],
+                    merged["break_minutes"],
+                    merged["preferred_start_hour"],
+                    int(merged["app_warning_enabled"]),
+                    updated_at,
+                ),
+            )
+        return {
+            "applied": suggestion_key,
+            "title": match["title"],
+            "reason": match["reason"],
+            "settings": self.get_settings(),
+            "requires_user_approval": True,
+            "auto_applied": False,
+            "enforce_app_blocking": False,
         }

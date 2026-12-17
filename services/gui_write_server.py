@@ -498,12 +498,16 @@ class WriteGuiHandler(GuiHandler):
         focus_path = self.settings.data_root / "focus.db"
         goal = None
         active = None
+        adaptive_suggestions: list[dict] = []
+        preferences = None
         store_error = ""
         if focus_path.exists():
             try:
                 store = FocusStore(focus_path, readonly=True)
                 goal = store.get_goal()
                 active = store.active_session()
+                adaptive_suggestions = store.adaptive_suggest(days=7)["suggestions"]
+                preferences = store.get_settings()
             except FocusError as exc:
                 store_error = str(exc)
         mode = (
@@ -565,6 +569,42 @@ class WriteGuiHandler(GuiHandler):
         subject_value = _esc(goal_values.get("subject") or "")
         default_minutes_value = _esc(goal_values.get("default_session_minutes", 45))
         description_value = _esc(goal_values.get("description") or "")
+        preferences_html = ""
+        if preferences:
+            preferences_html = (
+                f"<p class=\"empty\">現在のローカル設定: {preferences['session_minutes']} 分集中 / "
+                f"{preferences['break_minutes']} 分休憩 / 開始時刻 "
+                f"{_esc(preferences['preferred_start_hour'])} / 娯楽アプリ警告 "
+                f"{'有効' if preferences['app_warning_enabled'] else '無効'}"
+                "（強制制限は行いません）</p>"
+            )
+        adaptive_forms = []
+        for item in adaptive_suggestions:
+            adaptive_forms.append(
+                f"""
+                <form method="post" action="/write/focus/propose">
+                  {_hidden('csrf_token', csrf)}
+                  {_hidden('idempotency_key', uuid.uuid4().hex)}
+                  {_hidden('action', 'adaptive_apply')}
+                  {_hidden('suggestion_id', item['id'])}
+                  <p><strong>{_esc(item['title'])}</strong></p>
+                  <p class="muted">{_esc(item['reason'])}</p>
+                  <button type="submit">この提案を確認して適用</button>
+                </form>"""
+            )
+        adaptive_html = (
+            "<h2>Adaptive Focus 提案</h2>"
+            "<div class=\"section\">"
+            + preferences_html
+            + (
+                "".join(adaptive_forms)
+                if adaptive_forms
+                else "<p class=\"empty\">適用可能な提案はありません。</p>"
+            )
+            + "<p class=\"muted\">提案は仮説であり、自動では変更しません。"
+            "ボタンから作成した操作もプレビュー→承認→実行が必要です。"
+            "アプリの強制終了・制限は行いません。</p></div>"
+        )
         body = f"""
         <h1>Focus 操作</h1>{self._nav(csrf)}
         <p class="empty">{_esc(mode)}。すべての操作はプレビュー→承認→実行の順で確定します。</p>
@@ -590,6 +630,7 @@ class WriteGuiHandler(GuiHandler):
           <button type="submit">目標を設定</button>
         </form>
         </div>
+        {adaptive_html}
         <p class="muted"><a href="/focus">Focus 画面へ戻る</a></p>
         """
         self._respond_html(200, body, send_body=send_body, title="Focus 操作")
@@ -625,6 +666,9 @@ class WriteGuiHandler(GuiHandler):
                 value = fields.get(name, "").strip()
                 if value:
                     payload[name] = value
+        elif action == "adaptive_apply":
+            kind = "focus.adaptive.apply"
+            payload = {"suggestion_id": fields.get("suggestion_id", "").strip()}
         else:
             raise WriteRouteError("Focus 操作が不正です", 400)
         result = self.approval_flow.create(

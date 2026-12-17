@@ -445,6 +445,14 @@ class ApprovalFlow:
                 abandon=bool(payload.get("abandon", False)),
             )
             return {"session": session.to_dict()}
+        if kind == "focus.adaptive.apply":
+            applied = store.apply_adaptive_suggestion(
+                payload["suggestion_id"],
+                days=payload.get("days") or 7,
+                today=payload.get("today"),
+                confirmed=True,
+            )
+            return {"adaptive": applied}
         raise ApprovalError(f"未対応の Focus 操作です: {kind}")
 
     def audit(self, operation_id: str | None = None) -> dict:
