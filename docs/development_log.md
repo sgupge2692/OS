@@ -556,4 +556,12 @@
 - 機能: Focus DB スキーマ v4（`focus_experiments`, `focus_experiment_runs`）。`focus experiment create/list/record/compare` を追加し、集中時間・中断回数・進捗率・主観的集中度・疲労度を条件 A/B ごとに平均比較。終了済みセッションからの記録自動補完、GUI の比較表・注意書き表示、承認フローの作成/記録を追加。
 - 安全: 比較は自己記録の傾向であり `conclusive: false` を常に返す。各条件3回未満はデータ不十分として判断を保留し、十分でも因果関係を断定しない。既存 DB は追加テーブルのみで v4 移行、記録は追記専用。外部送信・アプリ制限なし。
 - テスト: ruff 成功、pytest 成功。実験作成/記録/比較、不十分データ判定、非断定・注意書き、入力検証、進行中セッション拒否、v2→v4 移行、CLI/GUI/承認フローを確認。
+- PR: #145 / マージ: Squash `a70a0b8`
+
+### #141 macOS App Restriction 調査（Phase 4・docs のみ）
+
+- 変更: `docs/macos_app_restriction.md`, `README.md`, `docs/development_log.md`
+- 内容: Screen Time API（FamilyControls / ManagedSettings / DeviceActivity）の対応 OS・entitlement・Mac Catalyst の Sandbox 制約、INFocusStatusCenter の限界、NSWorkspace による観測、NSRunningApplication の Sandbox 制約、代替案、実装時の必須ゲートを整理。
+- 判断: 現時点で強制終了・アプリブロック・OS 設定変更は実装しない。OS 保護機構の回避・非 Sandbox 化・権限昇格は禁止。将来の自動化はユーザー主導の Shortcuts/Focus 案内または同意済みローカル観測に限定し、別 Issue とユーザー承認を必須にする。
+- テスト: docs のみのためコード変更なし。ruff / 既存 pytest 成功。
 - PR: 作成予定
