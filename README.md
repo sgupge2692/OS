@@ -359,6 +359,7 @@ python3 -m ryotaos code agent --task-file task.md --workspace demo --model qwen2
 python3 -m ryotaos code requirements --task "FizzBuzz の CLI と pytest テストを作る"
 python3 -m ryotaos code pr-plan --workspace demo --review
 python3 -m ryotaos code evaluate --task "hello.py を作る" --model gemma2:2b --model qwen2.5-coder:14b
+python3 -m ryotaos code e2e --task "TODO管理Webアプリを作って" --workspace coding-e2e-todo
 ```
 - Tool: `list_skills` / `read_file` / `write_file` / `edit_file` / `list_files` / `run_tests` / `inspect_project` / `git_status` / `git_diff`
 - ワークスペース外・秘密情報・任意シェルコマンドは拒否する
@@ -367,7 +368,8 @@ python3 -m ryotaos code evaluate --task "hello.py を作る" --model gemma2:2b -
 - 自然言語から要件定義を生成し、`--review` で Multi-Agent Review を実行できる
 - PR 提案は `code pr-plan` で生成するが、実行は常に未実行・ユーザー承認必須
 - 複数モデルの比較は `code evaluate`（別ワークスペース、ローカル Ollama のみ）
-- 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md`
+- 自然言語から TODO Web アプリの生成・テスト・修正・ローカル起動まで検証する `code e2e`
+- 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md` / `docs/coding_agent_e2e.md`
 
 ### Web App Generator (CLI)
 自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。

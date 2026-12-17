@@ -33,6 +33,12 @@ from core.coding_review import (
 )
 from core.config import Settings
 from core.llm import provider_from_settings
+from services.coding_e2e import DEFAULT_TASK as E2E_DEFAULT_TASK
+from services.coding_e2e import DEFAULT_WORKSPACE as E2E_DEFAULT_WORKSPACE
+from services.coding_e2e import (
+    CodingE2EError,
+    run_todo_webapp_e2e,
+)
 from services.web_app_generator import WebAppError, generate_web_app
 
 
@@ -105,6 +111,19 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     evaluate.add_argument("--max-fixes", type=int, default=2, help="テスト失敗の最大修正回数")
     evaluate.add_argument("--timeout", type=float, default=180.0, help="LLM 応答のタイムアウト秒")
     evaluate.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    e2e = code_sub.add_parser("e2e", help="自然言語から TODO Web アプリ生成・テスト・起動まで検証する")
+    e2e_task = e2e.add_mutually_exclusive_group()
+    e2e_task.add_argument("--task", help=f"タスク内容（既定: {E2E_DEFAULT_TASK}）")
+    e2e_task.add_argument("--task-file", help="タスク内容のファイル")
+    e2e.add_argument("--workspace", default=E2E_DEFAULT_WORKSPACE, help="新規ワークスペース名")
+    e2e.add_argument("--model", help="Ollama モデル（既定: 設定値）")
+    e2e.add_argument("--skip-install", action="store_true", help="venv / npm install を省略する")
+    e2e.add_argument("--skip-frontend", action="store_true", help="frontend テストを省略する")
+    e2e.add_argument("--skip-agent", action="store_true", help="Local Coding Agent を省略する")
+    e2e.add_argument("--skip-local", action="store_true", help="ローカル起動 smoke test を省略する")
+    e2e.add_argument("--timeout", type=float, default=120.0, help="LLM 応答のタイムアウト秒")
+    e2e.add_argument("--json", action="store_true", help="JSON で出力する")
 
     webapp = code_sub.add_parser("webapp", help="自然言語の仕様から TODO Web アプリを生成する")
     webapp.add_argument("--spec", required=True, help="自然言語の仕様")
@@ -354,6 +373,50 @@ def _run_evaluate(args, settings: Settings) -> int:
     return 0
 
 
+def _run_code_e2e(args, settings: Settings) -> int:
+    try:
+        if getattr(args, "task", None) or getattr(args, "task_file", None):
+            task = _read_task(args)
+        else:
+            task = E2E_DEFAULT_TASK
+        report = run_todo_webapp_e2e(
+            settings,
+            task=task,
+            workspace_name=args.workspace,
+            model=args.model,
+            install=not args.skip_install,
+            run_frontend=not args.skip_frontend,
+            run_agent=not args.skip_agent,
+            run_local=not args.skip_local,
+            timeout_sec=args.timeout,
+        )
+    except (CodingAgentRunError, CodingE2EError, WebAppError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        print(f"E2E: {report['status']}")
+        print(f"ワークスペース: {report['workspace']}")
+        print(f"要件: {report['requirements']['goal']}")
+        for check in report["checks"]:
+            mark = "OK" if check["ok"] else "NG"
+            suffix = " (skipped)" if check.get("skipped") else ""
+            print(f"  [{mark}] {check['name']}{suffix}")
+        agent = report.get("agent")
+        if agent:
+            print(
+                f"Agent: {agent.get('status')} / steps={agent.get('steps', 0)} "
+                f"/ fixes={agent.get('fixes', 0)}"
+            )
+        local = report.get("local")
+        if local and local.get("url"):
+            print(f"ローカル起動: {local['url']} ({'OK' if local.get('ok') else 'NG'})")
+        if report.get("error"):
+            print(f"エラー: {report['error']}", file=sys.stderr)
+    return 0 if report["status"] == "completed" else 2
+
+
 def _run_web_app(args: argparse.Namespace, settings: Settings) -> int:
     try:
         workspace = resolve_workspace(
@@ -389,6 +452,8 @@ def run_coding(args: argparse.Namespace, settings: Settings) -> int:
         return _run_pr_plan(args, settings)
     if args.code_command == "evaluate":
         return _run_evaluate(args, settings)
+    if args.code_command == "e2e":
+        return _run_code_e2e(args, settings)
     if args.code_command == "webapp":
         return _run_web_app(args, settings)
     if args.code_command == "status":
