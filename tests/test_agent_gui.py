@@ -131,3 +131,23 @@ def test_assistant_rejects_post(gui):
         assert response.getheader("Allow") == "GET, HEAD"
     finally:
         connection.close()
+
+
+def test_insights_page_is_read_only(gui):
+    server, cfg = gui
+    before = {
+        path.name: path.read_bytes()
+        for path in cfg.data_root.glob("*.db")
+    }
+    status, headers, body = get(server, "/insights")
+    assert status == 200
+    assert "根拠のある改善提案" in body
+    assert "ドメイン別の実測値" in body
+    assert "利用不可" in body
+    assert "default-src 'none'" in headers["Content-Security-Policy"]
+    after = {
+        path.name: path.read_bytes()
+        for path in cfg.data_root.glob("*.db")
+    }
+    assert before == after
+    assert not (cfg.data_root / "focus.db").exists()

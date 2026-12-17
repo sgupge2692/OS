@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-17  
-基準コミット: `59da408`（#152 iPhone 接続の安全な準備後）
+基準コミット: `f4a6690`（#158 Coding Agent E2E 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,15 +10,15 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「日々の情報を判断に変えること」と「安全な書き込みの実装判断」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Local LLM Provider（Ollama）・Web App Generator（TODO テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Focus の GUI/分析連携、Multi-Agent の会議・Coding Agent 連携、知識検索の強化、フィットネス分析の高度化である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Local LLM Provider（Ollama）・Web App Generator（TODO テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・Personal Insights（学習・集中・筋トレ・就活の横断分析）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Focus の GUI/分析連携、Multi-Agent の会議・Coding Agent 連携、知識検索の強化、フィットネス分析の高度化である。
 
 ## 2. Git / CI
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR はマージ済み（`59da408`） |
+| main | クリーン。最新の機能 PR はマージ済み（`f4a6690`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 512 passed（#158 追加後） |
+| テスト | `pytest` 520 passed（#159 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -93,6 +93,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `services/lecture_pipeline.py`: 科目判定 → 音声化 → 文字起こし → 原動画移動 → ジョブ記録。失敗時は原本を保持。
 - `services/downloads_watcher.py`: Downloads のポーリング監視。安定判定（10秒×3回 + 30秒静止）、一時ファイル除外、未分類の保留、再警告抑制。
 - `services/downloads_watcher/service.sh`: launchd 登録。Python watcher を起動。
+- `core/personal_insights.py` / `ryotaos/insights_cli.py`: 学習・集中・筋トレ・就活の既存分析を読み取り専用で横断し、実データを根拠にした提案とデータ不足を返す。DB未作成時は非作成。GUI の `/insights` からも閲覧できる。
 - `services/gui_server.py`: 標準ライブラリのみの読み取り専用 HTTP/HTML サーバー。ダッシュボード、個別ページ（`/fitness` に28日分析を含む）、`/daily`、`/notifications`、`/assistant`、`/exam` を提供。loopback bind、Host 制限（userinfo・不正 IPv6 も拒否）、GET/HEAD のみ、CSP/nosniff/no-store/frame 拒否。Docker 用の `--allow-container-bind` は `0.0.0.0` / `::` のみ許可。
 - `Dockerfile` / `compose.yaml` / `.dockerignore`: CLI と GUI のコンテナ実行。runtime / test のマルチステージ、非 root、capability 全削除、`no-new-privileges`、read-only root、OCI バージョンラベル、データ・ログ・秘密情報を除外。
 - `.github/workflows/release.yml`: `v*` タグ時のみ version を検証し、test イメージを実行してから runtime を GHCR へ公開。`latest` は安定版のみ。
@@ -114,6 +115,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - ダッシュボード: 8セクション、DB未作成時の非作成、読み取り前後のDBハッシュ不変、readonly書き込み拒否、Watcher状態解析を確認
 - Main Agent GUI: 読み取り Skill のルーティング、書き込み拒否、XSS エスケープ、実行ログ、スキーマ検証、POST 拒否を確認
 - Daily Assistant: DB未作成時の非作成、DBハッシュ不変、期限切れ・面接・試験の優先順位、CLI JSON、GUI/自然言語連携を確認
+- Personal Insights: 4DB横断、DB未作成時の非作成、読み取り前後のDBハッシュ不変、根拠付き提案、データ不足の明示、CLI JSON を確認
 - Exam Generator: ノート/過去問の生成、重複排除、出典必須、未対応形式、CLI JSON、上書き拒否、弱点候補、Main Agent、GUI を確認
 - Smart Notifications: DB未作成時の非作成、DBハッシュ不変、期限切れ・試験・面接・ES期限の優先順位、重複排除、Horizon、CLI JSON、Main Agent、GUI を確認
 - ハードニング: GUI タグ正規化・LIKE エスケープ、Career 日付の datetime 正規化、Coding Agent の危険パッチ拒否、Host 検証を追加
@@ -215,6 +217,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 29. iPhone PWA 対応（`docs/pwa_iphone.md`）で manifest、Service Worker、アイコン、モバイル向け CSS を追加し、`gui --readiness` で接続準備を確認できる。Service Worker は個人データを含むページ・`/write`・API をキャッシュせずネットワークのみで処理する。外部公開・LAN 公開・認証方式の変更は行わず、公開設定はユーザーが管理する。CSP は `default-src 'none'` を維持する。HTTPS / セッション / Mac スリープ / 外部公開ゲートは同 docs に記載。
 
 30. Coding Agent E2E（`docs/coding_agent_e2e.md`）で自然言語から TODO Web アプリの要件定義・生成・Local Coding Agent 確認・backend/frontend テスト・loopback 起動/CRUD smoke まで検証できる。専用ワークスペースのみ使用し、既存プロジェクトや既存 DB は変更しない。commit/push/PR は行わない。
+
+31. Personal Insights（`docs/personal_insights.md`）は学習・集中・筋トレ・就活の既存分析を横断し、実測値の件数・数値を根拠に決定論的な提案を返す読み取り専用分析。DB未作成時は作成せず、データ不足・分析不可を明示する。因果関係や心理状態は推定しない。CLI `insights` から利用できる。
 
 ## 8. 更新ルール
 
