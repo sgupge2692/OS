@@ -504,5 +504,5 @@
 - 機能: 自然言語の仕様から TODO アプリ（FastAPI + SQLite + React/Vite + Docker Compose）をテンプレート生成。`code webapp --spec --workspace --title --force --json`。
 - 安全: 出力先は `data/workspace` 配下のみ。既存ファイルは `--force` なしで拒否。秘密情報・`.env` は生成しない。タイトルをサニタイズし、単一パス置換でプレースホルダ再展開を防ぐ。commit / push / PR / merge は行わない。
 - 制限: MVP は TODO アプリのみ。認証・マイグレーション・本番デプロイ・GUI 連携は未実装。
-- テスト: ruff 成功、pytest 全件成功（Web App Generator 8 件を追加）。
-- PR: 作成予定
+- テスト: ruff 成功、pytest 432 passed（Web App Generator 20 件）。
+- PR: #130 / マージ: Squash `eb24d10`
