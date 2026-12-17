@@ -564,4 +564,12 @@
 - 内容: Screen Time API（FamilyControls / ManagedSettings / DeviceActivity）の対応 OS・entitlement・Mac Catalyst の Sandbox 制約、INFocusStatusCenter の限界、NSWorkspace による観測、NSRunningApplication の Sandbox 制約、代替案、実装時の必須ゲートを整理。
 - 判断: 現時点で強制終了・アプリブロック・OS 設定変更は実装しない。OS 保護機構の回避・非 Sandbox 化・権限昇格は禁止。将来の自動化はユーザー主導の Shortcuts/Focus 案内または同意済みローカル観測に限定し、別 Issue とユーザー承認を必須にする。
 - テスト: docs のみのためコード変更なし。ruff / 既存 pytest 成功。
+- PR: #146 / マージ: Squash `58a8c39`
+
+### #142 iPhone PWA（Phase 5）
+
+- 変更: `services/gui_server.py`, `services/gui_assets/`, `tests/test_pwa.py`, `docs/pwa_iphone.md`, `README.md`, `docs/current_status.md`
+- 内容: manifest、Service Worker、PWA 登録スクリプト、192/512/apple-touch アイコン、iPhone 向けレスポンシブ CSS、必要最小限の CSP 追加（`default-src 'none'` 維持）、docs 追加。
+- 方針: 個人データを含むページ・書き込み系・API は Service Worker でキャッシュしない。外部送信・外部 URL・認証変更・公開設定の自動変更なし。
+- テスト: ruff 成功、pytest 成功。manifest/アイコン PNG/Service Worker 非キャッシュ/同一オリジン登録/CSP/HEAD/404 を確認。
 - PR: 作成予定
