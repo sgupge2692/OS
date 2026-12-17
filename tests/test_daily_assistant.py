@@ -6,6 +6,7 @@ from datetime import date
 from agents.daily_assistant import DailyAssistant, format_daily
 from core.career import CareerStore
 from core.config import Settings
+from core.focus import FocusStore
 from core.study import StudyStore
 from ryotaos.cli import main
 
@@ -37,7 +38,11 @@ def test_daily_does_not_create_missing_databases(tmp_path):
     assert sections["fitness"]["available"] is False
     assert sections["development"]["available"] is False
     assert sections["goals"]["available"] is False
+    assert data["improvement"]["available"] is False
+    assert data["improvement"]["recommended_focus_minutes"] is None
+    assert len(data["improvement"]["data_gaps"]) == 4
     assert "未登録" in format_daily(data)
+    assert "データ不足" in format_daily(data)
 
 
 def test_daily_prioritizes_overdue_and_upcoming_items(tmp_path):
@@ -119,3 +124,69 @@ def test_daily_cli_json(tmp_path, capsys):
     data = json.loads(capsys.readouterr().out)
     assert data["date"] == "2026-12-15"
     assert data["priority"][0]["title"] == "今日の課題"
+
+
+def test_daily_integrates_personal_insights_with_evidence(tmp_path):
+    cfg = settings(tmp_path)
+    cfg.data_root.mkdir()
+    study = StudyStore(cfg.data_root / "study.db")
+    study.add_session(studied_on="2026-12-14", course="OS", minutes=45)
+    study.add_task(course="OS", title="期限切れ課題", due_on="2026-12-14")
+    focus = FocusStore(cfg.data_root / "focus.db")
+    focus.start_session(
+        "OS",
+        25,
+        started_on="2026-12-14",
+        started_at="2026-12-14T09:00:00+00:00",
+    )
+    focus.end_session(actual_minutes=25, ended_at="2026-12-14T09:25:00+00:00")
+
+    before = {
+        name: (cfg.data_root / name).read_bytes()
+        for name in ("study.db", "focus.db")
+    }
+    data = DailyAssistant(cfg).build(today=TODAY)
+    after = {
+        name: (cfg.data_root / name).read_bytes()
+        for name in ("study.db", "focus.db")
+    }
+    assert before == after
+    improvement = data["improvement"]
+    assert improvement["available"] is True
+    assert improvement["recommended_focus_minutes"] == 25
+    assert improvement["focus_evidence"]
+    assert improvement["suggestions"]
+    assert any(
+        suggestion["key"] == "study_deadlines"
+        and suggestion["evidence"]
+        for suggestion in improvement["suggestions"]
+    )
+    gap_domains = {gap["domain"] for gap in improvement["data_gaps"]}
+    assert gap_domains == {"career", "fitness"}
+    assert any(
+        recommendation == "学習タスクの期限を確認する"
+        for recommendation in data["recommendations"]
+    )
+    rendered = format_daily(data)
+    assert "推奨集中時間: 25 分" in rendered
+    assert "改善提案: 学習タスクの期限を確認する" in rendered
+    assert "根拠:" in rendered
+
+
+def test_daily_small_focus_data_does_not_invent_recommendation(tmp_path):
+    cfg = settings(tmp_path)
+    cfg.data_root.mkdir()
+    study = StudyStore(cfg.data_root / "study.db")
+    study.add_session(studied_on="2026-12-15", course="OS", minutes=30)
+    FocusStore(cfg.data_root / "focus.db")
+    data = DailyAssistant(cfg).build(today=TODAY)
+    improvement = data["improvement"]
+    assert improvement["recommended_focus_minutes"] is None
+    assert any(
+        suggestion["key"] == "study_focus_link"
+        for suggestion in improvement["suggestions"]
+    )
+    assert not any(
+        "夜" in suggestion["title"]
+        for suggestion in improvement["suggestions"]
+    )

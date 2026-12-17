@@ -311,6 +311,7 @@ python3 -m ryotaos agent ask "今日のまとめ"
 ```
 - 期限切れ、今日、7日以内の課題、30日以内の試験、面接、ES期限を優先度スコア順に表示する
 - 筋トレ予定・開発Issue・目標はデータ源が未接続のため「未登録」と表示し、推測で埋めない
+- Personal Insights の改善提案・推奨集中時間・データ不足も表示し、根拠と制約を明示する
 - GUI の `/daily` と、Main Agent の `今日のまとめ` から同じサマリを利用できる
 - Skill Registry では `daily.summary` として利用できる
 

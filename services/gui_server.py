@@ -1133,6 +1133,15 @@ def render_daily(settings: Settings) -> str:
         _card("試験", _num(metrics.get("upcoming_exams")), "30日以内"),
         _card("面接", _num(metrics.get("upcoming_interviews")), "予定のみ"),
     ]
+    improvement = data.get("improvement") or {}
+    recommended_focus = improvement.get("recommended_focus_minutes")
+    cards.append(
+        _card(
+            "推奨集中",
+            f"{_num(recommended_focus)} 分" if recommended_focus else "-",
+            "直近の集中記録の平均" if recommended_focus else "集中記録不足",
+        )
+    )
     priority_rows = [
         [
             DAILY_KIND_LABELS.get(item.get("kind"), item.get("kind")),
@@ -1171,6 +1180,40 @@ def render_daily(settings: Settings) -> str:
     warnings = "".join(
         f"<li>{escape(str(item))}</li>" for item in data.get("warnings") or []
     )
+    improvement_parts = []
+    if improvement.get("available"):
+        for suggestion in improvement.get("suggestions") or []:
+            evidence = "".join(
+                f"<li>{escape(str(line))}</li>" for line in suggestion.get("evidence") or []
+            )
+            improvement_parts.append(
+                f'<div class="section"><div class="split">'
+                f'<strong>{escape(str(suggestion.get("title")))}</strong>'
+                f'{_badge(str(suggestion.get("priority")), "info")}</div>'
+                f'<p class="muted">対象: {escape(", ".join(suggestion.get("domains") or []))}</p>'
+                f'<ul class="recommend">{evidence}</ul>'
+                f'<p>{escape(str(suggestion.get("action")))}</p></div>'
+            )
+    gaps = "".join(
+        f"<li>{escape(str(gap.get('domain')))}: {escape(str(gap.get('reason')))}</li>"
+        for gap in improvement.get("data_gaps") or []
+    )
+    improvement_list = (
+        "".join(improvement_parts)
+        if improvement_parts
+        else '<div class="section"><p class="empty">提案はありません。</p></div>'
+    )
+    gaps_html = (
+        '<div class="section"><p class="muted">データ不足</p>'
+        f'<ul class="recommend">{gaps}</ul></div>'
+        if gaps
+        else ""
+    )
+    improvement_html = (
+        "<h2>改善提案（実測値の根拠付き）</h2>"
+        + improvement_list
+        + gaps_html
+    )
     recommendations_html = (
         f'<h2>提案</h2><div class="section"><ul class="recommend">{recommendations}</ul></div>'
         if recommendations
@@ -1197,6 +1240,7 @@ def render_daily(settings: Settings) -> str:
 <h2>優先して確認すること</h2>
 <div class="section">{_table(["種別", "内容", "期限", "残り", "スコア"], priority_rows)}</div>
 {''.join(section_parts)}
+{improvement_html}
 {recommendations_html}
 {warnings_html}
 """

@@ -7,6 +7,7 @@ from datetime import date
 
 from core.config import Settings
 from core.gui_data import career_page, fitness_page
+from core.personal_insights import PersonalInsightsError, generate_personal_insights
 from core.planning import build_agenda, today_tokyo
 from core.study import StudyError, StudyStore
 from core.study_analytics import analyze
@@ -241,6 +242,14 @@ class DailyAssistant:
             },
             "recommendations": [],
             "warnings": [],
+            "improvement": {
+                "available": False,
+                "recommended_focus_minutes": None,
+                "focus_evidence": [],
+                "suggestions": [],
+                "data_gaps": [],
+                "limitations": [],
+            },
         }
         all_items: list[dict] = []
 
@@ -374,8 +383,48 @@ class DailyAssistant:
         ]
         result["metrics"]["total_priority_candidates"] = len(unique_items)
         result["metrics"]["overdue"] = sum(1 for item in unique_items if item.get("overdue"))
+        result["improvement"] = self._improvement(day_text, result["warnings"])
+        if result["improvement"]["available"]:
+            result["recommendations"].extend(
+                suggestion["title"] for suggestion in result["improvement"]["suggestions"]
+            )
+        result["recommendations"] = list(dict.fromkeys(result["recommendations"]))
         result["warnings"] = list(dict.fromkeys(result["warnings"]))
         return result
+
+    def _improvement(self, today: str, warnings: list[str]) -> dict:
+        empty = {
+            "available": False,
+            "recommended_focus_minutes": None,
+            "focus_evidence": [],
+            "suggestions": [],
+            "data_gaps": [],
+            "limitations": [],
+        }
+        try:
+            insights = generate_personal_insights(
+                self.settings.data_root, days=14, today=today
+            )
+        except (PersonalInsightsError, sqlite3.Error, ValueError) as exc:
+            warnings.append(f"改善分析を読み取れませんでした: {exc}")
+            return empty
+        domains = insights.get("domains") or {}
+        focus = domains.get("focus") or {}
+        focus_minutes = None
+        focus_evidence: list[str] = []
+        if focus.get("status") == "ok":
+            avg_minutes = (focus.get("metrics") or {}).get("avg_session_minutes")
+            if avg_minutes is not None and float(avg_minutes) > 0:
+                focus_minutes = int(round(float(avg_minutes)))
+            focus_evidence = list(focus.get("evidence") or [])
+        return {
+            "available": any(item.get("status") == "ok" for item in domains.values()),
+            "recommended_focus_minutes": focus_minutes,
+            "focus_evidence": focus_evidence,
+            "suggestions": list(insights.get("suggestions") or []),
+            "data_gaps": list(insights.get("data_gaps") or []),
+            "limitations": list(insights.get("limitations") or []),
+        }
 
 
 def format_daily(data: dict) -> str:
@@ -409,6 +458,18 @@ def format_daily(data: dict) -> str:
             lines.append(
                 f"  - {item.get('title')} ({item.get('due_on') or item.get('date') or '期限なし'})"
             )
+    improvement = data.get("improvement") or {}
+    if improvement.get("available"):
+        minutes = improvement.get("recommended_focus_minutes")
+        if minutes:
+            lines.append(f"推奨集中時間: {minutes} 分（集中記録の平均）")
+        for suggestion in improvement.get("suggestions") or []:
+            evidence = " / ".join(str(line) for line in suggestion.get("evidence") or [])
+            lines.append(
+                f"改善提案: {suggestion.get('title')}（根拠: {evidence}）"
+            )
+    for gap in improvement.get("data_gaps") or []:
+        lines.append(f"データ不足: {gap.get('domain')}（{gap.get('reason')}）")
     for recommendation in data.get("recommendations") or []:
         lines.append(f"提案: {recommendation}")
     for warning in data.get("warnings") or []:
@@ -426,6 +487,13 @@ def daily_explanation(data: dict) -> str:
     for item in (data.get("priority") or [])[:5]:
         suffix = "（期限切れ）" if item.get("overdue") else ""
         lines.append(f"- {item.get('title')} / {item.get('due_on') or item.get('date')}{suffix}")
+    improvement = data.get("improvement") or {}
+    if improvement.get("recommended_focus_minutes"):
+        lines.append(
+            f"推奨集中時間は {improvement['recommended_focus_minutes']} 分（直近の集中記録の平均）です。"
+        )
+    for suggestion in (improvement.get("suggestions") or [])[:3]:
+        lines.append(f"改善案: {suggestion.get('title')} / {suggestion.get('action')}")
     unavailable = [
         section.get("label")
         for section in data.get("sections") or []

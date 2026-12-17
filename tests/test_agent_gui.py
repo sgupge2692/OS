@@ -68,6 +68,8 @@ def test_daily_page_and_assistant_summary(gui):
     assert "今日の学習" in body
     assert "優先して確認すること" in body
     assert "未登録" in body
+    assert "改善提案（実測値の根拠付き）" in body
+    assert "推奨集中" in body
 
     status, _, body = get(server, "/assistant?q=%E4%BB%8A%E6%97%A5%E3%81%AE%E3%81%BE%E3%81%A8%E3%82%81")
     assert status == 200

@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-17  
-基準コミット: `f4a6690`（#158 Coding Agent E2E 後）
+基準コミット: `34f8484`（#159 Personal Insights 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,9 +16,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR はマージ済み（`f4a6690`） |
+| main | クリーン。最新の機能 PR はマージ済み（`34f8484`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 520 passed（#159 追加後） |
+| テスト | `pytest` 522 passed（#164 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -114,7 +114,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - リリース: version / pyproject / Dockerfile の同期、`--version`、タグ限定 workflow、タグ不一致の拒否を確認
 - ダッシュボード: 8セクション、DB未作成時の非作成、読み取り前後のDBハッシュ不変、readonly書き込み拒否、Watcher状態解析を確認
 - Main Agent GUI: 読み取り Skill のルーティング、書き込み拒否、XSS エスケープ、実行ログ、スキーマ検証、POST 拒否を確認
-- Daily Assistant: DB未作成時の非作成、DBハッシュ不変、期限切れ・面接・試験の優先順位、CLI JSON、GUI/自然言語連携を確認
+- Daily Assistant: DB未作成時の非作成、DBハッシュ不変、期限切れ・面接・試験の優先順位、Personal Insights連携（根拠付き改善提案・推奨集中時間・データ不足）、CLI JSON、GUI/自然言語連携を確認
 - Personal Insights: 4DB横断、DB未作成時の非作成、読み取り前後のDBハッシュ不変、根拠付き提案、データ不足の明示、CLI JSON を確認
 - Exam Generator: ノート/過去問の生成、重複排除、出典必須、未対応形式、CLI JSON、上書き拒否、弱点候補、Main Agent、GUI を確認
 - Smart Notifications: DB未作成時の非作成、DBハッシュ不変、期限切れ・試験・面接・ES期限の優先順位、重複排除、Horizon、CLI JSON、Main Agent、GUI を確認
@@ -219,6 +219,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 30. Coding Agent E2E（`docs/coding_agent_e2e.md`）で自然言語から TODO Web アプリの要件定義・生成・Local Coding Agent 確認・backend/frontend テスト・loopback 起動/CRUD smoke まで検証できる。専用ワークスペースのみ使用し、既存プロジェクトや既存 DB は変更しない。commit/push/PR は行わない。
 
 31. Personal Insights（`docs/personal_insights.md`）は学習・集中・筋トレ・就活の既存分析を横断し、実測値の件数・数値を根拠に決定論的な提案を返す読み取り専用分析。DB未作成時は作成せず、データ不足・分析不可を明示する。因果関係や心理状態は推定しない。CLI `insights` から利用できる。
+
+32. Daily Assistant は Personal Insights の直近14日分析を読み取り専用で取り込み、推奨集中時間（集中記録の平均）、根拠付き改善提案、データ不足を表示する。データがないドメインは提案・傾向の根拠にせず、予定の自動変更も行わない。
 
 ## 8. 更新ルール
 

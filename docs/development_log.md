@@ -627,4 +627,13 @@
 - 内容: 学習・集中・筋トレ・就活の既存分析を横断する読み取り専用 Personal Insights を追加。`CareerStore` に readonly 接続を追加し、DB未作成時はファイルを作らず、記録なし・分析不可を明示。提案には実データの件数・数値を根拠として付与し、データ不足時は判断を保留する。
 - 安全: 外部 API・LLM・書き込み・通知送信なし。全DBを読み取り専用で開き、既存データを変更しない。既存 DB ハッシュ不変をテストで確認。
 - テスト: ruff 成功、pytest 520 passed（#159 追加後）。
+- PR: #163 / マージ: Squash `34f8484`
+
+
+### #164 Daily Assistant × Personal Insights 統合
+
+- 変更: `agents/daily_assistant.py`, `services/gui_server.py`, `tests/test_daily_assistant.py`, `tests/test_agent_gui.py`, `README.md`
+- 内容: Daily Assistant に直近14日の Personal Insights を統合し、集中記録の平均から推奨集中時間を算出、根拠付き改善提案とデータ不足を `improvement` として返す。CLI・GUI `/daily`・Main Agent の今日のまとめに表示する。
+- 安全: 既存の読み取り専用アクセスと Planning System を維持し、予定の自動変更・DB書き込み・外部送信は行わない。データ不足時は傾向を断定しない。DBハッシュ不変をテストで確認。
+- テスト: ruff 成功、pytest 522 passed（#164 追加後）。
 - PR: 作成予定
