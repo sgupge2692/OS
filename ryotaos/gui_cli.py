@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from core.config import Settings
 from core.gui_data import snapshot
+from core.ios_readiness import check_iphone_readiness
 from services.approval_flow import ApprovalFlow
 from services.gui_server import CONTAINER_BIND_HOSTS, LOOPBACK_HOSTS, create_server
 
@@ -39,6 +41,12 @@ def add_gui_parser(sub: argparse._SubParsersAction) -> None:
         action="store_true",
         help="Approval-first Write 経由の Focus 操作だけを実際に focus.db へ反映する",
     )
+    gui.add_argument(
+        "--readiness",
+        action="store_true",
+        help="サーバーを起動せず、iPhone 接続に必要な PWA / 安全設定を確認する",
+    )
+    gui.add_argument("--json", action="store_true", help="--readiness の結果を JSON で出力する")
 
 
 def run_gui(args: argparse.Namespace, settings: Settings) -> int:
@@ -64,6 +72,20 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
         raise GuiError("承認フローは loopback ホストでのみ有効化できます")
     if args.enable_dry_run and focus_write:
         raise GuiError("--enable-dry-run と --enable-focus-write は同時に指定できません")
+
+    if getattr(args, "readiness", False):
+        report = check_iphone_readiness(settings.repo_root)
+        if getattr(args, "json", False):
+            print(json.dumps(report, ensure_ascii=False))
+        else:
+            print(f"iPhone 接続準備: {'OK' if report['ready'] else '要確認'}")
+            for item in report["checks"]:
+                mark = "OK" if item["ok"] else "NG"
+                print(f"  [{mark}] {item['name']}: {item['detail']}")
+            print("安全方針:")
+            for note in report["notes"]:
+                print(f"  - {note}")
+        return 0 if report["ready"] else 2
 
     if args.check:
         result = snapshot(settings)

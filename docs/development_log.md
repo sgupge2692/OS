@@ -599,4 +599,13 @@
 - 内容: 自然言語タスクから決定的に要件定義（目的・タスク・受け入れ条件・制約・対象外・リスク・テストコマンド）を生成する `code requirements` を追加。`--write` でワークスペース内に `REQUIREMENTS.md` を書き出す。`code agent --review` で変更スナップショット差分とテスト結果を既存の Multi-Agent Review に渡す。`code pr-plan` は最新ログから PR タイトル・本文・コマンドを提案するが実行しない。`code evaluate` は複数 Ollama モデルを別ワークスペースで実行し、完了・テスト・修正・重複・Tool 成功率・時間を比較する。
 - 方針: 有料 API なし。ワークスペース外・秘密情報はレビュー対象外。PR 提案は `executed: false` / `requires_user_approval: true` を固定し、git / gh を実行しない。レビューは現在内容を追加行とするスナップショット差分で、厳密な変更前後 diff ではない。
 - テスト: ruff 成功、pytest 502 passed（#151 追加後）。
+- PR: #155 / マージ: Squash `9b39817`
+
+
+### #152 iPhone 接続の安全な準備
+
+- 変更: `core/ios_readiness.py`, `ryotaos/gui_cli.py`, `tests/test_ios_readiness.py`, `docs/pwa_iphone.md`, `README.md`
+- 内容: サーバーを起動せず PWA manifest、アイコンサイズ、Service Worker の非キャッシュ方針、PWA 登録、CSP/Cache-Control、外部 URL なしを確認する `gui --readiness [--json]` を追加。iPhone 接続前の安全チェックリスト、HTTPS / Service Worker 条件、Cookie セッションなし、Mac スリープ、オフライン、外部公開・認証変更の承認ゲートを文書化。
+- 方針: 既存の loopback / Host 制限、認証なしの読み取り専用設計、承認フロー既定無効を維持。外部公開・LAN 公開・認証変更・TLS 自動設定・個人データキャッシュは行わない。チェックは読み取り専用。
+- テスト: ruff 成功、pytest 507 passed（#152 追加後）。
 - PR: 作成予定

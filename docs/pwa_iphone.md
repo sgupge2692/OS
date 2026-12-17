@@ -1,7 +1,7 @@
 # iPhone PWA 対応
 
 最終更新: 2026-12-17
-Issue: #142（Phase 5）
+Issue: #142（Phase 5）, #152（iPhone 接続の安全な準備）
 
 ## 概要
 
@@ -25,12 +25,69 @@ RyotaOS のローカル GUI を iPhone のホーム画面に追加し、Safari �
 - 外部 URL・外部スクリプト・CDN は使用しない
 - loopback / Host 制限・Approval-first Write・`--enable-focus-write` の条件は変更しない
 
+## 接続準備チェック（#152）
+
+サーバーを起動せず、PWA 資産と安全設定を読み取り確認できる。
+
+```bash
+python3 -m ryotaos gui --readiness
+python3 -m ryotaos gui --readiness --json
+```
+
+確認項目:
+
+- `manifest.webmanifest`: 必須キー、`standalone`、`start_url=/`、外部 URL なし
+- 192 / 512 / apple-touch 180 の PNG アイコンサイズ
+- Service Worker: `fetch` 処理あり、`caches.open` なし、既存キャッシュ削除あり
+- PWA 登録スクリプトが同一オリジンの `/sw.js` を登録
+- `gui_server.py` が `default-src 'none'` と `Cache-Control` を維持
+- 安全方針: 外部公開なし、認証変更不要、loopback 限定、承認フロー既定無効、オフラインキャッシュなし
+
+終了コードは全項目 OK で 0、要確認で 2。チェックは読み取り専用で、サーバー・設定・データを変更しない。
+
 ## iPhone での利用手順（ユーザー操作）
 
 1. GUI を起動する（例: `127.0.0.1` で待ち受け、必要ならユーザー自身がトンネル等を用意する）
 2. iPhone の Safari で GUI を開く
 3. 共有ボタン →「ホーム画面に追加」
 4. ホーム画面の RyotaOS を開く。オフラインキャッシュは持たないため、GUI が到達できない場合は表示されない
+
+## 接続前の安全チェックリスト（#152）
+
+1. `python3 -m ryotaos gui --readiness` が OK であることを確認する。
+2. `python3 -m ryotaos gui --check` でデータ読み取りを確認する。
+3. Mac 側で GUI を loopback（既定 `127.0.0.1:8765`）で起動する。
+4. iPhone と Mac の接続経路をユーザー自身が用意する（同一ネットワーク、VPN、ユーザー管理のトンネル等）。
+5. Safari で開き、表示・スクロール・ホーム画面追加を確認する。
+6. 書き込み機能は既定で無効。必要な場合も loopback 限定の明示フラグと承認フローを使う。
+
+### HTTPS と Service Worker
+
+- `localhost` / loopback 以外で Service Worker を登録するには HTTPS が必要。
+- RyotaOS は TLS 終端・証明書・リバースプロキシ・公開設定を自動変更しない。
+- HTTPS が必要な場合はユーザー管理のトンネル等を使い、その経路のアクセス制御もユーザーが管理する。
+- PWA 登録に失敗しても通常の Web 画面として利用できる。個人データをキャッシュするフォールバックは追加しない。
+
+### セッション管理
+
+- 読み取り専用 GUI は認証・Cookie セッションを持たない。loopback と Host 制限で保護する。
+- 承認フロー（Dry-run / Focus 書き込み）のセッション/CSRF は従来どおり loopback 限定で、既定では無効。
+- iPhone 側に個人データや認証情報を保存する仕組みは追加しない。
+
+### Mac のスリープ・オフライン
+
+- Mac がスリープすると GUI に到達できない。スリープ解除後に再接続する。
+- オフライン閲覧用のキャッシュは持たない。到達できない場合は Safari のエラー画面になる。
+- バックグラウンド同期・プッシュ通知・ネイティブアプリ化は対象外。
+
+## 外部公開・認証変更のゲート
+
+以下はユーザー承認なしに実装・有効化しない:
+
+- `0.0.0.0` / LAN への通常起動、ルーターのポート開放、公開トンネルの自動作成
+- 認証・認可・セッション方式の変更
+- HTTPS 証明書の自動生成・インストール
+- 個人データをキャッシュまたは端末へ保存する変更
 
 ## 制約
 
@@ -41,4 +98,4 @@ RyotaOS のローカル GUI を iPhone のホーム画面に追加し、Safari �
 
 ## テスト
 
-`tests/test_pwa.py` で manifest、アイコン PNG のサイズ、Service Worker の非キャッシュ方針、同一オリジン登録、CSP、HEAD、404 を確認する。
+`tests/test_pwa.py` で manifest、アイコン PNG のサイズ、Service Worker の非キャッシュ方針、同一オリジン登録、CSP、HEAD、404 を確認する。`tests/test_ios_readiness.py` で接続準備チェック、破損資産の検出、CLI の JSON 出力、非 loopback 拒否を確認する。
