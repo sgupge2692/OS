@@ -523,4 +523,12 @@
 - 判定: 危険パターン・秘密情報・削除・認証関連は `needs_user_approval`、テスト失敗・テスト結果未提供は `request_changes`。各役職の `opinion` は既存 `OPINION_SCHEMA` で検証。
 - 安全: 読み取り専用・LLM/外部 API/DB 書き込みなし。決定論的ルールのみ。
 - テスト: ruff 成功、pytest 449 passed（Multi-Agent Review 16 件）。
+- PR: #134 / マージ: Squash `d69918f`
+
+### #135 Focus & Behavior Optimization System（Soft Focus MVP）
+
+- 変更: `core/focus.py`, `ryotaos/focus_cli.py`, `ryotaos/cli.py`, `tests/test_focus.py`, `tests/test_focus_cli.py`, `docs/focus_system.md`, `README.md`
+- 機能: 学習目標、集中セッション（開始/終了/中断/振り返り/一覧）、同意ベースのアプリ使用ログ、当日状況、期間分析、ルールベースの Soft Focus 提案を `data/focus.db` に保存。`focus goal/consent/app/session/status/analyze/suggest`。
+- 安全: アプリ使用ログは `--confirm` による明示同意後のみ収集し、同意撤回後も既存ログを保持。アプリの強制終了・制限・外部送信・LLM/有料 API は行わない（`enforce_app_blocking=False`）。macOS の強制制限は OS 権限/API 確認後に別 Issue。
+- テスト: ruff 成功、pytest 463 passed（Focus 14 件）。同意なし拒否、撤回後の保持、セッション/中断/振り返り、期間分析、提案、CLI の JSON/検証エラーを確認。
 - PR: 作成予定

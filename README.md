@@ -390,6 +390,22 @@ python3 -m ryotaos review --diff /tmp/change.diff --test-log /tmp/tests.log --js
 - LLM・外部 API・DB 書き込みなし
 - 詳細: `docs/multi_agent_review.md`
 
+### Focus System (CLI)
+集中セッション・学習目標・同意ベースのアプリ使用ログをローカルの `data/focus.db` に記録し、分析と Soft Focus の改善提案を行う。
+```bash
+python3 -m ryotaos focus goal set --daily-minutes 60 --weekly-minutes 300
+python3 -m ryotaos focus session start --topic "OS" --goal-minutes 45
+python3 -m ryotaos focus session end --minutes 40
+python3 -m ryotaos focus session reflect --note "集中できた" --rating 4
+python3 -m ryotaos focus status
+python3 -m ryotaos focus analyze --days 7
+python3 -m ryotaos focus suggest --days 7
+```
+- アプリ使用ログは `focus consent enable --confirm` の明示同意後のみ記録する。撤回しても既存ログは消さない
+- 記録・分析・提案のみで、アプリを強制終了・制限しない（強制制限は OS 権限/API の確認後に別 Issue）
+- LLM・有料 API・外部送信なし。全コマンドで `--json` 対応
+- 詳細: `docs/focus_system.md`
+
 ### Main Agent (CLI)
 既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・通知候補・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。
 ```bash

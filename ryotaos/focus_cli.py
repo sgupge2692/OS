@@ -1,0 +1,338 @@
+"""Focus & Behavior Optimization System の CLI。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+
+from core.config import Settings
+from core.focus import APP_CATEGORIES, INTERRUPTION_CATEGORIES, FocusStore
+
+
+def add_focus_parser(sub: argparse._SubParsersAction) -> None:
+    focus = sub.add_parser("focus", help="集中セッション・学習目標・アプリ使用ログ")
+    focus_sub = focus.add_subparsers(dest="focus_command", required=True)
+
+    goal = focus_sub.add_parser("goal", help="学習目標")
+    goal_sub = goal.add_subparsers(dest="goal_command", required=True)
+    goal_set = goal_sub.add_parser("set", help="日次/週次の学習目標を設定する")
+    goal_set.add_argument("--daily-minutes", type=int, required=True, help="1日の目標(分)")
+    goal_set.add_argument("--weekly-minutes", type=int, help="1週間の目標(分)")
+    goal_set.add_argument("--description", help="目標の説明")
+    goal_set.add_argument("--json", action="store_true", help="JSON で出力する")
+    goal_show = goal_sub.add_parser("show", help="現在の学習目標を表示する")
+    goal_show.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    consent = focus_sub.add_parser("consent", help="アプリ使用ログの同意管理")
+    consent_sub = consent.add_subparsers(dest="consent_command", required=True)
+    consent_status = consent_sub.add_parser("status", help="同意状態を表示する")
+    consent_status.add_argument("--json", action="store_true", help="JSON で出力する")
+    consent_enable = consent_sub.add_parser("enable", help="明示的な同意でログ収集を有効にする")
+    consent_enable.add_argument(
+        "--confirm", action="store_true", help="同意を明示的に確認する（必須）"
+    )
+    consent_enable.add_argument("--json", action="store_true", help="JSON で出力する")
+    consent_disable = consent_sub.add_parser("disable", help="同意を撤回してログ収集を止める")
+    consent_disable.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    app = focus_sub.add_parser("app", help="アプリ使用ログ（同意後のみ）")
+    app_sub = app.add_subparsers(dest="app_command", required=True)
+    app_log = app_sub.add_parser("log", help="アプリ使用を記録する")
+    app_log.add_argument("app_name", help="アプリ名")
+    app_log.add_argument("--minutes", type=int, required=True, help="使用時間(分)")
+    app_log.add_argument("--date", help="使用日 (既定: 今日)")
+    app_log.add_argument("--category", choices=APP_CATEGORIES, default="other")
+    app_log.add_argument("--note", help="メモ")
+    app_log.add_argument("--json", action="store_true", help="JSON で出力する")
+    app_list = app_sub.add_parser("list", help="アプリ使用ログ一覧")
+    app_list.add_argument("--days", type=int, default=7, help="直近日数 (既定: 7)")
+    app_list.add_argument("--limit", type=int, default=100, help="最大件数 (既定: 100)")
+    app_list.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    session = focus_sub.add_parser("session", help="集中セッション")
+    session_sub = session.add_subparsers(dest="session_command", required=True)
+    session_start = session_sub.add_parser("start", help="集中セッションを開始する")
+    session_start.add_argument("--topic", required=True, help="学習内容・トピック")
+    session_start.add_argument("--goal-minutes", type=int, required=True, help="予定時間(分)")
+    session_start.add_argument("--date", help="開始日 (既定: 今日)")
+    session_start.add_argument("--started-at", help="開始時刻 ISO (既定: 現在 UTC)")
+    session_start.add_argument("--json", action="store_true", help="JSON で出力する")
+    session_end = session_sub.add_parser("end", help="進行中の集中セッションを終了する")
+    session_end.add_argument("--session-id", help="セッションID (既定: 進行中)")
+    session_end.add_argument("--minutes", type=int, help="実時間(分)。省略時は経過時間")
+    session_end.add_argument("--abandon", action="store_true", help="中断・放棄として終了する")
+    session_end.add_argument("--ended-at", help="終了時刻 ISO (既定: 現在 UTC)")
+    session_end.add_argument("--json", action="store_true", help="JSON で出力する")
+    session_interrupt = session_sub.add_parser("interrupt", help="中断を記録する")
+    session_interrupt.add_argument("--session-id", help="セッションID (既定: 進行中)")
+    session_interrupt.add_argument("--reason", required=True, help="中断の理由")
+    session_interrupt.add_argument(
+        "--category", choices=INTERRUPTION_CATEGORIES, default="other"
+    )
+    session_interrupt.add_argument("--occurred-at", help="発生時刻 ISO (既定: 現在 UTC)")
+    session_interrupt.add_argument("--json", action="store_true", help="JSON で出力する")
+    session_reflect = session_sub.add_parser("reflect", help="セッションを振り返る")
+    session_reflect.add_argument("--session-id", help="セッションID (既定: 最新の完了)")
+    session_reflect.add_argument("--note", required=True, help="振り返りメモ")
+    session_reflect.add_argument("--rating", type=int, help="評価 1〜5")
+    session_reflect.add_argument("--json", action="store_true", help="JSON で出力する")
+    session_list = session_sub.add_parser("list", help="セッション一覧")
+    session_list.add_argument("--limit", type=int, default=100, help="最大件数 (既定: 100)")
+    session_list.add_argument("--status", choices=("active", "completed", "abandoned"))
+    session_list.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    status = focus_sub.add_parser("status", help="今日の集中状況を表示する")
+    status.add_argument("--day", help="対象日 YYYY-MM-DD (既定: 今日)")
+    status.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    analyze = focus_sub.add_parser("analyze", help="集中時間・中断・アプリ使用を分析する")
+    analyze.add_argument("--days", type=int, default=7, help="集計日数 (既定: 7)")
+    analyze.add_argument("--today", help="基準日 YYYY-MM-DD (既定: 今日)")
+    analyze.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    suggest = focus_sub.add_parser("suggest", help="Soft Focus の改善提案を表示する")
+    suggest.add_argument("--days", type=int, default=7, help="集計日数 (既定: 7)")
+    suggest.add_argument("--today", help="基準日 YYYY-MM-DD (既定: 今日)")
+    suggest.add_argument("--json", action="store_true", help="JSON で出力する")
+
+
+def _store(settings: Settings) -> FocusStore:
+    return FocusStore(settings.data_root / "focus.db")
+
+
+def _fmt_duration(minutes: int) -> str:
+    hours, remainder = divmod(int(minutes), 60)
+    if hours:
+        return f"{hours}時間{remainder}分"
+    return f"{remainder}分"
+
+
+def _print_json(value: dict | list) -> None:
+    print(json.dumps(value, ensure_ascii=False))
+
+
+def run_focus(args: argparse.Namespace, settings: Settings) -> int:
+    store = _store(settings)
+
+    if args.focus_command == "goal":
+        return _run_goal(args, store)
+    if args.focus_command == "consent":
+        return _run_consent(args, store)
+    if args.focus_command == "app":
+        return _run_app(args, store)
+    if args.focus_command == "session":
+        return _run_session(args, store)
+    if args.focus_command == "status":
+        status = store.status(day=args.day)
+        if args.json:
+            _print_json(status)
+            return 0
+        print(
+            f"{status['date']}: {status['sessions']} セッション / "
+            f"{_fmt_duration(status['focus_minutes'])} / 中断 {status['interruptions']} 回"
+        )
+        if status["goal"]:
+            print(
+                f"目標: {status['goal']['daily_minutes']} 分/日 / "
+                f"達成率 {status['daily_progress']:.0%}"
+            )
+        else:
+            print("目標: 未設定")
+        if status["active_session"]:
+            print(f"進行中: {status['active_session']['topic']}")
+        return 0
+    if args.focus_command == "analyze":
+        analysis = store.analyze(days=args.days, today=args.today)
+        if args.json:
+            _print_json(analysis)
+            return 0
+        _print_analysis(analysis)
+        return 0
+    if args.focus_command == "suggest":
+        result = store.suggest(days=args.days, today=args.today)
+        if args.json:
+            _print_json(result)
+            return 0
+        print("Soft Focus の改善提案:")
+        for item in result["suggestions"]:
+            print(f"  - {item}")
+        print(f"推奨セッション: {result['soft_focus']['recommended_session_minutes']} 分")
+        print(f"強制アプリ制限: {'有効' if result['soft_focus']['enforce_app_blocking'] else '無効'}")
+        return 0
+    raise ValueError(f"不明な focus コマンドです: {args.focus_command}")
+
+
+def _run_goal(args: argparse.Namespace, store: FocusStore) -> int:
+    if args.goal_command == "set":
+        goal = store.set_goal(
+            daily_minutes=args.daily_minutes,
+            weekly_minutes=args.weekly_minutes,
+            description=args.description,
+        )
+        if args.json:
+            _print_json(goal.to_dict())
+        else:
+            weekly = f" / 週 {goal.weekly_minutes} 分" if goal.weekly_minutes else ""
+            print(f"学習目標を設定しました: {goal.daily_minutes} 分/日{weekly}")
+        return 0
+    if args.goal_command == "show":
+        goal = store.get_goal()
+        if args.json:
+            _print_json(goal.to_dict() if goal else {})
+            return 0
+        if goal is None:
+            print("学習目標は未設定です")
+            return 0
+        weekly = f" / 週 {goal.weekly_minutes} 分" if goal.weekly_minutes else ""
+        print(f"学習目標: {goal.daily_minutes} 分/日{weekly}")
+        if goal.description:
+            print(f"  {goal.description}")
+        return 0
+    raise ValueError(f"不明な goal コマンドです: {args.goal_command}")
+
+
+def _run_consent(args: argparse.Namespace, store: FocusStore) -> int:
+    if args.consent_command == "enable":
+        consent = store.set_consent(True, confirmed=args.confirm)
+    elif args.consent_command == "disable":
+        consent = store.set_consent(False)
+    else:
+        consent = store.consent_status()
+    if args.json:
+        _print_json(consent.to_dict())
+    elif consent.enabled:
+        print("アプリ使用ログの収集: 同意済み（ローカルのみ）")
+    else:
+        print("アプリ使用ログの収集: 未同意")
+    return 0
+
+
+def _run_app(args: argparse.Namespace, store: FocusStore) -> int:
+    if args.app_command == "log":
+        usage = store.record_app_usage(
+            args.app_name,
+            args.minutes,
+            used_on=args.date,
+            category=args.category,
+            note=args.note,
+        )
+        if args.json:
+            _print_json(usage.to_dict())
+        else:
+            print(f"アプリ使用を記録しました: {usage.used_on} {usage.app_name} {usage.minutes} 分")
+        return 0
+    if args.app_command == "list":
+        from datetime import date, timedelta
+
+        since = (date.today() - timedelta(days=max(args.days, 1) - 1)).isoformat()
+        items = store.list_app_usage(since=since, limit=args.limit)
+        if args.json:
+            _print_json([item.to_dict() for item in items])
+            return 0
+        if not items:
+            print("アプリ使用ログはありません")
+            return 0
+        for item in items:
+            print(f"{item.used_on} {item.app_name} {item.minutes} 分 ({item.category})")
+        return 0
+    raise ValueError(f"不明な app コマンドです: {args.app_command}")
+
+
+def _run_session(args: argparse.Namespace, store: FocusStore) -> int:
+    if args.session_command == "start":
+        session = store.start_session(
+            args.topic,
+            args.goal_minutes,
+            started_on=args.date,
+            started_at=args.started_at,
+        )
+        if args.json:
+            _print_json(session.to_dict())
+        else:
+            print(f"集中セッション開始: [{session.id[:8]}] {session.topic} {session.planned_minutes} 分")
+        return 0
+    if args.session_command == "end":
+        session = store.end_session(
+            args.session_id,
+            actual_minutes=args.minutes,
+            abandon=args.abandon,
+            ended_at=args.ended_at,
+        )
+        if args.json:
+            _print_json(session.to_dict())
+        else:
+            print(
+                f"集中セッション終了: [{session.id[:8]}] {session.topic} "
+                f"{_fmt_duration(session.actual_minutes or 0)} ({session.status})"
+            )
+        return 0
+    if args.session_command == "interrupt":
+        interruption = store.add_interruption(
+            args.reason,
+            session_id=args.session_id,
+            category=args.category,
+            occurred_at=args.occurred_at,
+        )
+        if args.json:
+            _print_json(interruption.to_dict())
+        else:
+            print(f"中断を記録しました: {interruption.reason} ({interruption.category})")
+        return 0
+    if args.session_command == "reflect":
+        session = store.reflect_session(
+            args.note, rating=args.rating, session_id=args.session_id
+        )
+        if args.json:
+            _print_json(session.to_dict())
+        else:
+            rating = f" / 評価 {session.rating}" if session.rating else ""
+            print(f"振り返りを記録しました: [{session.id[:8]}]{rating}")
+        return 0
+    if args.session_command == "list":
+        sessions = store.list_sessions(limit=args.limit, status=args.status)
+        if args.json:
+            _print_json([item.to_dict() for item in sessions])
+            return 0
+        if not sessions:
+            print("集中セッションはありません")
+            return 0
+        for item in sessions:
+            minutes = item.actual_minutes if item.actual_minutes is not None else item.planned_minutes
+            print(
+                f"{item.started_on} [{item.id[:8]}] {item.status:9} "
+                f"{_fmt_duration(minutes)} 中断{item.interruption_count} {item.topic}"
+            )
+        return 0
+    raise ValueError(f"不明な session コマンドです: {args.session_command}")
+
+
+def _print_analysis(analysis: dict) -> None:
+    period = analysis["period"]
+    print(f"期間: {period['start']} 〜 {period['end']} ({period['days']}日)")
+    print(
+        f"集中: {analysis['sessions']} セッション / "
+        f"{_fmt_duration(analysis['focus_minutes'])} / 平均 {analysis['avg_session_minutes']} 分"
+    )
+    print(
+        f"中断: {analysis['interruptions']} 回 / "
+        f"1セッション平均 {analysis['interruptions_per_session']} 回"
+    )
+    print(f"完了率: {analysis['completion_rate']:.0%}")
+    if analysis["by_topic"]:
+        print("トピック別:")
+        for item in analysis["by_topic"]:
+            print(f"  {item['topic']}: {_fmt_duration(item['focus_minutes'])}")
+    if analysis["interruptions_by_reason"]:
+        print("中断理由:")
+        for item in analysis["interruptions_by_reason"]:
+            print(f"  {item['reason']}: {item['count']} 回")
+    usage = analysis["app_usage"]
+    print(f"アプリ使用: {_fmt_duration(usage['total_minutes'])}")
+    for item in usage["by_app"]:
+        print(f"  {item['app_name']}: {item['minutes']} 分")
+    progress = analysis["goal_progress"]
+    if progress["daily_target"]:
+        print(
+            f"今日の目標: {progress['today_focus_minutes']}/{progress['daily_target']} 分 "
+            f"({progress['achievement']:.0%})"
+        )

@@ -1,0 +1,934 @@
+"""Focus & Behavior Optimization System（Soft Focus MVP）。
+
+集中セッション・学習目標・同意ベースのアプリ使用ログ・期間分析・振り返り・
+改善提案をローカルの `focus.db` に保存する。外部送信・LLM・アプリ強制制限は行わない。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+SESSION_STATUSES = ("active", "completed", "abandoned")
+INTERRUPTION_CATEGORIES = ("internal", "external", "notification", "other")
+APP_CATEGORIES = ("study", "communication", "entertainment", "other")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS focus_goals (
+    id TEXT PRIMARY KEY,
+    daily_minutes INTEGER NOT NULL CHECK (daily_minutes > 0),
+    weekly_minutes INTEGER,
+    description TEXT,
+    created_at TEXT NOT NULL,
+    CHECK (weekly_minutes IS NULL OR weekly_minutes >= daily_minutes)
+);
+
+CREATE TABLE IF NOT EXISTS focus_consent (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS focus_sessions (
+    id TEXT PRIMARY KEY,
+    topic TEXT NOT NULL,
+    started_on TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    planned_minutes INTEGER NOT NULL CHECK (planned_minutes > 0),
+    actual_minutes INTEGER CHECK (actual_minutes IS NULL OR actual_minutes >= 0),
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'completed', 'abandoned')),
+    reflection TEXT,
+    rating INTEGER CHECK (rating IS NULL OR (rating >= 1 AND rating <= 5)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_focus_sessions_date ON focus_sessions(started_on);
+CREATE INDEX IF NOT EXISTS idx_focus_sessions_status ON focus_sessions(status);
+
+CREATE TABLE IF NOT EXISTS focus_interruptions (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES focus_sessions(id),
+    occurred_at TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'other'
+        CHECK (category IN ('internal', 'external', 'notification', 'other')),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_focus_interruptions_session
+    ON focus_interruptions(session_id);
+
+CREATE TABLE IF NOT EXISTS focus_app_usage (
+    id TEXT PRIMARY KEY,
+    used_on TEXT NOT NULL,
+    app_name TEXT NOT NULL,
+    minutes INTEGER NOT NULL CHECK (minutes > 0),
+    category TEXT NOT NULL DEFAULT 'other'
+        CHECK (category IN ('study', 'communication', 'entertainment', 'other')),
+    note TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_focus_app_usage_date ON focus_app_usage(used_on);
+"""
+
+
+class FocusError(Exception):
+    """Focus データの検証・保存の失敗。"""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _parse_date(value: str | date | None, field_name: str, *, required: bool) -> str | None:
+    if value is None:
+        if required:
+            raise FocusError(f"{field_name} は必須です")
+        return None
+    if isinstance(value, date):
+        return value.isoformat()
+    try:
+        return date.fromisoformat(str(value)).isoformat()
+    except ValueError as e:
+        raise FocusError(f"{field_name} は YYYY-MM-DD で指定してください: {value}") from e
+
+
+def _parse_datetime(value: str | datetime | None, field_name: str) -> str:
+    if value is None:
+        return _now()
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError as e:
+            raise FocusError(f"{field_name} は ISO 形式で指定してください: {value}") from e
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).isoformat(timespec="seconds")
+
+
+def _clean_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _positive_int(value: int | str, field_name: str) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as e:
+        raise FocusError(f"{field_name} は整数で指定してください: {value}") from e
+    if parsed <= 0:
+        raise FocusError(f"{field_name} は 1 以上で指定してください")
+    return parsed
+
+
+def _non_negative_int(value: int | str | None, field_name: str) -> int | None:
+    if value is None:
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as e:
+        raise FocusError(f"{field_name} は整数で指定してください: {value}") from e
+    if parsed < 0:
+        raise FocusError(f"{field_name} は 0 以上で指定してください")
+    return parsed
+
+
+@dataclass
+class FocusGoal:
+    id: str
+    daily_minutes: int
+    weekly_minutes: int | None
+    description: str | None
+    created_at: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> FocusGoal:
+        return cls(
+            id=row["id"],
+            daily_minutes=row["daily_minutes"],
+            weekly_minutes=row["weekly_minutes"],
+            description=row["description"],
+            created_at=row["created_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "daily_minutes": self.daily_minutes,
+            "weekly_minutes": self.weekly_minutes,
+            "description": self.description,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass
+class Consent:
+    enabled: bool
+    updated_at: str | None = None
+
+    def to_dict(self) -> dict:
+        return {"enabled": self.enabled, "updated_at": self.updated_at}
+
+
+@dataclass
+class FocusSession:
+    id: str
+    topic: str
+    started_on: str
+    started_at: str
+    ended_at: str | None
+    planned_minutes: int
+    actual_minutes: int | None
+    status: str
+    reflection: str | None
+    rating: int | None
+    created_at: str
+    updated_at: str
+    interruption_count: int = 0
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> FocusSession:
+        keys = row.keys()
+        return cls(
+            id=row["id"],
+            topic=row["topic"],
+            started_on=row["started_on"],
+            started_at=row["started_at"],
+            ended_at=row["ended_at"],
+            planned_minutes=row["planned_minutes"],
+            actual_minutes=row["actual_minutes"],
+            status=row["status"],
+            reflection=row["reflection"],
+            rating=row["rating"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            interruption_count=row["interruption_count"] if "interruption_count" in keys else 0,
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "topic": self.topic,
+            "started_on": self.started_on,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "planned_minutes": self.planned_minutes,
+            "actual_minutes": self.actual_minutes,
+            "status": self.status,
+            "reflection": self.reflection,
+            "rating": self.rating,
+            "interruption_count": self.interruption_count,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+
+@dataclass
+class FocusInterruption:
+    id: str
+    session_id: str
+    occurred_at: str
+    reason: str
+    category: str
+    created_at: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> FocusInterruption:
+        return cls(
+            id=row["id"],
+            session_id=row["session_id"],
+            occurred_at=row["occurred_at"],
+            reason=row["reason"],
+            category=row["category"],
+            created_at=row["created_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "session_id": self.session_id,
+            "occurred_at": self.occurred_at,
+            "reason": self.reason,
+            "category": self.category,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass
+class AppUsage:
+    id: str
+    used_on: str
+    app_name: str
+    minutes: int
+    category: str
+    note: str | None
+    created_at: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> AppUsage:
+        return cls(
+            id=row["id"],
+            used_on=row["used_on"],
+            app_name=row["app_name"],
+            minutes=row["minutes"],
+            category=row["category"],
+            note=row["note"],
+            created_at=row["created_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "used_on": self.used_on,
+            "app_name": self.app_name,
+            "minutes": self.minutes,
+            "category": self.category,
+            "note": self.note,
+            "created_at": self.created_at,
+        }
+
+
+SESSION_SELECT = """
+SELECT s.*,
+       (SELECT COUNT(*) FROM focus_interruptions i WHERE i.session_id = s.id)
+           AS interruption_count
+FROM focus_sessions s
+"""
+
+
+class FocusStore:
+    def __init__(self, database: str | Path):
+        self.database = Path(database).expanduser()
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        with self._connection() as conn:
+            self._migrate(conn)
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.database), timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def _migrate(self, conn: sqlite3.Connection) -> None:
+        current = conn.execute("PRAGMA user_version").fetchone()[0]
+        if current > SCHEMA_VERSION:
+            raise FocusError(
+                f"Focus DB のスキーマが新しすぎます (db={current}, app={SCHEMA_VERSION})"
+            )
+        if current < 1:
+            conn.executescript(SCHEMA)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    # ---- goals ---------------------------------------------------------
+    def set_goal(
+        self,
+        *,
+        daily_minutes: int,
+        weekly_minutes: int | None = None,
+        description: str | None = None,
+    ) -> FocusGoal:
+        daily = _positive_int(daily_minutes, "daily_minutes")
+        weekly = None
+        if weekly_minutes is not None:
+            weekly = _positive_int(weekly_minutes, "weekly_minutes")
+            if weekly < daily:
+                raise FocusError("weekly_minutes は daily_minutes 以上にしてください")
+        goal = FocusGoal(
+            id=uuid.uuid4().hex,
+            daily_minutes=daily,
+            weekly_minutes=weekly,
+            description=_clean_text(description),
+            created_at=_now(),
+        )
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_goals (id, daily_minutes, weekly_minutes, description, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (goal.id, goal.daily_minutes, goal.weekly_minutes, goal.description, goal.created_at),
+            )
+        return goal
+
+    def get_goal(self) -> FocusGoal | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM focus_goals ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            ).fetchone()
+        return FocusGoal.from_row(row) if row else None
+
+    # ---- consent & app usage ------------------------------------------
+    def consent_status(self) -> Consent:
+        with self._connection() as conn:
+            row = conn.execute("SELECT * FROM focus_consent WHERE id = 1").fetchone()
+        if row is None:
+            return Consent(enabled=False)
+        return Consent(enabled=bool(row["enabled"]), updated_at=row["updated_at"])
+
+    def set_consent(self, enabled: bool, *, confirmed: bool = False) -> Consent:
+        if enabled and not confirmed:
+            raise FocusError("アプリ使用ログの収集を有効にするには明示的な確認 (--confirm) が必要です")
+        updated_at = _now()
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_consent (id, enabled, updated_at) VALUES (1, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
+                (1 if enabled else 0, updated_at),
+            )
+        return Consent(enabled=enabled, updated_at=updated_at)
+
+    def record_app_usage(
+        self,
+        app_name: str,
+        minutes: int,
+        *,
+        used_on: str | date | None = None,
+        category: str = "other",
+        note: str | None = None,
+    ) -> AppUsage:
+        if not self.consent_status().enabled:
+            raise FocusError("アプリ使用ログの収集には明示的な同意が必要です")
+        name = _clean_text(app_name)
+        if not name:
+            raise FocusError("app_name は必須です")
+        if len(name) > 100:
+            raise FocusError("app_name は 100 文字以内にしてください")
+        minutes_value = _positive_int(minutes, "minutes")
+        if category not in APP_CATEGORIES:
+            raise FocusError(f"category は {', '.join(APP_CATEGORIES)} のいずれかです")
+        used_on_value = _parse_date(used_on, "used_on", required=False) or _today().isoformat()
+        usage = AppUsage(
+            id=uuid.uuid4().hex,
+            used_on=used_on_value,
+            app_name=name,
+            minutes=minutes_value,
+            category=category,
+            note=_clean_text(note),
+            created_at=_now(),
+        )
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_app_usage (id, used_on, app_name, minutes, category, note, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    usage.id,
+                    usage.used_on,
+                    usage.app_name,
+                    usage.minutes,
+                    usage.category,
+                    usage.note,
+                    usage.created_at,
+                ),
+            )
+        return usage
+
+    def list_app_usage(self, *, since: str | date | None = None, limit: int = 100) -> list[AppUsage]:
+        since_value = _parse_date(since, "since", required=False)
+        query = "SELECT * FROM focus_app_usage"
+        params: list[object] = []
+        if since_value:
+            query += " WHERE used_on >= ?"
+            params.append(since_value)
+        query += " ORDER BY used_on DESC, created_at DESC LIMIT ?"
+        params.append(int(limit))
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [AppUsage.from_row(row) for row in rows]
+
+    # ---- sessions ------------------------------------------------------
+    def get_session(self, session_id: str) -> FocusSession:
+        with self._connection() as conn:
+            row = conn.execute(
+                SESSION_SELECT + " WHERE s.id = ?", (session_id,)
+            ).fetchone()
+        if row is None:
+            raise FocusError(f"集中セッションが見つかりません: {session_id}")
+        return FocusSession.from_row(row)
+
+    def active_session(self) -> FocusSession | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                SESSION_SELECT + " WHERE s.status = 'active' ORDER BY s.started_at DESC LIMIT 1"
+            ).fetchone()
+        return FocusSession.from_row(row) if row else None
+
+    def list_sessions(
+        self,
+        *,
+        limit: int = 100,
+        status: str | None = None,
+        since: str | date | None = None,
+    ) -> list[FocusSession]:
+        query = SESSION_SELECT
+        clauses: list[str] = []
+        params: list[object] = []
+        if status is not None:
+            if status not in SESSION_STATUSES:
+                raise FocusError(f"status は {', '.join(SESSION_STATUSES)} のいずれかです")
+            clauses.append("s.status = ?")
+            params.append(status)
+        since_value = _parse_date(since, "since", required=False)
+        if since_value:
+            clauses.append("s.started_on >= ?")
+            params.append(since_value)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY s.started_on DESC, s.started_at DESC LIMIT ?"
+        params.append(int(limit))
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [FocusSession.from_row(row) for row in rows]
+
+    def start_session(
+        self,
+        topic: str,
+        planned_minutes: int,
+        *,
+        started_on: str | date | None = None,
+        started_at: str | datetime | None = None,
+    ) -> FocusSession:
+        topic_value = _clean_text(topic)
+        if not topic_value:
+            raise FocusError("topic は必須です")
+        planned = _positive_int(planned_minutes, "planned_minutes")
+        if self.active_session() is not None:
+            raise FocusError("進行中の集中セッションがあります。先に終了してください")
+        started_at_value = _parse_datetime(started_at, "started_at")
+        started_on_value = (
+            _parse_date(started_on, "started_on", required=False)
+            or _parse_datetime(started_at_value, "started_at")[:10]
+        )
+        now = _now()
+        session = FocusSession(
+            id=uuid.uuid4().hex,
+            topic=topic_value,
+            started_on=started_on_value,
+            started_at=started_at_value,
+            ended_at=None,
+            planned_minutes=planned,
+            actual_minutes=None,
+            status="active",
+            reflection=None,
+            rating=None,
+            created_at=now,
+            updated_at=now,
+            interruption_count=0,
+        )
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_sessions "
+                "(id, topic, started_on, started_at, ended_at, planned_minutes, actual_minutes, "
+                " status, reflection, rating, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    session.id,
+                    session.topic,
+                    session.started_on,
+                    session.started_at,
+                    session.ended_at,
+                    session.planned_minutes,
+                    session.actual_minutes,
+                    session.status,
+                    session.reflection,
+                    session.rating,
+                    session.created_at,
+                    session.updated_at,
+                ),
+            )
+        return session
+
+    def add_interruption(
+        self,
+        reason: str,
+        *,
+        session_id: str | None = None,
+        category: str = "other",
+        occurred_at: str | datetime | None = None,
+    ) -> FocusInterruption:
+        if session_id is None:
+            active = self.active_session()
+            if active is None:
+                raise FocusError("進行中の集中セッションがありません")
+            session = active
+        else:
+            session = self.get_session(session_id)
+        if session.status != "active":
+            raise FocusError("終了したセッションには中断を追加できません")
+        reason_value = _clean_text(reason)
+        if not reason_value:
+            raise FocusError("reason は必須です")
+        if category not in INTERRUPTION_CATEGORIES:
+            raise FocusError(
+                f"category は {', '.join(INTERRUPTION_CATEGORIES)} のいずれかです"
+            )
+        interruption = FocusInterruption(
+            id=uuid.uuid4().hex,
+            session_id=session.id,
+            occurred_at=_parse_datetime(occurred_at, "occurred_at"),
+            reason=reason_value,
+            category=category,
+            created_at=_now(),
+        )
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_interruptions "
+                "(id, session_id, occurred_at, reason, category, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    interruption.id,
+                    interruption.session_id,
+                    interruption.occurred_at,
+                    interruption.reason,
+                    interruption.category,
+                    interruption.created_at,
+                ),
+            )
+            conn.execute(
+                "UPDATE focus_sessions SET updated_at = ? WHERE id = ?",
+                (_now(), session.id),
+            )
+        return interruption
+
+    def end_session(
+        self,
+        session_id: str | None = None,
+        *,
+        actual_minutes: int | None = None,
+        abandon: bool = False,
+        ended_at: str | datetime | None = None,
+    ) -> FocusSession:
+        if session_id is None:
+            active = self.active_session()
+            if active is None:
+                raise FocusError("進行中の集中セッションがありません")
+            session = active
+        else:
+            session = self.get_session(session_id)
+        if session.status != "active":
+            raise FocusError("このセッションはすでに終了しています")
+        ended_at_value = _parse_datetime(ended_at, "ended_at")
+        minutes = _non_negative_int(actual_minutes, "actual_minutes")
+        if minutes is None:
+            started = datetime.fromisoformat(session.started_at)
+            ended = datetime.fromisoformat(ended_at_value)
+            minutes = max(0, int((ended - started).total_seconds() // 60))
+        status = "abandoned" if abandon else "completed"
+        with self._connection() as conn:
+            conn.execute(
+                "UPDATE focus_sessions SET ended_at = ?, actual_minutes = ?, status = ?, "
+                "updated_at = ? WHERE id = ?",
+                (ended_at_value, minutes, status, _now(), session.id),
+            )
+        return self.get_session(session.id)
+
+    def reflect_session(
+        self,
+        note: str,
+        *,
+        rating: int | None = None,
+        session_id: str | None = None,
+    ) -> FocusSession:
+        note_value = _clean_text(note)
+        if not note_value:
+            raise FocusError("note は必須です")
+        rating_value: int | None = None
+        if rating is not None:
+            try:
+                rating_value = int(rating)
+            except (TypeError, ValueError) as e:
+                raise FocusError(f"rating は整数で指定してください: {rating}") from e
+            if rating_value < 1 or rating_value > 5:
+                raise FocusError("rating は 1〜5 で指定してください")
+        with self._connection() as conn:
+            if session_id is None:
+                row = conn.execute(
+                    SESSION_SELECT
+                    + " WHERE s.status != 'active' ORDER BY s.started_at DESC LIMIT 1"
+                ).fetchone()
+                if row is None:
+                    raise FocusError("振り返り対象の完了セッションがありません")
+                target_id = row["id"]
+            else:
+                row = conn.execute(
+                    SESSION_SELECT + " WHERE s.id = ?", (session_id,)
+                ).fetchone()
+                if row is None:
+                    raise FocusError(f"集中セッションが見つかりません: {session_id}")
+                if row["status"] == "active":
+                    raise FocusError("進行中のセッションは先に終了してください")
+                target_id = session_id
+            conn.execute(
+                "UPDATE focus_sessions SET reflection = ?, rating = ?, updated_at = ? WHERE id = ?",
+                (note_value, rating_value, _now(), target_id),
+            )
+        return self.get_session(target_id)
+
+    # ---- analysis ------------------------------------------------------
+    def status(self, *, day: str | date | None = None) -> dict:
+        day_value = _parse_date(day, "day", required=False) or _today().isoformat()
+        sessions = [
+            item
+            for item in self.list_sessions(limit=1000, since=day_value)
+            if item.started_on == day_value
+        ]
+        completed = [item for item in sessions if item.status == "completed"]
+        focus_minutes = sum(item.actual_minutes or 0 for item in completed)
+        interruptions = sum(item.interruption_count for item in sessions)
+        goal = self.get_goal()
+        usage = [item for item in self.list_app_usage(since=day_value, limit=1000) if item.used_on == day_value]
+        active = self.active_session()
+        return {
+            "date": day_value,
+            "sessions": len(completed),
+            "abandoned_sessions": len([item for item in sessions if item.status == "abandoned"]),
+            "focus_minutes": focus_minutes,
+            "interruptions": interruptions,
+            "goal": goal.to_dict() if goal else None,
+            "daily_progress": (
+                round(focus_minutes / goal.daily_minutes, 2)
+                if goal and goal.daily_minutes
+                else None
+            ),
+            "app_usage_minutes": sum(item.minutes for item in usage),
+            "active_session": active.to_dict() if active else None,
+        }
+
+    def analyze(self, *, days: int = 7, today: str | date | None = None) -> dict:
+        try:
+            days_value = int(days)
+        except (TypeError, ValueError) as e:
+            raise FocusError(f"days は整数で指定してください: {days}") from e
+        if days_value < 1 or days_value > 366:
+            raise FocusError("days は 1〜366 で指定してください")
+        end = date.fromisoformat(
+            _parse_date(today, "today", required=False) or _today().isoformat()
+        )
+        start = end - timedelta(days=days_value - 1)
+        start_text, end_text = start.isoformat(), end.isoformat()
+
+        sessions = [
+            item
+            for item in self.list_sessions(limit=10000, since=start_text)
+            if start_text <= item.started_on <= end_text
+        ]
+        completed = [item for item in sessions if item.status == "completed"]
+        abandoned = [item for item in sessions if item.status == "abandoned"]
+        ended = completed + abandoned
+        focus_minutes = sum(item.actual_minutes or 0 for item in completed)
+        total_interruptions = sum(item.interruption_count for item in sessions)
+
+        with self._connection() as conn:
+            interruption_rows = conn.execute(
+                "SELECT i.reason, i.category, i.session_id, s.started_on "
+                "FROM focus_interruptions i JOIN focus_sessions s ON s.id = i.session_id "
+                "WHERE s.started_on >= ? AND s.started_on <= ?",
+                (start_text, end_text),
+            ).fetchall()
+            usage_rows = conn.execute(
+                "SELECT * FROM focus_app_usage WHERE used_on >= ? AND used_on <= ? "
+                "ORDER BY used_on DESC, created_at DESC",
+                (start_text, end_text),
+            ).fetchall()
+
+        by_reason: dict[str, int] = {}
+        by_category: dict[str, int] = {}
+        for row in interruption_rows:
+            by_reason[row["reason"]] = by_reason.get(row["reason"], 0) + 1
+            by_category[row["category"]] = by_category.get(row["category"], 0) + 1
+
+        by_day_map = {
+            (start + timedelta(days=offset)).isoformat(): {
+                "date": (start + timedelta(days=offset)).isoformat(),
+                "focus_minutes": 0,
+                "sessions": 0,
+                "interruptions": 0,
+            }
+            for offset in range(days_value)
+        }
+        for session in completed:
+            if session.started_on in by_day_map:
+                by_day_map[session.started_on]["focus_minutes"] += session.actual_minutes or 0
+                by_day_map[session.started_on]["sessions"] += 1
+        for row in interruption_rows:
+            if row["started_on"] in by_day_map:
+                by_day_map[row["started_on"]]["interruptions"] += 1
+
+        by_topic: dict[str, dict] = {}
+        for session in completed:
+            bucket = by_topic.setdefault(
+                session.topic, {"topic": session.topic, "sessions": 0, "focus_minutes": 0}
+            )
+            bucket["sessions"] += 1
+            bucket["focus_minutes"] += session.actual_minutes or 0
+
+        usage_items = [AppUsage.from_row(row) for row in usage_rows]
+        app_totals: dict[str, int] = {}
+        category_totals: dict[str, int] = {}
+        for item in usage_items:
+            app_totals[item.app_name] = app_totals.get(item.app_name, 0) + item.minutes
+            category_totals[item.category] = category_totals.get(item.category, 0) + item.minutes
+
+        ratings = [item.rating for item in ended if item.rating is not None]
+        reflections = [item for item in ended if item.reflection]
+        goal = self.get_goal()
+        today_focus = next(
+            (entry["focus_minutes"] for entry in by_day_map.values() if entry["date"] == end_text),
+            0,
+        )
+        return {
+            "period": {"start": start_text, "end": end_text, "days": days_value},
+            "sessions": len(completed),
+            "abandoned_sessions": len(abandoned),
+            "active_sessions": len([item for item in sessions if item.status == "active"]),
+            "focus_minutes": focus_minutes,
+            "avg_session_minutes": round(focus_minutes / len(completed), 1) if completed else 0.0,
+            "interruptions": total_interruptions,
+            "interruptions_per_session": (
+                round(total_interruptions / len(ended), 2) if ended else 0.0
+            ),
+            "interruptions_by_reason": [
+                {"reason": reason, "count": count}
+                for reason, count in sorted(by_reason.items(), key=lambda pair: (-pair[1], pair[0]))
+            ],
+            "interruptions_by_category": [
+                {"category": category, "count": count}
+                for category, count in sorted(
+                    by_category.items(), key=lambda pair: (-pair[1], pair[0])
+                )
+            ],
+            "completion_rate": (
+                round(len(completed) / len(ended), 2) if ended else 0.0
+            ),
+            "by_day": [by_day_map[key] for key in sorted(by_day_map)],
+            "by_topic": sorted(
+                by_topic.values(), key=lambda item: (-item["focus_minutes"], item["topic"])
+            ),
+            "reflections": {
+                "count": len(reflections),
+                "avg_rating": round(sum(ratings) / len(ratings), 2) if ratings else None,
+                "entries": [
+                    {
+                        "session_id": item.id,
+                        "topic": item.topic,
+                        "reflection": item.reflection,
+                        "rating": item.rating,
+                    }
+                    for item in reflections[-5:]
+                ],
+            },
+            "app_usage": {
+                "total_minutes": sum(item.minutes for item in usage_items),
+                "by_app": [
+                    {"app_name": name, "minutes": minutes}
+                    for name, minutes in sorted(
+                        app_totals.items(), key=lambda pair: (-pair[1], pair[0])
+                    )
+                ],
+                "by_category": [
+                    {"category": category, "minutes": minutes}
+                    for category, minutes in sorted(
+                        category_totals.items(), key=lambda pair: (-pair[1], pair[0])
+                    )
+                ],
+            },
+            "goal": goal.to_dict() if goal else None,
+            "goal_progress": {
+                "today_focus_minutes": today_focus,
+                "daily_target": goal.daily_minutes if goal else None,
+                "achievement": (
+                    round(today_focus / goal.daily_minutes, 2)
+                    if goal and goal.daily_minutes
+                    else None
+                ),
+            },
+        }
+
+    def suggest(self, *, days: int = 7, today: str | date | None = None) -> dict:
+        analysis = self.analyze(days=days, today=today)
+        suggestions: list[str] = []
+        goal = analysis["goal"]
+        today_minutes = analysis["goal_progress"]["today_focus_minutes"]
+        if analysis["sessions"] == 0 and analysis["active_sessions"] == 0:
+            suggestions.append("まずは 25 分の集中セッションを 1 回記録しましょう。")
+        if goal is None:
+            suggestions.append(
+                "日次の学習目標を設定しましょう（例: focus goal set --daily-minutes 60）。"
+            )
+        elif today_minutes < goal["daily_minutes"]:
+            remaining = goal["daily_minutes"] - today_minutes
+            suggestions.append(f"今日の目標まであと {remaining} 分です。短いセッションに分けて進めましょう。")
+        if analysis["interruptions_per_session"] >= 1.5:
+            suggestions.append(
+                "1 セッションあたりの中断が多い状態です。通知をオフにし、25 分など短い区切りを試しましょう。"
+            )
+        if (
+            analysis["abandoned_sessions"] + analysis["sessions"] > 0
+            and analysis["completion_rate"] < 0.7
+        ):
+            suggestions.append(
+                "中断・放棄が多いため、計画時間を短くして完了率を上げるのが有効です。"
+            )
+        entertainment = next(
+            (
+                item["minutes"]
+                for item in analysis["app_usage"]["by_category"]
+                if item["category"] == "entertainment"
+            ),
+            0,
+        )
+        if entertainment > 0:
+            suggestions.append(
+                f"娯楽系アプリの使用が {entertainment} 分あります。"
+                "作業前に通知を切り、Soft Focus として使用順を決めましょう。"
+            )
+        avg_rating = analysis["reflections"]["avg_rating"]
+        if avg_rating is not None and avg_rating < 3:
+            suggestions.append(
+                "振り返り評価が低めです。時間帯や環境を変えて、短いセッションから試しましょう。"
+            )
+        if not suggestions:
+            suggestions.append("現在のペースは良好です。セッションの振り返りを継続しましょう。")
+
+        avg_minutes = analysis["avg_session_minutes"]
+        if avg_minutes > 0:
+            recommended = min(50, max(25, int(round(avg_minutes / 5)) * 5))
+        else:
+            recommended = 25
+        return {
+            "period": analysis["period"],
+            "suggestions": suggestions,
+            "soft_focus": {
+                "enforce_app_blocking": False,
+                "recommended_session_minutes": recommended,
+                "recommended_break_minutes": 5,
+                "actions": list(suggestions),
+                "note": (
+                    "Soft Focus は記録・分析・提案のみで、アプリを強制終了しません。"
+                    "macOS のアプリ制限は OS 権限/API 制約を確認後に別途実装します。"
+                ),
+            },
+            "analysis": analysis,
+        }
