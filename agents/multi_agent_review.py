@@ -63,16 +63,16 @@ IMPORTANT_CONTENT_MARKERS = (
     "rm -rf",
 )
 RISKY_PATTERNS = (
-    (re.compile(r"\bshell\s*=\s*True\b"), "シェル実行 (shell=True) が追加されている"),
-    (re.compile(r"\bos\.system\s*\("), "os.system によるコマンド実行が追加されている"),
-    (re.compile(r"\b(?:eval|exec)\s*\("), "eval/exec が追加されている"),
-    (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads による復元が追加されている"),
-    (re.compile(r"chmod\s+777"), "chmod 777 が追加されている"),
-    (re.compile(r"rm\s+-rf"), "rm -rf が追加されている"),
-    (re.compile(r"0\.0\.0\.0"), "0.0.0.0 へのバインド（外部公開）が追加されている"),
+    (re.compile(r"\bshell\s*=\s*True\b"), "シェル実行が追加されている"),
+    (re.compile(r"\bos\.system\s*\("), "任意コマンド実行が追加されている"),
+    (re.compile(r"\b(?:eval|exec)\s*\("), "動的コード実行が追加されている"),
+    (re.compile(r"\bpickle\.loads\s*\("), "安全でない復元処理が追加されている"),
+    (re.compile(r"chmod\s+777"), "過剰な権限変更が追加されている"),
+    (re.compile(r"rm\s+-rf"), "再帰的な強制削除が追加されている"),
+    (re.compile(r"0\.0\.0\.0"), "全インターフェースへのバインドが追加されている"),
     (
         re.compile(r"allow_origins\s*=\s*\[[^\]]*[\"']\*[\"']"),
-        "CORS の allow_origins にワイルドカードが追加されている",
+        "CORS にワイルドカードが追加されている",
     ),
     (
         re.compile(
@@ -300,11 +300,17 @@ def _diff_signals(diff: str) -> dict:
         raise ReviewError("差分から変更ファイルを読み取れませんでした")
     paths = [item.path for item in files]
     added_text = [line for item in files for line in item.added_lines]
+    code_added_text = [
+        line
+        for item in files
+        if not _is_test_path(item.path) and not _is_docs_path(item.path)
+        for line in item.added_lines
+    ]
     lowered_paths = [path.lower() for path in paths]
     risky = [
         message
         for pattern, message in RISKY_PATTERNS
-        if any(pattern.search(line) for line in added_text)
+        if any(pattern.search(line) for line in code_added_text)
     ]
     deleted_paths = [item.path for item in files if item.deleted]
     important = (
@@ -315,7 +321,7 @@ def _diff_signals(diff: str) -> dict:
         )
         or any(
             marker in line.lower()
-            for line in added_text
+            for line in code_added_text
             for marker in IMPORTANT_CONTENT_MARKERS
         )
     )
@@ -323,6 +329,7 @@ def _diff_signals(diff: str) -> dict:
         "files": files,
         "paths": paths,
         "added_text": added_text,
+        "code_added_text": code_added_text,
         "risky": risky,
         "important": important,
         "test_paths": [path for path in paths if _is_test_path(path)],

@@ -522,5 +522,5 @@
 - 機能: 既存 8 役職レジストリを再利用し、unified diff とテストログから役職別レビュー（評価・根拠・懸念・代替案・推奨判断）を生成。通常は PM / CTO / Engineer / QA、重要変更は Security / DevOps を追加。`review --diff --test-log [--important] [--json]`。
 - 判定: 危険パターン・秘密情報・削除・認証関連は `needs_user_approval`、テスト失敗・テスト結果未提供は `request_changes`。各役職の `opinion` は既存 `OPINION_SCHEMA` で検証。
 - 安全: 読み取り専用・LLM/外部 API/DB 書き込みなし。決定論的ルールのみ。
-- テスト: ruff 成功、pytest 448 passed（Multi-Agent Review 15 件）。
+- テスト: ruff 成功、pytest 449 passed（Multi-Agent Review 16 件）。
 - PR: 作成予定

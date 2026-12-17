@@ -145,6 +145,18 @@ def test_deleted_file_includes_security_and_requires_approval():
     assert any("削除" in concern for concern in security.concerns)
 
 
+def test_docs_and_tests_mentions_do_not_trigger_risky_findings():
+    diff = make_diff("docs/guide.md", ['shell=True and os.system("x") の例']) + make_diff(
+        "tests/test_example.py", ['os.system("echo test")', 'HOST = "0.0.0.0"']
+    )
+    result = review_change(diff, "2 passed", important=True)
+
+    security = next(r for r in result.reviews if r.role == "security_engineer")
+    assert security.requires_user_approval is False
+    assert not any("シェル実行" in concern for concern in security.concerns)
+    assert not any("全インターフェース" in concern for concern in security.concerns)
+
+
 def test_dependency_change_flagged_by_devops():
     diff = make_diff("requirements.txt", ["fastapi>=0.115,<1"])
     result = review_change(diff, "1 passed")
