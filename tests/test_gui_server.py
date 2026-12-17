@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 import pytest
 
 from core.config import Settings
+from core.focus import FocusStore
 from core.knowledge import KnowledgeStore
 from core.study import StudyStore
 from services.gui_server import create_server
@@ -127,6 +128,49 @@ def test_dashboard_and_pages(server):
     status, _, body = request(gui, "GET", "/planning")
     assert status == 200
     assert "計画" in body
+
+    status, _, body = request(gui, "GET", "/focus")
+    assert status == 200
+    assert "focus.db はまだありません" in body
+
+
+def test_focus_page_shows_active_goal_analytics_and_history(tmp_path):
+    cfg = settings(tmp_path)
+    store = FocusStore(cfg.data_root / "focus.db")
+    store.set_goal(
+        daily_minutes=60, weekly_minutes=300, subject="OS", default_session_minutes=45
+    )
+    store.start_session(
+        "OS",
+        45,
+        started_on="2026-12-16",
+        started_at="2026-12-16T09:00:00+00:00",
+    )
+    store.end_session(
+        actual_minutes=40, ended_at="2026-12-16T09:40:00+00:00"
+    )
+    store.start_session(
+        "DB",
+        45,
+        started_on="2026-12-16",
+        started_at="2026-12-16T10:00:00+00:00",
+    )
+    gui = create_server(cfg, "127.0.0.1", 0)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, _, body = request(gui, "GET", "/focus")
+        assert status == 200
+        assert "Focus Analytics" in body
+        assert "OS" in body
+        assert "DB" in body
+        assert "一時停止中" in body or "集中中" in body
+        assert "40分" in body
+        assert "/write/focus" in body
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
 
 
 def test_html_is_escaped(server):

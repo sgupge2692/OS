@@ -403,8 +403,10 @@ python3 -m ryotaos focus suggest --days 7
 ```
 - アプリ使用ログは `focus consent enable --confirm` の明示同意後のみ記録する。撤回しても既存ログは消さない
 - 記録・分析・提案のみで、アプリを強制終了・制限しない（強制制限は OS 権限/API の確認後に別 Issue）
+- 一時停止・再開は `focus session pause/resume`、休憩時間は実集中時間から除外する
+- GUI は `gui` で `/focus` を表示し、操作は `gui --enable-focus-write` の Approval-first Write 経由（loopback 限定・既定は読み取り専用）
 - LLM・有料 API・外部送信なし。全コマンドで `--json` 対応
-- 詳細: `docs/focus_system.md`
+- 詳細: `docs/focus_system.md` / `docs/focus_gui.md`
 
 ### Main Agent (CLI)
 既存の Skill Registry を再利用し、自然言語の指示を学習・計画・フィットネス・就活・知識・Daily Assistant・通知候補・試験問題生成の Skill に振り分ける。外部 API / LLM は使わず、ローカルで決定論的に動作する。

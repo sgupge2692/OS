@@ -78,8 +78,8 @@ def approved(store, session):
     return approved_operation, token, target
 
 
-def test_registry_defines_five_low_operations_and_writes_are_disabled():
-    assert len(WRITE_OPERATIONS) == 5
+def test_registry_defines_low_operations_and_writes_are_disabled():
+    assert len(WRITE_OPERATIONS) == 10
     assert all(spec.risk == "low" for spec in WRITE_OPERATIONS.values())
     assert all(spec.max_items == 1 for spec in WRITE_OPERATIONS.values())
     assert available_operations() == {}

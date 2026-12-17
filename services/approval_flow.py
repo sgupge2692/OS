@@ -24,27 +24,47 @@ class ApprovalError(Exception):
 
 
 class ApprovalFlow:
-    def __init__(self, settings: Settings, store: GuiWriteStore | None = None, *, dry_run: bool = True):
+    def __init__(
+        self,
+        settings: Settings,
+        store: GuiWriteStore | None = None,
+        *,
+        dry_run: bool = True,
+        focus_write: bool = False,
+    ):
+        if not dry_run and not focus_write:
+            raise ApprovalError("本番書き込みは Focus 操作に限定して明示的に有効化してください")
         self.settings = settings
         self.store = store or GuiWriteStore(settings.data_root / "gui_operations.db")
         self.auth_token_path = settings.data_root / "gui_auth_token"
         ensure_auth_token(self.auth_token_path)
         self.dry_run = dry_run
+        self.focus_write = focus_write
+
+    def _writes_focus(self, kind: str) -> bool:
+        return self.focus_write and not self.dry_run and kind.startswith("focus.")
 
     def proposal(self, kind: str, raw_payload: dict) -> dict:
         spec = get_operation(kind)
         payload = normalize_payload(kind, raw_payload)
         target_hash = target_snapshot(self.settings, spec.store)
+        if self._writes_focus(kind):
+            warnings = [
+                "承認・実行後に Focus DB へ書き込みます",
+                "実行時に一時停止・再開・終了の状態を再検証します",
+            ]
+        else:
+            warnings = [
+                "Dry-run のためドメインDBは変更されません",
+                "実行結果は本番実行の成功を意味しません",
+            ]
         preview = {
             "summary": f"{kind} / {spec.core_method}",
             "payload": payload,
             "risk": spec.risk,
             "target_store": spec.store,
             "target_record_ids": [],
-            "warnings": [
-                "Dry-run のためドメインDBは変更されません",
-                "実行結果は本番実行の成功を意味しません",
-            ],
+            "warnings": warnings,
             "feasible": True,
             "reversible": "訂正履歴を残す形で対応可能",
         }
@@ -324,6 +344,108 @@ class ApprovalFlow:
         return self.store.finish_execution(
             operation_id, session_hash, success=True, result=result
         ).to_dict()
+
+    def execute(
+        self,
+        operation_id: str,
+        session_hash: str,
+        payload_hash: str,
+        approval_token: str,
+    ) -> dict:
+        if self.dry_run:
+            return self.execute_dry_run(
+                operation_id, session_hash, payload_hash, approval_token
+            )
+        return self.execute_focus_write(
+            operation_id, session_hash, payload_hash, approval_token
+        )
+
+    def execute_focus_write(
+        self,
+        operation_id: str,
+        session_hash: str,
+        payload_hash: str,
+        approval_token: str,
+    ) -> dict:
+        if not self.focus_write or self.dry_run:
+            raise ApprovalError("Focus 書き込みは有効化されていません")
+        operation = self.store.get(operation_id, session_hash)
+        if operation is None:
+            raise ApprovalError("操作が見つかりません")
+        if not operation.kind.startswith("focus."):
+            raise ApprovalError("このモードでは Focus 操作のみ実行できます")
+        claimed = self.store.claim_execution(
+            operation_id, session_hash, payload_hash, approval_token
+        )
+        if not claimed:
+            raise ApprovalError("承認トークンが無効、期限切れ、または既に使用されています")
+        detail = self.detail(operation_id, session_hash)
+        if detail is None:
+            raise ApprovalError("操作が見つかりません")
+        if detail["stale"]:
+            return self.store.finish_execution(
+                operation_id,
+                session_hash,
+                success=False,
+                error="対象データが変更されました（再プレビューが必要）",
+            ).to_dict()
+        spec = get_operation(operation.kind)
+        try:
+            written = self._apply_focus(operation.kind, operation.payload)
+        except Exception as exc:
+            from core.focus import FocusError
+
+            if isinstance(exc, FocusError):
+                return self.store.finish_execution(
+                    operation_id, session_hash, success=False, error=str(exc)
+                ).to_dict()
+            raise
+        result: dict[str, Any] = {
+            "dry_run": False,
+            "written": written,
+            "domain_db_changed": True,
+            "core_method": spec.core_method,
+            "store": spec.store,
+            "executed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        return self.store.finish_execution(
+            operation_id, session_hash, success=True, result=result
+        ).to_dict()
+
+    def _apply_focus(self, kind: str, payload: dict) -> dict:
+        from core.focus import FocusStore
+
+        store = FocusStore(self.settings.data_root / "focus.db")
+        if kind == "focus.goal.set":
+            goal = store.set_goal(
+                daily_minutes=payload["daily_minutes"],
+                weekly_minutes=payload.get("weekly_minutes"),
+                description=payload.get("description"),
+                subject=payload.get("subject"),
+                default_session_minutes=payload.get("default_session_minutes"),
+            )
+            return {"goal": goal.to_dict()}
+        if kind == "focus.session.start":
+            session = store.start_session(
+                payload["topic"],
+                payload["planned_minutes"],
+                started_on=payload.get("started_on"),
+            )
+            return {"session": session.to_dict()}
+        if kind == "focus.session.pause":
+            session = store.pause_session(payload.get("session_id"))
+            return {"session": session.to_dict()}
+        if kind == "focus.session.resume":
+            session = store.resume_session(payload.get("session_id"))
+            return {"session": session.to_dict()}
+        if kind == "focus.session.end":
+            session = store.end_session(
+                payload.get("session_id"),
+                actual_minutes=payload.get("actual_minutes"),
+                abandon=bool(payload.get("abandon", False)),
+            )
+            return {"session": session.to_dict()}
+        raise ApprovalError(f"未対応の Focus 操作です: {kind}")
 
     def audit(self, operation_id: str | None = None) -> dict:
         if operation_id is not None:

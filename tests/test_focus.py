@@ -12,13 +12,23 @@ def store(tmp_path):
 
 def test_goal_set_and_latest(store):
     assert store.get_goal() is None
-    first = store.set_goal(daily_minutes=60, weekly_minutes=420, description="試験対策")
+    first = store.set_goal(
+        daily_minutes=60,
+        weekly_minutes=420,
+        description="試験対策",
+        subject="OS",
+        default_session_minutes=50,
+    )
     assert first.daily_minutes == 60
+    assert first.subject == "OS"
+    assert first.default_session_minutes == 50
     assert store.get_goal() == first
 
     second = store.set_goal(daily_minutes=90)
     assert store.get_goal() == second
     assert store.get_goal().weekly_minutes is None
+    assert store.get_goal().subject is None
+    assert store.get_goal().default_session_minutes == 45
 
     with pytest.raises(FocusError):
         store.set_goal(daily_minutes=0)
@@ -125,6 +135,61 @@ def test_end_session_computes_elapsed_and_abandon(store):
     )
     assert abandoned.status == "abandoned"
     assert abandoned.actual_minutes == 5
+
+
+def test_pause_resume_excludes_break_from_focus_minutes(store):
+    store.start_session(
+        "OS",
+        60,
+        started_on="2026-12-16",
+        started_at="2026-12-16T09:00:00+00:00",
+    )
+    paused = store.pause_session(paused_at="2026-12-16T09:15:00+00:00")
+    assert paused.paused is True
+    assert paused.break_count == 1
+    with pytest.raises(FocusError):
+        store.pause_session(paused_at="2026-12-16T09:16:00+00:00")
+    assert store.active_focus_minutes(now="2026-12-16T09:20:00+00:00") == 15
+
+    resumed = store.resume_session(resumed_at="2026-12-16T09:25:00+00:00")
+    assert resumed.paused is False
+    with pytest.raises(FocusError):
+        store.resume_session(resumed_at="2026-12-16T09:26:00+00:00")
+
+    ended = store.end_session(ended_at="2026-12-16T09:50:00+00:00")
+    assert ended.status == "completed"
+    assert ended.actual_minutes == 40
+    assert ended.break_count == 1
+    breaks = store.list_breaks(session_id=ended.id)
+    assert len(breaks) == 1
+    assert breaks[0].to_dict()["return_minutes"] == 10
+
+
+def test_end_while_paused_closes_break(store):
+    store.start_session(
+        "OS",
+        30,
+        started_on="2026-12-16",
+        started_at="2026-12-16T10:00:00+00:00",
+    )
+    store.pause_session(paused_at="2026-12-16T10:10:00+00:00")
+    ended = store.end_session(ended_at="2026-12-16T10:30:00+00:00")
+    assert ended.actual_minutes == 10
+    assert ended.paused is False
+    assert ended.break_count == 1
+    assert store.list_breaks(session_id=ended.id)[0].ended_at == "2026-12-16T10:30:00+00:00"
+
+
+def test_focus_readonly_does_not_modify_database(store, tmp_path):
+    store.set_goal(daily_minutes=60)
+    before = (tmp_path / "focus.db").read_bytes()
+    readonly = FocusStore(tmp_path / "focus.db", readonly=True)
+    assert readonly.get_goal().daily_minutes == 60
+    with pytest.raises(FocusError):
+        readonly.set_goal(daily_minutes=90)
+    assert (tmp_path / "focus.db").read_bytes() == before
+    with pytest.raises(FocusError):
+        FocusStore(tmp_path / "missing.db", readonly=True)
 
 
 def test_end_and_reflect_validate_state(store):
