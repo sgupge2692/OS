@@ -453,6 +453,29 @@ class ApprovalFlow:
                 confirmed=True,
             )
             return {"adaptive": applied}
+        if kind == "focus.experiment.create":
+            experiment = store.create_experiment(
+                payload["name"],
+                hypothesis=payload.get("hypothesis"),
+                variant_a=payload.get("variant_a") or "A",
+                variant_b=payload.get("variant_b") or "B",
+                metric=payload.get("metric") or "focus_minutes",
+            )
+            return {"experiment": experiment.to_dict()}
+        if kind == "focus.experiment.record":
+            run = store.record_experiment_run(
+                payload["experiment_id"],
+                payload["variant"],
+                session_id=payload.get("session_id"),
+                focus_minutes=payload.get("minutes"),
+                interruptions=payload.get("interruptions"),
+                progress_pct=payload.get("progress_pct"),
+                focus_rating=payload.get("focus_rating"),
+                fatigue=payload.get("fatigue"),
+                note=payload.get("note"),
+                occurred_on=payload.get("occurred_on"),
+            )
+            return {"run": run.to_dict()}
         raise ApprovalError(f"未対応の Focus 操作です: {kind}")
 
     def audit(self, operation_id: str | None = None) -> dict:

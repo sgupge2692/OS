@@ -935,6 +935,13 @@ def focus_page(settings: Settings, *, today: str | None = None) -> dict:
         result["suggestions"] = store.suggest(days=7, today=day)
         result["adaptive"] = store.adaptive_suggest(days=7, today=day)
         result["preferences"] = store.get_settings()
+        result["experiments"] = [
+            {
+                **experiment.to_dict(),
+                "comparison": store.compare_experiment(experiment.id),
+            }
+            for experiment in store.list_experiments(limit=10)
+        ]
     except (FocusError, sqlite3.Error) as exc:
         result["error"] = str(exc)
     return result

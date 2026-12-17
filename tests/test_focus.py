@@ -498,4 +498,105 @@ def test_focus_v2_database_migrates_to_v3(tmp_path):
     assert store.list_app_switches() == []
     with sqlite3.connect(path) as check:
         version = check.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 3
+    assert version == 4
+    assert store.list_experiments() == []
+    experiment = store.create_experiment("v3 移行後の実験")
+    assert store.get_experiment(experiment.id).name == "v3 移行後の実験"
+
+
+def test_focus_experiment_record_compare_and_inconclusive(store):
+    experiment = store.create_experiment(
+        "朝 vs 夜",
+        hypothesis="朝の方が集中できる",
+        variant_a="朝",
+        variant_b="夜",
+        metric="focus_minutes",
+    )
+    assert experiment.status == "active"
+    assert store.list_experiments()[0].id == experiment.id
+    with pytest.raises(FocusError):
+        store.create_experiment("x", variant_a="same", variant_b="same")
+    with pytest.raises(FocusError):
+        store.create_experiment("x", metric="unknown")
+    with pytest.raises(FocusError):
+        store.create_experiment(" ")
+
+    session = store.start_session(
+        "OS", 45, started_on="2026-12-16", started_at="2026-12-16T09:00:00+00:00"
+    )
+    with pytest.raises(FocusError):
+        store.record_experiment_run(experiment.id, "a", session_id=session.id)
+    store.add_interruption("通知", occurred_at="2026-12-16T09:10:00+00:00")
+    store.end_session(actual_minutes=40, ended_at="2026-12-16T09:40:00+00:00")
+    first = store.record_experiment_run(
+        experiment.id,
+        "a",
+        session_id=session.id,
+        progress_pct=80,
+        focus_rating=4,
+        fatigue=2,
+        note="集中できた",
+    )
+    assert first.focus_minutes == 40
+    assert first.interruptions == 1
+    assert first.occurred_on == "2026-12-16"
+    assert first.session_id == session.id
+
+    store.record_experiment_run(
+        experiment.id, "b", focus_minutes=25, interruptions=2, occurred_on="2026-12-16"
+    )
+    store.record_experiment_run(experiment.id, "a", focus_minutes=20, occurred_on="2026-12-16")
+    store.record_experiment_run(experiment.id, "b", focus_minutes=35, occurred_on="2026-12-16")
+    insufficient = store.compare_experiment(experiment.id)
+    assert insufficient["counts"] == {"a": 2, "b": 2, "total": 4}
+    assert insufficient["sufficient_data"] is False
+    assert insufficient["conclusive"] is False
+    assert "不十分" in insufficient["interpretation"]
+    assert insufficient["disclaimer"]
+
+    store.record_experiment_run(experiment.id, "a", focus_minutes=21, occurred_on="2026-12-16")
+    store.record_experiment_run(
+        experiment.id,
+        "b",
+        focus_minutes=55,
+        interruptions=1,
+        progress_pct=90,
+        focus_rating=5,
+        fatigue=3,
+        occurred_on="2026-12-16",
+    )
+    comparison = store.compare_experiment(experiment.id)
+    assert comparison["counts"] == {"a": 3, "b": 3, "total": 6}
+    assert comparison["sufficient_data"] is True
+    assert comparison["primary_metric"] == "focus_minutes"
+    assert comparison["primary_delta"] == 11.33
+    assert comparison["direction"] == "b_better"
+    assert comparison["conclusive"] is False
+    assert "因果関係は断定できません" in comparison["interpretation"]
+    assert comparison["disclaimer"]
+    by_a = comparison["by_variant"]["a"]
+    assert by_a["label"] == "朝"
+    assert by_a["focus_minutes"] == 27.0
+    assert by_a["interruptions"] == 0.33
+    assert by_a["progress_pct"] == 80.0
+    assert by_a["focus_rating"] == 4.0
+    assert by_a["fatigue"] == 2.0
+    by_b = comparison["by_variant"]["b"]
+    assert by_b["label"] == "夜"
+    assert by_b["focus_minutes"] == 38.33
+    assert len(store.list_experiment_runs(experiment.id, variant="b")) == 3
+
+    with pytest.raises(FocusError):
+        store.record_experiment_run(experiment.id, "c", focus_minutes=10)
+    with pytest.raises(FocusError):
+        store.record_experiment_run(experiment.id, "a")
+    with pytest.raises(FocusError):
+        store.record_experiment_run(
+            experiment.id, "a", focus_minutes=10, progress_pct=101
+        )
+    with pytest.raises(FocusError):
+        store.record_experiment_run(
+            experiment.id, "a", focus_minutes=10, focus_rating=0
+        )
+    with pytest.raises(FocusError):
+        store.record_experiment_run("missing", "a", focus_minutes=10)

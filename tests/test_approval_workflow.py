@@ -487,6 +487,28 @@ def test_focus_write_mode_executes_session_lifecycle_via_approval_flow(settings)
         adaptive_result = propose("adaptive_apply", suggestion_id=suggestion_id)
         assert adaptive_result["status"] == "SUCCEEDED"
         assert store.get_settings()["suggestion_id"] == suggestion_id
+        experiment_result = propose(
+            "experiment_create",
+            name="朝 vs 夜",
+            hypothesis="朝が集中できる",
+            variant_a="朝",
+            variant_b="夜",
+        )
+        assert experiment_result["status"] == "SUCCEEDED"
+        experiment_id = experiment_result["result"]["written"]["experiment"]["id"]
+        record_result = propose(
+            "experiment_record",
+            experiment_id=experiment_id,
+            variant="a",
+            minutes="30",
+            progress_pct="75",
+            focus_rating="4",
+            fatigue="2",
+        )
+        assert record_result["status"] == "SUCCEEDED"
+        comparison = store.compare_experiment(experiment_id)
+        assert comparison["counts"] == {"a": 1, "b": 0, "total": 1}
+        assert comparison["conclusive"] is False
         assert flow.audit()["chain_valid"] is True
     finally:
         gui.shutdown()

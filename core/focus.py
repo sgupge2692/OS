@@ -15,8 +15,15 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 LOCAL_TIMEZONE = ZoneInfo("Asia/Tokyo")
+EXPERIMENT_METRICS = (
+    "focus_minutes",
+    "interruptions",
+    "progress_pct",
+    "focus_rating",
+    "fatigue",
+)
 SESSION_STATUSES = ("active", "completed", "abandoned")
 INTERRUPTION_CATEGORIES = ("internal", "external", "notification", "other")
 APP_CATEGORIES = ("study", "communication", "entertainment", "other")
@@ -112,6 +119,35 @@ CREATE TABLE IF NOT EXISTS focus_settings (
     app_warning_enabled INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS focus_experiments (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    hypothesis TEXT,
+    variant_a TEXT NOT NULL,
+    variant_b TEXT NOT NULL,
+    metric TEXT NOT NULL DEFAULT 'focus_minutes',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS focus_experiment_runs (
+    id TEXT PRIMARY KEY,
+    experiment_id TEXT NOT NULL REFERENCES focus_experiments(id),
+    variant TEXT NOT NULL CHECK (variant IN ('a', 'b')),
+    session_id TEXT REFERENCES focus_sessions(id),
+    occurred_on TEXT NOT NULL,
+    focus_minutes INTEGER NOT NULL,
+    interruptions INTEGER NOT NULL DEFAULT 0,
+    progress_pct INTEGER,
+    focus_rating INTEGER,
+    fatigue INTEGER,
+    note TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_focus_experiment_runs_exp
+    ON focus_experiment_runs(experiment_id);
 """
 
 
@@ -179,6 +215,20 @@ def _validate_hour(value: int | str) -> int:
         raise FocusError(f"preferred_start_hour は整数で指定してください: {value}") from e
     if parsed < 0 or parsed > 23:
         raise FocusError("preferred_start_hour は 0〜23 で指定してください")
+    return parsed
+
+
+def _bounded_int(
+    value: int | str | None, field_name: str, *, minimum: int, maximum: int
+) -> int | None:
+    if value is None:
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as e:
+        raise FocusError(f"{field_name} は整数で指定してください: {value}") from e
+    if parsed < minimum or parsed > maximum:
+        raise FocusError(f"{field_name} は {minimum}〜{maximum} で指定してください")
     return parsed
 
 
@@ -365,6 +415,95 @@ class FocusBreak:
             "return_minutes": _minutes_between(self.started_at, self.ended_at)
             if self.ended_at
             else None,
+        }
+
+
+@dataclass
+class FocusExperiment:
+    id: str
+    name: str
+    hypothesis: str | None
+    variant_a: str
+    variant_b: str
+    metric: str
+    status: str
+    created_at: str
+    updated_at: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> FocusExperiment:
+        return cls(
+            id=row["id"],
+            name=row["name"],
+            hypothesis=row["hypothesis"],
+            variant_a=row["variant_a"],
+            variant_b=row["variant_b"],
+            metric=row["metric"],
+            status=row["status"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "hypothesis": self.hypothesis,
+            "variant_a": self.variant_a,
+            "variant_b": self.variant_b,
+            "metric": self.metric,
+            "status": self.status,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+
+@dataclass
+class FocusExperimentRun:
+    id: str
+    experiment_id: str
+    variant: str
+    session_id: str | None
+    occurred_on: str
+    focus_minutes: int
+    interruptions: int
+    progress_pct: int | None
+    focus_rating: int | None
+    fatigue: int | None
+    note: str | None
+    created_at: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> FocusExperimentRun:
+        return cls(
+            id=row["id"],
+            experiment_id=row["experiment_id"],
+            variant=row["variant"],
+            session_id=row["session_id"],
+            occurred_on=row["occurred_on"],
+            focus_minutes=row["focus_minutes"],
+            interruptions=row["interruptions"],
+            progress_pct=row["progress_pct"],
+            focus_rating=row["focus_rating"],
+            fatigue=row["fatigue"],
+            note=row["note"],
+            created_at=row["created_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "experiment_id": self.experiment_id,
+            "variant": self.variant,
+            "session_id": self.session_id,
+            "occurred_on": self.occurred_on,
+            "focus_minutes": self.focus_minutes,
+            "interruptions": self.interruptions,
+            "progress_pct": self.progress_pct,
+            "focus_rating": self.focus_rating,
+            "fatigue": self.fatigue,
+            "note": self.note,
+            "created_at": self.created_at,
         }
 
 
@@ -560,6 +699,40 @@ class FocusStore:
                 " updated_at TEXT NOT NULL)"
             )
             conn.execute("PRAGMA user_version = 3")
+            current = 3
+        if current < 4:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS focus_experiments ("
+                " id TEXT PRIMARY KEY,"
+                " name TEXT NOT NULL,"
+                " hypothesis TEXT,"
+                " variant_a TEXT NOT NULL,"
+                " variant_b TEXT NOT NULL,"
+                " metric TEXT NOT NULL DEFAULT 'focus_minutes',"
+                " status TEXT NOT NULL DEFAULT 'active',"
+                " created_at TEXT NOT NULL,"
+                " updated_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS focus_experiment_runs ("
+                " id TEXT PRIMARY KEY,"
+                " experiment_id TEXT NOT NULL REFERENCES focus_experiments(id),"
+                " variant TEXT NOT NULL CHECK (variant IN ('a', 'b')),"
+                " session_id TEXT REFERENCES focus_sessions(id),"
+                " occurred_on TEXT NOT NULL,"
+                " focus_minutes INTEGER NOT NULL,"
+                " interruptions INTEGER NOT NULL DEFAULT 0,"
+                " progress_pct INTEGER,"
+                " focus_rating INTEGER,"
+                " fatigue INTEGER,"
+                " note TEXT,"
+                " created_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_focus_experiment_runs_exp "
+                "ON focus_experiment_runs(experiment_id)"
+            )
+            conn.execute("PRAGMA user_version = 4")
 
     # ---- goals ---------------------------------------------------------
     def _ensure_writable(self) -> None:
@@ -1722,4 +1895,284 @@ class FocusStore:
             "requires_user_approval": True,
             "auto_applied": False,
             "enforce_app_blocking": False,
+        }
+
+    # ---- experiments ---------------------------------------------------
+    def create_experiment(
+        self,
+        name: str,
+        *,
+        hypothesis: str | None = None,
+        variant_a: str = "A",
+        variant_b: str = "B",
+        metric: str = "focus_minutes",
+    ) -> FocusExperiment:
+        self._ensure_writable()
+        name_value = _clean_text(name)
+        if not name_value:
+            raise FocusError("name は必須です")
+        if len(name_value) > 100:
+            raise FocusError("name は 100 文字以内にしてください")
+        hypothesis_value = _clean_text(hypothesis)
+        if hypothesis_value and len(hypothesis_value) > 1000:
+            raise FocusError("hypothesis は 1000 文字以内にしてください")
+        a_value = _clean_text(variant_a) or "A"
+        b_value = _clean_text(variant_b) or "B"
+        if len(a_value) > 40 or len(b_value) > 40:
+            raise FocusError("variant 名は 40 文字以内にしてください")
+        if a_value == b_value:
+            raise FocusError("variant_a と variant_b は別の名前にしてください")
+        if metric not in EXPERIMENT_METRICS:
+            raise FocusError(
+                "metric は " + ", ".join(EXPERIMENT_METRICS) + " から指定してください"
+            )
+        now = _now()
+        experiment = FocusExperiment(
+            id=uuid.uuid4().hex,
+            name=name_value,
+            hypothesis=hypothesis_value,
+            variant_a=a_value,
+            variant_b=b_value,
+            metric=metric,
+            status="active",
+            created_at=now,
+            updated_at=now,
+        )
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_experiments "
+                "(id, name, hypothesis, variant_a, variant_b, metric, status, "
+                " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    experiment.id,
+                    experiment.name,
+                    experiment.hypothesis,
+                    experiment.variant_a,
+                    experiment.variant_b,
+                    experiment.metric,
+                    experiment.status,
+                    experiment.created_at,
+                    experiment.updated_at,
+                ),
+            )
+        return experiment
+
+    def get_experiment(self, experiment_id: str) -> FocusExperiment:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM focus_experiments WHERE id = ?", (experiment_id,)
+            ).fetchone()
+        if row is None:
+            raise FocusError(f"実験が見つかりません: {experiment_id}")
+        return FocusExperiment.from_row(row)
+
+    def list_experiments(self, *, limit: int = 100) -> list[FocusExperiment]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM focus_experiments ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [FocusExperiment.from_row(row) for row in rows]
+
+    def record_experiment_run(
+        self,
+        experiment_id: str,
+        variant: str,
+        *,
+        session_id: str | None = None,
+        focus_minutes: int | str | None = None,
+        interruptions: int | str | None = None,
+        progress_pct: int | str | None = None,
+        focus_rating: int | str | None = None,
+        fatigue: int | str | None = None,
+        note: str | None = None,
+        occurred_on: str | date | None = None,
+    ) -> FocusExperimentRun:
+        self._ensure_writable()
+        experiment = self.get_experiment(experiment_id)
+        if experiment.status != "active":
+            raise FocusError("終了した実験には記録を追加できません")
+        variant_value = (_clean_text(variant) or "").lower()
+        if variant_value not in ("a", "b"):
+            raise FocusError("variant は a または b で指定してください")
+        session = None
+        if session_id is not None:
+            session = self.get_session(session_id)
+            if session.status == "active":
+                raise FocusError("進行中のセッションは終了してから記録してください")
+        minutes_value = _bounded_int(
+            focus_minutes, "focus_minutes", minimum=0, maximum=1440
+        )
+        if minutes_value is None and session is not None:
+            minutes_value = session.actual_minutes
+        if minutes_value is None:
+            raise FocusError("focus_minutes は必須です（または終了済み session_id を指定）")
+        interruptions_value = _bounded_int(
+            interruptions, "interruptions", minimum=0, maximum=1000
+        )
+        if interruptions_value is None:
+            interruptions_value = (
+                session.interruption_count if session is not None else 0
+            )
+        progress_value = _bounded_int(
+            progress_pct, "progress_pct", minimum=0, maximum=100
+        )
+        rating_value = _bounded_int(
+            focus_rating, "focus_rating", minimum=1, maximum=5
+        )
+        fatigue_value = _bounded_int(fatigue, "fatigue", minimum=1, maximum=5)
+        note_value = _clean_text(note)
+        if note_value and len(note_value) > 2000:
+            raise FocusError("note は 2000 文字以内にしてください")
+        if occurred_on is None and session is not None:
+            occurred_value = session.started_on
+        else:
+            occurred_value = _parse_date(
+                occurred_on, "occurred_on", required=False
+            ) or _today().isoformat()
+        run = FocusExperimentRun(
+            id=uuid.uuid4().hex,
+            experiment_id=experiment.id,
+            variant=variant_value,
+            session_id=session.id if session is not None else None,
+            occurred_on=occurred_value,
+            focus_minutes=minutes_value,
+            interruptions=interruptions_value,
+            progress_pct=progress_value,
+            focus_rating=rating_value,
+            fatigue=fatigue_value,
+            note=note_value,
+            created_at=_now(),
+        )
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_experiment_runs "
+                "(id, experiment_id, variant, session_id, occurred_on, focus_minutes, "
+                " interruptions, progress_pct, focus_rating, fatigue, note, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    run.id,
+                    run.experiment_id,
+                    run.variant,
+                    run.session_id,
+                    run.occurred_on,
+                    run.focus_minutes,
+                    run.interruptions,
+                    run.progress_pct,
+                    run.focus_rating,
+                    run.fatigue,
+                    run.note,
+                    run.created_at,
+                ),
+            )
+            conn.execute(
+                "UPDATE focus_experiments SET updated_at = ? WHERE id = ?",
+                (run.created_at, experiment.id),
+            )
+        return run
+
+    def list_experiment_runs(
+        self, experiment_id: str, *, variant: str | None = None
+    ) -> list[FocusExperimentRun]:
+        self.get_experiment(experiment_id)
+        params: list[object] = [experiment_id]
+        query = (
+            "SELECT * FROM focus_experiment_runs WHERE experiment_id = ?"
+        )
+        if variant is not None:
+            variant_value = (_clean_text(variant) or "").lower()
+            if variant_value not in ("a", "b"):
+                raise FocusError("variant は a または b で指定してください")
+            query += " AND variant = ?"
+            params.append(variant_value)
+        query += " ORDER BY occurred_on ASC, created_at ASC, rowid ASC"
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [FocusExperimentRun.from_row(row) for row in rows]
+
+    def compare_experiment(self, experiment_id: str) -> dict:
+        experiment = self.get_experiment(experiment_id)
+        runs = self.list_experiment_runs(experiment.id)
+        grouped = {"a": [item for item in runs if item.variant == "a"], "b": []}
+        grouped["b"] = [item for item in runs if item.variant == "b"]
+        by_variant: dict[str, dict] = {}
+        for key, items in grouped.items():
+            count = len(items)
+            metrics: dict[str, float | None] = {}
+            for metric in EXPERIMENT_METRICS:
+                values = [
+                    getattr(item, metric)
+                    for item in items
+                    if getattr(item, metric) is not None
+                ]
+                metrics[metric] = (
+                    round(sum(values) / len(values), 2) if values else None
+                )
+            by_variant[key] = {
+                "label": experiment.variant_a if key == "a" else experiment.variant_b,
+                "count": count,
+                **metrics,
+            }
+        deltas: dict[str, float | None] = {}
+        for metric in EXPERIMENT_METRICS:
+            a_value = by_variant["a"][metric]
+            b_value = by_variant["b"][metric]
+            deltas[metric] = (
+                round(b_value - a_value, 2)
+                if a_value is not None and b_value is not None
+                else None
+            )
+        sufficient = by_variant["a"]["count"] >= 3 and by_variant["b"]["count"] >= 3
+        primary = experiment.metric
+        primary_delta = deltas[primary]
+        higher_is_better = primary in (
+            "focus_minutes",
+            "progress_pct",
+            "focus_rating",
+        )
+        if primary_delta is None or primary_delta == 0:
+            direction = "tie" if primary_delta == 0 else "insufficient"
+        elif (primary_delta > 0) == higher_is_better:
+            direction = "b_better"
+        else:
+            direction = "a_better"
+        if not sufficient:
+            interpretation = (
+                f"各条件の記録がまだ少ないため（{experiment.variant_a}: "
+                f"{by_variant['a']['count']} 回 / {experiment.variant_b}: "
+                f"{by_variant['b']['count']} 回）、現時点の差は判断材料として不十分です。"
+                "目安として各3回以上を記録してから比較してください。"
+            )
+        elif direction == "tie":
+            interpretation = "主要指標の平均は同等です。記録を増やして再確認してください。"
+        elif direction == "insufficient":
+            interpretation = "主要指標の比較に必要なデータが不足しています。"
+        else:
+            label = (
+                experiment.variant_b if direction == "b_better" else experiment.variant_a
+            )
+            interpretation = (
+                f"現時点では「{label}」の主要指標平均が優位ですが、"
+                "少数の自己記録による比較であり因果関係は断定できません。"
+                "引き続き記録して再確認してください。"
+            )
+        return {
+            "experiment": experiment.to_dict(),
+            "counts": {
+                "a": by_variant["a"]["count"],
+                "b": by_variant["b"]["count"],
+                "total": len(runs),
+            },
+            "by_variant": by_variant,
+            "deltas": deltas,
+            "primary_metric": primary,
+            "primary_delta": primary_delta,
+            "direction": direction,
+            "sufficient_data": sufficient,
+            "conclusive": False,
+            "interpretation": interpretation,
+            "disclaimer": (
+                "Focus Experiment は自己記録の傾向比較であり、因果効果を主張しません。"
+                "結果は今後の実験仮説の参考として扱ってください。"
+            ),
         }

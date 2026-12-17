@@ -499,6 +499,7 @@ class WriteGuiHandler(GuiHandler):
         goal = None
         active = None
         adaptive_suggestions: list[dict] = []
+        experiments: list = []
         preferences = None
         store_error = ""
         if focus_path.exists():
@@ -508,6 +509,7 @@ class WriteGuiHandler(GuiHandler):
                 active = store.active_session()
                 adaptive_suggestions = store.adaptive_suggest(days=7)["suggestions"]
                 preferences = store.get_settings()
+                experiments = store.list_experiments(limit=20)
             except FocusError as exc:
                 store_error = str(exc)
         mode = (
@@ -605,6 +607,55 @@ class WriteGuiHandler(GuiHandler):
             "ボタンから作成した操作もプレビュー→承認→実行が必要です。"
             "アプリの強制終了・制限は行いません。</p></div>"
         )
+        experiment_options = "".join(
+            f'<option value="{_esc(item.id)}">{_esc(item.name)} '
+            f'({_esc(item.variant_a)} vs {_esc(item.variant_b)})</option>'
+            for item in experiments
+        )
+        record_form = ""
+        if experiment_options:
+            record_form = f"""
+            <form method="post" action="/write/focus/propose">
+              {_hidden('csrf_token', csrf)}
+              {_hidden('idempotency_key', uuid.uuid4().hex)}
+              {_hidden('action', 'experiment_record')}
+              <label>実験 <select name="experiment_id">{experiment_options}</select></label>
+              <label>条件 <select name="variant">
+                <option value="a">A</option><option value="b">B</option>
+              </select></label>
+              <label>集中時間(分) <input name="minutes" type="number" min="0" max="1440" required></label>
+              <label>中断回数 <input name="interruptions" type="number" min="0" max="1000" value="0"></label>
+              <label>進捗率(0-100) <input name="progress_pct" type="number" min="0" max="100"></label>
+              <label>主観的集中度(1-5) <input name="focus_rating" type="number" min="1" max="5"></label>
+              <label>疲労度(1-5) <input name="fatigue" type="number" min="1" max="5"></label>
+              <label>メモ <input name="note" maxlength="2000"></label>
+              <button type="submit">実験記録を追加</button>
+            </form>"""
+        else:
+            record_form = '<p class="empty">先に実験を作成してください。</p>'
+        experiment_html = f"""
+        <h2>Focus Experiment（自己比較）</h2>
+        <div class="section">
+          <p class="muted">比較は自己記録の傾向であり、因果効果を断定しません。既定は各条件3回以上を目安にします。</p>
+          <form method="post" action="/write/focus/propose">
+            {_hidden('csrf_token', csrf)}
+            {_hidden('idempotency_key', uuid.uuid4().hex)}
+            {_hidden('action', 'experiment_create')}
+            <label>実験名 <input name="name" maxlength="100" required></label>
+            <label>仮説 <input name="hypothesis" maxlength="1000"></label>
+            <label>条件A <input name="variant_a" maxlength="40" value="A"></label>
+            <label>条件B <input name="variant_b" maxlength="40" value="B"></label>
+            <label>主要指標 <select name="metric">
+              <option value="focus_minutes">集中時間</option>
+              <option value="interruptions">中断回数</option>
+              <option value="progress_pct">進捗率</option>
+              <option value="focus_rating">主観的集中度</option>
+              <option value="fatigue">疲労度</option>
+            </select></label>
+            <button type="submit">実験を作成</button>
+          </form>
+          {record_form}
+        </div>"""
         body = f"""
         <h1>Focus 操作</h1>{self._nav(csrf)}
         <p class="empty">{_esc(mode)}。すべての操作はプレビュー→承認→実行の順で確定します。</p>
@@ -631,6 +682,7 @@ class WriteGuiHandler(GuiHandler):
         </form>
         </div>
         {adaptive_html}
+        {experiment_html}
         <p class="muted"><a href="/focus">Focus 画面へ戻る</a></p>
         """
         self._respond_html(200, body, send_body=send_body, title="Focus 操作")
@@ -669,6 +721,30 @@ class WriteGuiHandler(GuiHandler):
         elif action == "adaptive_apply":
             kind = "focus.adaptive.apply"
             payload = {"suggestion_id": fields.get("suggestion_id", "").strip()}
+        elif action == "experiment_create":
+            kind = "focus.experiment.create"
+            payload = {"name": fields.get("name", "").strip()}
+            for name in ("hypothesis", "variant_a", "variant_b", "metric"):
+                value = fields.get(name, "").strip()
+                if value:
+                    payload[name] = value
+        elif action == "experiment_record":
+            kind = "focus.experiment.record"
+            payload = {
+                "experiment_id": fields.get("experiment_id", "").strip(),
+                "variant": fields.get("variant", "").strip(),
+            }
+            for name in (
+                "minutes",
+                "interruptions",
+                "progress_pct",
+                "focus_rating",
+                "fatigue",
+                "note",
+            ):
+                value = fields.get(name, "").strip()
+                if value:
+                    payload[name] = value
         else:
             raise WriteRouteError("Focus 操作が不正です", 400)
         result = self.approval_flow.create(

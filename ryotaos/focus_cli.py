@@ -6,7 +6,12 @@ import argparse
 import json
 
 from core.config import Settings
-from core.focus import APP_CATEGORIES, INTERRUPTION_CATEGORIES, FocusStore
+from core.focus import (
+    APP_CATEGORIES,
+    EXPERIMENT_METRICS,
+    INTERRUPTION_CATEGORIES,
+    FocusStore,
+)
 
 
 def add_focus_parser(sub: argparse._SubParsersAction) -> None:
@@ -130,6 +135,36 @@ def add_focus_parser(sub: argparse._SubParsersAction) -> None:
     )
     adaptive_apply.add_argument("--json", action="store_true", help="JSON で出力する")
 
+    experiment = focus_sub.add_parser("experiment", help="Focus Experiment（自己比較）")
+    experiment_sub = experiment.add_subparsers(dest="experiment_command", required=True)
+    experiment_create = experiment_sub.add_parser("create", help="比較実験を作成する")
+    experiment_create.add_argument("--name", required=True, help="実験名")
+    experiment_create.add_argument("--hypothesis", help="仮説")
+    experiment_create.add_argument("--variant-a", default="A", help="条件Aの名前")
+    experiment_create.add_argument("--variant-b", default="B", help="条件Bの名前")
+    experiment_create.add_argument(
+        "--metric", choices=EXPERIMENT_METRICS, default="focus_minutes"
+    )
+    experiment_create.add_argument("--json", action="store_true", help="JSON で出力する")
+    experiment_list = experiment_sub.add_parser("list", help="実験一覧")
+    experiment_list.add_argument("--limit", type=int, default=100)
+    experiment_list.add_argument("--json", action="store_true", help="JSON で出力する")
+    experiment_record = experiment_sub.add_parser("record", help="実験の記録を追加する")
+    experiment_record.add_argument("--experiment-id", required=True, help="実験ID")
+    experiment_record.add_argument("--variant", choices=("a", "b"), required=True)
+    experiment_record.add_argument("--session-id", help="関連する終了済みセッションID")
+    experiment_record.add_argument("--minutes", type=int, help="集中時間(分)")
+    experiment_record.add_argument("--interruptions", type=int, help="中断回数")
+    experiment_record.add_argument("--progress-pct", type=int, help="進捗率 0〜100")
+    experiment_record.add_argument("--focus-rating", type=int, help="主観的集中度 1〜5")
+    experiment_record.add_argument("--fatigue", type=int, help="疲労度 1〜5")
+    experiment_record.add_argument("--note", help="メモ")
+    experiment_record.add_argument("--date", help="実施日 YYYY-MM-DD")
+    experiment_record.add_argument("--json", action="store_true", help="JSON で出力する")
+    experiment_compare = experiment_sub.add_parser("compare", help="条件A/Bを比較する")
+    experiment_compare.add_argument("experiment_id", help="実験ID")
+    experiment_compare.add_argument("--json", action="store_true", help="JSON で出力する")
+
 
 def _store(settings: Settings) -> FocusStore:
     return FocusStore(settings.data_root / "focus.db")
@@ -200,6 +235,8 @@ def run_focus(args: argparse.Namespace, settings: Settings) -> int:
         return 0
     if args.focus_command == "adaptive":
         return _run_adaptive(args, store)
+    if args.focus_command == "experiment":
+        return _run_experiment(args, store)
     raise ValueError(f"不明な focus コマンドです: {args.focus_command}")
 
 
@@ -430,6 +467,85 @@ def _run_adaptive(args: argparse.Namespace, store: FocusStore) -> int:
         print("    適用: focus adaptive apply --suggestion-id " + item["id"] + " --confirm")
     print(f"強制アプリ制限: {'有効' if result['enforce_app_blocking'] else '無効'}")
     return 0
+
+
+def _run_experiment(args: argparse.Namespace, store: FocusStore) -> int:
+    if args.experiment_command == "create":
+        experiment = store.create_experiment(
+            args.name,
+            hypothesis=args.hypothesis,
+            variant_a=args.variant_a,
+            variant_b=args.variant_b,
+            metric=args.metric,
+        )
+        if args.json:
+            _print_json(experiment.to_dict())
+        else:
+            print(
+                f"実験を作成しました: [{experiment.id[:8]}] {experiment.name} "
+                f"({experiment.variant_a} vs {experiment.variant_b} / {experiment.metric})"
+            )
+        return 0
+    if args.experiment_command == "list":
+        experiments = store.list_experiments(limit=args.limit)
+        if args.json:
+            _print_json([item.to_dict() for item in experiments])
+            return 0
+        if not experiments:
+            print("実験はありません")
+            return 0
+        for item in experiments:
+            print(
+                f"[{item.id[:8]}] {item.name} "
+                f"({item.variant_a} vs {item.variant_b} / {item.metric})"
+            )
+        return 0
+    if args.experiment_command == "record":
+        run = store.record_experiment_run(
+            args.experiment_id,
+            args.variant,
+            session_id=args.session_id,
+            focus_minutes=args.minutes,
+            interruptions=args.interruptions,
+            progress_pct=args.progress_pct,
+            focus_rating=args.focus_rating,
+            fatigue=args.fatigue,
+            note=args.note,
+            occurred_on=args.date,
+        )
+        if args.json:
+            _print_json(run.to_dict())
+        else:
+            print(
+                f"実験記録を追加しました: [{run.experiment_id[:8]}] "
+                f"{run.variant} {run.focus_minutes} 分 中断{run.interruptions}"
+            )
+        return 0
+    if args.experiment_command == "compare":
+        result = store.compare_experiment(args.experiment_id)
+        if args.json:
+            _print_json(result)
+            return 0
+        experiment = result["experiment"]
+        counts = result["counts"]
+        print(
+            f"実験: {experiment['name']} ({experiment['variant_a']} vs {experiment['variant_b']})"
+        )
+        print(f"記録数: A {counts['a']} / B {counts['b']}")
+        for key in ("a", "b"):
+            item = result["by_variant"][key]
+            print(
+                f"  {item['label']}: 集中 {item['focus_minutes']} 分 / "
+                f"中断 {item['interruptions']} / 進捗 {item['progress_pct']}% / "
+                f"集中度 {item['focus_rating']} / 疲労 {item['fatigue']}"
+            )
+        primary = result["primary_metric"]
+        print(f"主要指標 {primary} の差 (B-A): {result['primary_delta']}")
+        print(result["interpretation"])
+        print(f"結論を断定: {'はい' if result['conclusive'] else 'いいえ'}")
+        print(result["disclaimer"])
+        return 0
+    raise ValueError(f"不明な experiment コマンドです: {args.experiment_command}")
 
 
 def _print_analysis(analysis: dict) -> None:
