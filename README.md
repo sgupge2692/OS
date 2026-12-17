@@ -416,7 +416,7 @@ python3 -m ryotaos focus suggest --days 7
 - macOS のアプリ強制制限は未実装（調査結果と前提条件は `docs/macos_app_restriction.md`。OS 回避や強制終了は行わない）
 - Agent Control Center は `agent control` と `/control` で Agent 別実行履歴・Skill 履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況を表示する（`docs/agent_control_center.md`）
 - Focus × Study 連携は `focus study tasks/start/review/finish` で学習タスクから集中を開始し、終了後のユーザー完了確認でのみ学習履歴を更新・未完了分を繰り越す（`docs/focus_study_integration.md`）
-- ローカル GUI は PWA manifest / Service Worker により iPhone のホーム画面に追加できる。個人データはキャッシュせず、公開設定・認証は変更しない（`docs/pwa_iphone.md`）
+- ローカル GUI は PWA manifest / Service Worker により iPhone のホーム画面に追加できる。`gui --readiness` で接続準備を確認でき、個人データはキャッシュせず、公開設定・認証は変更しない（`docs/pwa_iphone.md`）
 - LLM・有料 API・外部送信なし。全コマンドで `--json` 対応
 - 詳細: `docs/focus_system.md` / `docs/focus_gui.md` / `docs/focus_adaptive.md` / `docs/focus_experiment.md` / `docs/macos_app_restriction.md` / `docs/pwa_iphone.md` / `docs/focus_study_integration.md`
 
@@ -508,6 +508,7 @@ python3 -m ryotaos code plan --task-file task.md --patch fix.diff --json
 python3 -m ryotaos gui                 # http://127.0.0.1:8765
 python3 -m ryotaos gui --port 8899
 python3 -m ryotaos gui --check         # サーバーを起動せずデータ読み取りだけ検証
+python3 -m ryotaos gui --readiness     # iPhone 接続に必要な PWA / 安全設定を確認
 ```
 - ページ: ダッシュボード / 今日 / 通知 / アシスタント / 試験問題 / 学習 / フィットネス / 就活 / 知識 / 計画
 - ダッシュボード: 今日のTODO、学習計画と進捗、Study Analytics、Fitness、Career、講義ジョブ、Watcher状態、RyotaOSバージョン
