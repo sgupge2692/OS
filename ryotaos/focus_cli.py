@@ -19,6 +19,10 @@ def add_focus_parser(sub: argparse._SubParsersAction) -> None:
     goal_set.add_argument("--daily-minutes", type=int, required=True, help="1日の目標(分)")
     goal_set.add_argument("--weekly-minutes", type=int, help="1週間の目標(分)")
     goal_set.add_argument("--description", help="目標の説明")
+    goal_set.add_argument("--subject", help="既定の科目")
+    goal_set.add_argument(
+        "--default-session-minutes", type=int, help="既定の集中時間(分)"
+    )
     goal_set.add_argument("--json", action="store_true", help="JSON で出力する")
     goal_show = goal_sub.add_parser("show", help="現在の学習目標を表示する")
     goal_show.add_argument("--json", action="store_true", help="JSON で出力する")
@@ -57,6 +61,14 @@ def add_focus_parser(sub: argparse._SubParsersAction) -> None:
     session_start.add_argument("--date", help="開始日 (既定: 今日)")
     session_start.add_argument("--started-at", help="開始時刻 ISO (既定: 現在 UTC)")
     session_start.add_argument("--json", action="store_true", help="JSON で出力する")
+    session_pause = session_sub.add_parser("pause", help="集中セッションを一時停止する")
+    session_pause.add_argument("--session-id", help="セッションID (既定: 進行中)")
+    session_pause.add_argument("--paused-at", help="一時停止時刻 ISO (既定: 現在 UTC)")
+    session_pause.add_argument("--json", action="store_true", help="JSON で出力する")
+    session_resume = session_sub.add_parser("resume", help="一時停止中のセッションを再開する")
+    session_resume.add_argument("--session-id", help="セッションID (既定: 進行中)")
+    session_resume.add_argument("--resumed-at", help="再開時刻 ISO (既定: 現在 UTC)")
+    session_resume.add_argument("--json", action="store_true", help="JSON で出力する")
     session_end = session_sub.add_parser("end", help="進行中の集中セッションを終了する")
     session_end.add_argument("--session-id", help="セッションID (既定: 進行中)")
     session_end.add_argument("--minutes", type=int, help="実時間(分)。省略時は経過時間")
@@ -139,7 +151,11 @@ def run_focus(args: argparse.Namespace, settings: Settings) -> int:
         else:
             print("目標: 未設定")
         if status["active_session"]:
-            print(f"進行中: {status['active_session']['topic']}")
+            state = "一時停止中" if status["active_session"]["paused"] else "集中中"
+            print(
+                f"{state}: {status['active_session']['topic']} "
+                f"(実集中 {status.get('active_focus_minutes', 0)} 分)"
+            )
         return 0
     if args.focus_command == "analyze":
         analysis = store.analyze(days=args.days, today=args.today)
@@ -168,12 +184,17 @@ def _run_goal(args: argparse.Namespace, store: FocusStore) -> int:
             daily_minutes=args.daily_minutes,
             weekly_minutes=args.weekly_minutes,
             description=args.description,
+            subject=args.subject,
+            default_session_minutes=args.default_session_minutes,
         )
         if args.json:
             _print_json(goal.to_dict())
         else:
             weekly = f" / 週 {goal.weekly_minutes} 分" if goal.weekly_minutes else ""
-            print(f"学習目標を設定しました: {goal.daily_minutes} 分/日{weekly}")
+            print(
+                f"学習目標を設定しました: {goal.daily_minutes} 分/日{weekly} "
+                f"/ 既定 {goal.default_session_minutes} 分"
+            )
         return 0
     if args.goal_command == "show":
         goal = store.get_goal()
@@ -184,7 +205,11 @@ def _run_goal(args: argparse.Namespace, store: FocusStore) -> int:
             print("学習目標は未設定です")
             return 0
         weekly = f" / 週 {goal.weekly_minutes} 分" if goal.weekly_minutes else ""
-        print(f"学習目標: {goal.daily_minutes} 分/日{weekly}")
+        print(
+            f"学習目標: {goal.daily_minutes} 分/日{weekly} / 既定 {goal.default_session_minutes} 分"
+        )
+        if goal.subject:
+            print(f"  科目: {goal.subject}")
         if goal.description:
             print(f"  {goal.description}")
         return 0
@@ -250,6 +275,20 @@ def _run_session(args: argparse.Namespace, store: FocusStore) -> int:
             _print_json(session.to_dict())
         else:
             print(f"集中セッション開始: [{session.id[:8]}] {session.topic} {session.planned_minutes} 分")
+        return 0
+    if args.session_command == "pause":
+        session = store.pause_session(args.session_id, paused_at=args.paused_at)
+        if args.json:
+            _print_json(session.to_dict())
+        else:
+            print(f"一時停止: [{session.id[:8]}] {session.topic}")
+        return 0
+    if args.session_command == "resume":
+        session = store.resume_session(args.session_id, resumed_at=args.resumed_at)
+        if args.json:
+            _print_json(session.to_dict())
+        else:
+            print(f"再開: [{session.id[:8]}] {session.topic}")
         return 0
     if args.session_command == "end":
         session = store.end_session(

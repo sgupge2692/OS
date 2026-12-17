@@ -140,6 +140,7 @@ STORE_TABLES: dict[str, tuple[str, ...]] = {
     "fitness": ("workout_sets", "body_metrics", "wellness_logs"),
     "career": ("career_tasks",),
     "knowledge": ("knowledge_sources", "knowledge_tags"),
+    "focus": ("focus_goals", "focus_sessions", "focus_interruptions", "focus_breaks"),
 }
 
 
@@ -260,6 +261,55 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
         },
         store="knowledge",
         core_method="KnowledgeStore.add_source",
+    ),
+    "focus.goal.set": OperationSpec(
+        kind="focus.goal.set",
+        risk="low",
+        fields={
+            "daily_minutes": FieldSpec("int", required=True, minimum=1, maximum=1440),
+            "weekly_minutes": FieldSpec("int", minimum=1, maximum=10080),
+            "description": FieldSpec("str", max_length=2000),
+            "subject": FieldSpec("str", max_length=100),
+            "default_session_minutes": FieldSpec("int", minimum=1, maximum=600),
+        },
+        store="focus",
+        core_method="FocusStore.set_goal",
+    ),
+    "focus.session.start": OperationSpec(
+        kind="focus.session.start",
+        risk="low",
+        fields={
+            "topic": FieldSpec("str", required=True, max_length=100),
+            "planned_minutes": FieldSpec("int", required=True, minimum=1, maximum=600),
+            "started_on": FieldSpec("str", max_length=10),
+        },
+        store="focus",
+        core_method="FocusStore.start_session",
+    ),
+    "focus.session.pause": OperationSpec(
+        kind="focus.session.pause",
+        risk="low",
+        fields={"session_id": FieldSpec("str", max_length=64)},
+        store="focus",
+        core_method="FocusStore.pause_session",
+    ),
+    "focus.session.resume": OperationSpec(
+        kind="focus.session.resume",
+        risk="low",
+        fields={"session_id": FieldSpec("str", max_length=64)},
+        store="focus",
+        core_method="FocusStore.resume_session",
+    ),
+    "focus.session.end": OperationSpec(
+        kind="focus.session.end",
+        risk="low",
+        fields={
+            "session_id": FieldSpec("str", max_length=64),
+            "actual_minutes": FieldSpec("int", minimum=0, maximum=1440),
+            "abandon": FieldSpec("bool"),
+        },
+        store="focus",
+        core_method="FocusStore.end_session",
     ),
 }
 

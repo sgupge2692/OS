@@ -32,6 +32,7 @@ from core.gui_data import (
     career_page,
     dashboard,
     fitness_page,
+    focus_page,
     knowledge_detail,
     knowledge_page,
     planning_page,
@@ -52,6 +53,7 @@ NAV = (
     ("/assistant", "アシスタント"),
     ("/exam", "試験問題"),
     ("/study", "学習"),
+    ("/focus", "集中"),
     ("/fitness", "フィットネス"),
     ("/career", "就活"),
     ("/knowledge", "知識"),
@@ -1509,6 +1511,148 @@ def render_control(settings: Settings) -> str:
     return _page("Agent Control Center", "/control", content)
 
 
+def _format_minutes(value) -> str:
+    if value is None:
+        return "-"
+    minutes = int(value)
+    hours, remainder = divmod(minutes, 60)
+    if hours:
+        return f"{hours}時間{remainder}分"
+    return f"{remainder}分"
+
+
+def render_focus(settings: Settings) -> str:
+    data = focus_page(settings)
+    if not data["available"]:
+        content = (
+            '<div class="section"><p class="empty">focus.db はまだありません。'
+            '承認フローの <a href="/write/focus">Focus 操作</a> から開始できます。</p></div>'
+            '<p class="muted">表示のみのため、読み取り時に DB は作成しません。</p>'
+        )
+        return _page("Focus", "/focus", content)
+    if data["error"]:
+        content = (
+            _error_box(f"Focus データを読み取れません: {data['error']}")
+            + '<p class="muted">focus.db のスキーマ更新後に再読み込みしてください。</p>'
+        )
+        return _page("Focus", "/focus", content)
+
+    status = data["status"] or {}
+    goal = data["goal"]
+    analysis = data["analysis"] or {}
+    suggestion_data = data["suggestions"] or {}
+    progress = status.get("daily_progress")
+    active = status.get("active_session")
+    cards = [
+        _card("今日の集中", _format_minutes(status.get("focus_minutes")), status.get("date", "")),
+        _card(
+            "現在の状態",
+            "一時停止中" if active and active.get("paused") else ("集中中" if active else "待機中"),
+            active.get("topic", "") if active else "進行中のセッションなし",
+        ),
+        _card(
+            "実集中時間",
+            _format_minutes(status.get("active_focus_minutes"))
+            if active
+            else "-",
+            "進行中セッション（一時停止区間を除外）",
+        ),
+        _card(
+            "目標達成率",
+            f"{progress:.0%}" if progress is not None else "未設定",
+            f"{goal['daily_minutes']} 分/日" if goal else "目標未設定",
+        ),
+    ]
+    goal_html = '<p class="empty">学習目標は未設定です。</p>'
+    if goal:
+        weekly = (
+            f" / 週 {goal['weekly_minutes']} 分" if goal.get("weekly_minutes") else ""
+        )
+        goal_html = (
+            f"<p><strong>{escape(str(goal['daily_minutes']))} 分/日{weekly}</strong>"
+            f" / 既定セッション {escape(str(goal.get('default_session_minutes', 45)))} 分</p>"
+            f"<p class=\"muted\">科目: {_text(goal.get('subject'))}"
+            f"{' / ' + escape(str(goal['description'])) if goal.get('description') else ''}</p>"
+        )
+    active_html = ""
+    if active:
+        active_html = (
+            f"<h2>進行中セッション</h2><div class=\"section\">"
+            f"<p><strong>{escape(str(active['topic']))}</strong> / "
+            f"予定 {escape(str(active['planned_minutes']))} 分 / "
+            f"{'一時停止中' if active.get('paused') else '集中中'}</p>"
+            f"<p class=\"muted\">操作は承認フローの <a href=\"/write/focus\">Focus 操作</a> から行います。</p>"
+            f"</div>"
+        )
+    session_rows = [
+        [
+            item.get("started_on"),
+            item.get("topic"),
+            item.get("status") + (" (paused)" if item.get("paused") else ""),
+            item.get("planned_minutes"),
+            item.get("actual_minutes"),
+            item.get("interruption_count"),
+            item.get("rating"),
+        ]
+        for item in data["sessions"]
+    ]
+    topic_rows = [
+        [item.get("topic"), item.get("sessions"), _format_minutes(item.get("focus_minutes"))]
+        for item in analysis.get("by_topic") or []
+    ]
+    day_rows = [
+        [
+            item.get("date"),
+            _format_minutes(item.get("focus_minutes")),
+            item.get("sessions"),
+            item.get("interruptions"),
+        ]
+        for item in analysis.get("by_day") or []
+    ]
+    suggestion_items = "".join(
+        f"<li>{escape(str(item))}</li>"
+        for item in suggestion_data.get("suggestions") or []
+    )
+    metrics = (
+        f"<p>セッション {analysis.get('sessions', 0)} / 集中 "
+        f"{_format_minutes(analysis.get('focus_minutes'))} / 平均 "
+        f"{analysis.get('avg_session_minutes', 0)} 分 / 中断 {analysis.get('interruptions', 0)} 回 / "
+        f"完了率 {analysis.get('completion_rate', 0):.0%}</p>"
+    )
+    content = f"""
+<div class="dash-hero">
+  <div>
+    <p class="sub">集中セッション・目標・履歴・Focus Analytics を表示します。書き込みは承認フロー経由です。</p>
+    <div class="metric-inline">
+      <span>読み取り専用</span>
+      <span><a href="/write/focus">Focus 操作（承認フロー）</a></span>
+    </div>
+  </div>
+  <a class="pill" href="/write/focus">操作する</a>
+</div>
+<div class="grid">{''.join(cards)}</div>
+{active_html}
+<h2>学習目標</h2>
+<div class="section">{goal_html}</div>
+<h2>Focus Analytics（7日）</h2>
+<div class="section">
+  {metrics}
+  <h3>トピック別</h3>
+  {_table(["トピック", "セッション", "集中時間"], topic_rows)}
+  <h3>日別</h3>
+  {_table(["日付", "集中時間", "セッション", "中断"], day_rows)}
+  <h3>改善提案（Soft Focus）</h3>
+  <ul class="recommend">{suggestion_items or '<li>提案はありません</li>'}</ul>
+  <p class="muted">Soft Focus は記録・分析・提案のみで、アプリを強制制限しません。</p>
+</div>
+<h2>セッション履歴</h2>
+<div class="section">
+  {_table(["日付", "トピック", "状態", "予定(分)", "実績(分)", "中断", "評価"], session_rows)}
+</div>
+"""
+    return _page("Focus", "/focus", content)
+
+
 def render_not_found() -> str:
     return _page("404", "", '<p class="empty">ページが見つかりません。</p>')
 
@@ -1538,6 +1682,8 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str]:
         return 200, "text/html; charset=utf-8", render_exam(settings, course)
     if path == "/study":
         return 200, "text/html; charset=utf-8", render_study(study_page(settings))
+    if path == "/focus":
+        return 200, "text/html; charset=utf-8", render_focus(settings)
     if path == "/fitness":
         return 200, "text/html; charset=utf-8", render_fitness(fitness_page(settings))
     if path == "/career":

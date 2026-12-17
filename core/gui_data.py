@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from core.career import STATUSES as CAREER_STATUSES
 from core.config import Settings
 from core.fitness import FitnessError, fitness_analytics
+from core.focus import FocusError, FocusStore
 from core.planning import build_agenda
 from core.state import ACTIVE_STATUSES
 from core.state import STATUSES as JOB_STATUSES
@@ -25,7 +26,7 @@ from core.version import __version__
 from services.downloads_watcher import watcher_status
 
 TIMEZONE = ZoneInfo("Asia/Tokyo")
-DATABASES = ("study", "fitness", "career", "knowledge")
+DATABASES = ("study", "fitness", "career", "knowledge", "focus")
 
 
 @contextmanager
@@ -907,10 +908,40 @@ def planning_page(settings: Settings, *, today: str | None = None) -> dict:
     return data
 
 
+def focus_page(settings: Settings, *, today: str | None = None) -> dict:
+    path = settings.data_root / "focus.db"
+    result = {
+        "available": False,
+        "error": None,
+        "status": None,
+        "goal": None,
+        "sessions": [],
+        "analysis": None,
+        "suggestions": None,
+        "preferences": None,
+        "experiments": [],
+    }
+    if not path.exists():
+        return result
+    result["available"] = True
+    day = today or _today()
+    try:
+        store = FocusStore(path, readonly=True)
+        result["status"] = store.status(day=day)
+        result["goal"] = store.get_goal().to_dict() if store.get_goal() else None
+        result["sessions"] = [item.to_dict() for item in store.list_sessions(limit=50)]
+        result["analysis"] = store.analyze(days=7, today=day)
+        result["suggestions"] = store.suggest(days=7, today=day)
+    except (FocusError, sqlite3.Error) as exc:
+        result["error"] = str(exc)
+    return result
+
+
 def snapshot(settings: Settings, *, today: str | None = None) -> dict:
     return {
         "dashboard": dashboard(settings, today=today),
         "study": study_page(settings, today=today),
+        "focus": focus_page(settings, today=today),
         "fitness": fitness_page(settings, today=today),
         "career": career_page(settings, today=today),
         "knowledge": knowledge_page(settings),

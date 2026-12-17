@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 import pytest
 
 from core.config import Settings
+from core.focus import FocusStore
 from core.study import StudyStore
 from ryotaos.gui_cli import GuiError, run_gui
 from services.approval_flow import ApprovalFlow
@@ -396,6 +397,119 @@ def preview_with_key(client, csrf, key, payload=None):
             "idempotency_key": key,
         },
     )
+
+
+def test_default_approval_flow_keeps_focus_operations_dry_run(server, settings):
+    gui, flow = server
+    client = Client(gui)
+    csrf = client.login(flow.auth_token_path.read_text().strip())
+    status, body = client.preview(
+        csrf,
+        kind="focus.session.start",
+        payload={"topic": "OS", "planned_minutes": 45},
+    )
+    assert status == 201
+    operation_id = body["operation"]["id"]
+    client.approve(csrf, operation_id)
+    status, _, raw = client.execute(csrf, operation_id)
+    assert status == 200
+    result = json.loads(raw)
+    assert result["status"] == "SUCCEEDED"
+    assert result["result"]["dry_run"] is True
+    assert result["result"]["domain_db_changed"] is False
+    assert not (settings.data_root / "focus.db").exists()
+
+
+def test_focus_write_mode_executes_session_lifecycle_via_approval_flow(settings):
+    flow = ApprovalFlow(settings, dry_run=False, focus_write=True)
+    gui = create_server(settings, "127.0.0.1", 0, approval_flow=flow)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = Client(gui)
+        csrf = client.login(flow.auth_token_path.read_text().strip())
+        status, _, page = client.request("GET", "/write/focus", json_response=False)
+        assert status == 200
+        assert "集中セッション開始" in page
+        assert "Focus 書き込みモード" in page
+
+        def propose(action, **fields):
+            body = {
+                "csrf_token": csrf,
+                "action": action,
+                "idempotency_key": f"focus-{action}",
+                **fields,
+            }
+            status, _, raw = client.request("POST", "/write/focus/propose", body)
+            assert status == 201, raw
+            parsed = json.loads(raw)
+            operation_id = parsed["operation"]["id"]
+            assert parsed["operation"]["preview"]["warnings"]
+            status, _, _ = client.approve(csrf, operation_id)
+            assert status == 200
+            status, _, raw = client.execute(csrf, operation_id)
+            assert status == 200, raw
+            return json.loads(raw)
+
+        goal_result = propose(
+            "goal_set",
+            daily_minutes="60",
+            weekly_minutes="300",
+            subject="OS",
+            default_session_minutes="50",
+            description="試験対策",
+        )
+        assert goal_result["status"] == "SUCCEEDED"
+        assert goal_result["result"]["domain_db_changed"] is True
+        store = FocusStore(settings.data_root / "focus.db")
+        assert store.get_goal().subject == "OS"
+        assert store.get_goal().default_session_minutes == 50
+
+        start_result = propose("start", topic="OS", planned_minutes="45")
+        assert start_result["status"] == "SUCCEEDED"
+        assert store.active_session().topic == "OS"
+
+        pause_result = propose("pause")
+        assert pause_result["status"] == "SUCCEEDED"
+        assert store.active_session().paused is True
+
+        resume_result = propose("resume")
+        assert resume_result["status"] == "SUCCEEDED"
+        assert store.active_session().paused is False
+
+        end_result = propose("end", actual_minutes="30")
+        assert end_result["status"] == "SUCCEEDED"
+        session = store.list_sessions(limit=1)[0]
+        assert session.status == "completed"
+        assert session.actual_minutes == 30
+        assert store.active_session() is None
+        assert flow.audit()["chain_valid"] is True
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
+
+
+def test_focus_write_mode_rejects_non_focus_operations(settings):
+    flow = ApprovalFlow(settings, dry_run=False, focus_write=True)
+    gui = create_server(settings, "127.0.0.1", 0, approval_flow=flow)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = Client(gui)
+        csrf = client.login(flow.auth_token_path.read_text().strip())
+        status, body = client.preview(csrf)
+        assert status == 201
+        operation_id = body["operation"]["id"]
+        client.approve(csrf, operation_id)
+        status, _, raw = client.execute(csrf, operation_id)
+        assert status == 400
+        assert "Focus 操作のみ" in json.loads(raw)["error"]
+        assert not (settings.data_root / "study.db").exists()
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
 
 
 def test_simulator_does_not_write_operations_or_domain_db(server, settings):

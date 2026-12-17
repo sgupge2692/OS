@@ -36,7 +36,8 @@
 
 ```bash
 # 目標
-python3 -m ryotaos focus goal set --daily-minutes 60 --weekly-minutes 300 --description "試験対策"
+python3 -m ryotaos focus goal set --daily-minutes 60 --weekly-minutes 300 \
+  --subject "OS" --default-session-minutes 45 --description "試験対策"
 python3 -m ryotaos focus goal show
 
 # アプリ使用ログの同意（--confirm 必須）
@@ -48,6 +49,8 @@ python3 -m ryotaos focus app list --days 7
 
 # 集中セッション
 python3 -m ryotaos focus session start --topic "OS" --goal-minutes 45
+python3 -m ryotaos focus session pause
+python3 -m ryotaos focus session resume
 python3 -m ryotaos focus session interrupt --reason "通知" --category notification
 python3 -m ryotaos focus session end --minutes 40
 python3 -m ryotaos focus session reflect --note "集中できた" --rating 4

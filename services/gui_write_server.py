@@ -261,6 +261,8 @@ class WriteGuiHandler(GuiHandler):
             self._center(send_body=send_body)
         elif path == "/write/agent":
             self._agent_form(send_body=send_body)
+        elif path == "/write/focus":
+            self._focus_form(send_body=send_body)
         elif path == "/write/new":
             self._new_form(send_body=send_body)
         elif path == "/write/dry-run":
@@ -301,6 +303,9 @@ class WriteGuiHandler(GuiHandler):
             return
         if path == "/write/agent/propose":
             self._agent_propose(fields, send_body=send_body)
+            return
+        if path == "/write/focus/propose":
+            self._focus_propose(fields, send_body=send_body)
             return
         if path == "/write/dry-run":
             self._simulate(fields, send_body=send_body)
@@ -380,7 +385,7 @@ class WriteGuiHandler(GuiHandler):
             raise WriteRouteError("操作が見つかりません", 404)
         token = self._cookie(f"{APPROVAL_COOKIE_PREFIX}{operation_id}") or ""
         try:
-            result = self.approval_flow.execute_dry_run(
+            result = self.approval_flow.execute(
                 operation_id,
                 self._session_hash,
                 operation["operation"]["payload_hash"],
@@ -399,7 +404,8 @@ class WriteGuiHandler(GuiHandler):
     def _nav(self, csrf: str) -> str:
         return (
             '<nav class="nav">'
-            '<a href="/write">承認待ち</a> <a href="/write/agent">自然言語</a> '
+            '<a href="/write">承認待ち</a> <a href="/write/focus">Focus</a> '
+            '<a href="/write/agent">自然言語</a> '
             '<a href="/write/new">操作案</a> '
             '<a href="/write/dry-run">Dry-run</a> '
             '<a href="/write/batch">一括</a> <a href="/write/audit">監査</a> '
@@ -485,6 +491,154 @@ class WriteGuiHandler(GuiHandler):
         )
         self._respond_html(200, body, send_body=send_body, title="操作案")
 
+    def _focus_form(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        from core.focus import FocusError, FocusStore
+
+        focus_path = self.settings.data_root / "focus.db"
+        goal = None
+        active = None
+        store_error = ""
+        if focus_path.exists():
+            try:
+                store = FocusStore(focus_path, readonly=True)
+                goal = store.get_goal()
+                active = store.active_session()
+            except FocusError as exc:
+                store_error = str(exc)
+        mode = (
+            "Focus 書き込みモード: 承認・実行後に focus.db へ反映します"
+            if self.approval_flow._writes_focus("focus.session.start")
+            else "Dry-run モード: ドメインDBは変更されません"
+        )
+        default_topic = active.topic if active else (goal.subject if goal and goal.subject else "")
+        default_minutes = (
+            active.planned_minutes
+            if active
+            else (goal.default_session_minutes if goal else 45)
+        )
+        session_block = ""
+        if active:
+            if active.paused_at:
+                session_block = f"""
+                <form method="post" action="/write/focus/propose">
+                  {_hidden('csrf_token', csrf)}
+                  {_hidden('idempotency_key', uuid.uuid4().hex)}
+                  {_hidden('action', 'resume')}
+                  <button type="submit">再開</button>
+                </form>"""
+            else:
+                session_block = f"""
+                <form method="post" action="/write/focus/propose">
+                  {_hidden('csrf_token', csrf)}
+                  {_hidden('idempotency_key', uuid.uuid4().hex)}
+                  {_hidden('action', 'pause')}
+                  <button type="submit">一時停止</button>
+                </form>"""
+            session_block += f"""
+            <form method="post" action="/write/focus/propose">
+              {_hidden('csrf_token', csrf)}
+              {_hidden('idempotency_key', uuid.uuid4().hex)}
+              {_hidden('action', 'end')}
+              <label>実時間(分・省略可) <input name="actual_minutes" inputmode="numeric"></label>
+              <label><input type="checkbox" name="abandon" value="1"> 中断として終了</label>
+              <button type="submit">終了</button>
+            </form>"""
+        else:
+            session_block = f"""
+            <form method="post" action="/write/focus/propose">
+              {_hidden('csrf_token', csrf)}
+              {_hidden('idempotency_key', uuid.uuid4().hex)}
+              {_hidden('action', 'start')}
+              <label>科目・トピック
+                <input name="topic" value="{_esc(default_topic)}" required maxlength="100">
+              </label>
+              <label>集中時間(分)
+                <input name="planned_minutes" type="number" min="1" max="600"
+                  value="{_esc(default_minutes)}" required>
+              </label>
+              <button type="submit">集中セッション開始</button>
+            </form>"""
+        goal_values = goal.to_dict() if goal else {}
+        daily_value = _esc(goal_values.get("daily_minutes", 60))
+        weekly_value = _esc(goal_values.get("weekly_minutes") or "")
+        subject_value = _esc(goal_values.get("subject") or "")
+        default_minutes_value = _esc(goal_values.get("default_session_minutes", 45))
+        description_value = _esc(goal_values.get("description") or "")
+        body = f"""
+        <h1>Focus 操作</h1>{self._nav(csrf)}
+        <p class="empty">{_esc(mode)}。すべての操作はプレビュー→承認→実行の順で確定します。</p>
+        {f'<p class="error">{_esc(store_error)}</p>' if store_error else ''}
+        <p>現在: {_esc(active.topic) if active else '進行中のセッションなし'}
+        {'（一時停止中）' if active and active.paused_at else ''}</p>
+        <h2>集中セッション</h2>
+        <div class="section">{session_block}</div>
+        <h2>科目・学習目標・集中時間</h2>
+        <div class="section">
+        <form method="post" action="/write/focus/propose">
+          {_hidden('csrf_token', csrf)}
+          {_hidden('idempotency_key', uuid.uuid4().hex)}
+          {_hidden('action', 'goal_set')}
+          <label>日次目標(分) <input name="daily_minutes" type="number" min="1" value="{daily_value}" required></label>
+          <label>週次目標(分) <input name="weekly_minutes" type="number" min="1" value="{weekly_value}"></label>
+          <label>科目 <input name="subject" maxlength="100" value="{subject_value}"></label>
+          <label>既定の集中時間(分)
+            <input name="default_session_minutes" type="number" min="1" max="600"
+              value="{default_minutes_value}">
+          </label>
+          <label>説明 <input name="description" maxlength="2000" value="{description_value}"></label>
+          <button type="submit">目標を設定</button>
+        </form>
+        </div>
+        <p class="muted"><a href="/focus">Focus 画面へ戻る</a></p>
+        """
+        self._respond_html(200, body, send_body=send_body, title="Focus 操作")
+
+    def _focus_propose(self, fields: dict[str, str], *, send_body: bool) -> None:
+        action = fields.get("action", "")
+        payload: dict[str, object] = {}
+        if action == "start":
+            kind = "focus.session.start"
+            payload = {
+                "topic": fields.get("topic", ""),
+                "planned_minutes": fields.get("planned_minutes", ""),
+            }
+        elif action == "pause":
+            kind = "focus.session.pause"
+        elif action == "resume":
+            kind = "focus.session.resume"
+        elif action == "end":
+            kind = "focus.session.end"
+            if fields.get("actual_minutes", "").strip():
+                payload["actual_minutes"] = fields["actual_minutes"].strip()
+            if fields.get("abandon") == "1":
+                payload["abandon"] = True
+        elif action == "goal_set":
+            kind = "focus.goal.set"
+            payload = {"daily_minutes": fields.get("daily_minutes", "")}
+            for name in (
+                "weekly_minutes",
+                "subject",
+                "default_session_minutes",
+                "description",
+            ):
+                value = fields.get(name, "").strip()
+                if value:
+                    payload[name] = value
+        else:
+            raise WriteRouteError("Focus 操作が不正です", 400)
+        result = self.approval_flow.create(
+            kind,
+            payload,
+            self._session_hash,
+            request_id=uuid.uuid4().hex,
+            idempotency_key=fields.get("idempotency_key") or uuid.uuid4().hex,
+        )
+        if self._json_requested():
+            self._respond_json(201, result, send_body=send_body)
+        else:
+            self._redirect(f"/write/operations/{result['operation']['id']}")
+
     def _new_form(self, *, send_body: bool) -> None:
         csrf = self._csrf_token()
         from core.gui_write import WRITE_OPERATIONS
@@ -558,9 +712,10 @@ class WriteGuiHandler(GuiHandler):
                 f"{_hidden('csrf_token', csrf)}<button type=\"submit\">拒否</button></form>"
             )
         elif operation["status"] == "APPROVED":
+            execute_label = "Dry-run 実行" if self.approval_flow.dry_run else "実行"
             actions = (
                 f'<form method="post" action="/write/operations/{_esc(operation_id)}/execute">'
-                f"{_hidden('csrf_token', csrf)}<button type=\"submit\">Dry-run 実行</button></form>"
+                f"{_hidden('csrf_token', csrf)}<button type=\"submit\">{execute_label}</button></form>"
             )
         warning = '<p class="error">対象データが変更されました。再プレビューが必要です。</p>' if detail["stale"] else ""
         events = "".join(

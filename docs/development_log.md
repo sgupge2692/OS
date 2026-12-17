@@ -532,3 +532,12 @@
 - 安全: アプリ使用ログは `--confirm` による明示同意後のみ収集し、同意撤回後も既存ログを保持。アプリの強制終了・制限・外部送信・LLM/有料 API は行わない（`enforce_app_blocking=False`）。macOS の強制制限は OS 権限/API 確認後に別 Issue。
 - テスト: ruff 成功、pytest 463 passed（Focus 14 件）。同意なし拒否、撤回後の保持、セッション/中断/振り返り、期間分析、提案、CLI の JSON/検証エラーを確認。
 - PR: #136 / マージ: Squash `9c495e6`
+
+### #138 Focus GUI（Phase 1）
+
+- 変更: `core/focus.py`, `ryotaos/focus_cli.py`, `core/gui_data.py`, `services/gui_server.py`, `services/gui_write_server.py`, `services/approval_flow.py`, `core/gui_write.py`, `ryotaos/gui_cli.py`, `docs/focus_gui.md`, `docs/focus_system.md`, `README.md`, tests
+- 機能: `/focus` で現在状態・今日の集中時間・実集中時間・目標・7日分析・提案・履歴を表示。`/write/focus` から開始、一時停止、再開、終了、科目/目標/既定集中時間設定をプレビュー→承認→実行。
+- 安全: 既定は読み取り専用。`--enable-focus-write` は loopback 限定で `focus.*` のみ実際に `focus.db` へ反映し、他操作は拒否。`--enable-dry-run` は従来どおり全操作 Dry-run。`/focus` は `mode=ro` で DB 非作成・無変更。
+- データ: Focus DB をスキーマ v2 に更新。`focus_breaks` と `paused_at` で一時停止区間を管理し、休憩を除いた実集中時間を計算。目標に科目・既定セッション時間を追加。
+- テスト: ruff 成功、pytest（新規テスト含む）成功。承認フロー経由の Focus 実書き込み、非 Focus 操作拒否、Dry-run 維持、休憩除外、読み取り専用 DB 不変を確認。
+- PR: 作成予定

@@ -14,10 +14,11 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SESSION_STATUSES = ("active", "completed", "abandoned")
 INTERRUPTION_CATEGORIES = ("internal", "external", "notification", "other")
 APP_CATEGORIES = ("study", "communication", "entertainment", "other")
+DEFAULT_SESSION_MINUTES = 45
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS focus_goals (
@@ -25,6 +26,8 @@ CREATE TABLE IF NOT EXISTS focus_goals (
     daily_minutes INTEGER NOT NULL CHECK (daily_minutes > 0),
     weekly_minutes INTEGER,
     description TEXT,
+    subject TEXT,
+    default_session_minutes INTEGER NOT NULL DEFAULT 45,
     created_at TEXT NOT NULL,
     CHECK (weekly_minutes IS NULL OR weekly_minutes >= daily_minutes)
 );
@@ -47,6 +50,7 @@ CREATE TABLE IF NOT EXISTS focus_sessions (
         CHECK (status IN ('active', 'completed', 'abandoned')),
     reflection TEXT,
     rating INTEGER CHECK (rating IS NULL OR (rating >= 1 AND rating <= 5)),
+    paused_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -76,6 +80,15 @@ CREATE TABLE IF NOT EXISTS focus_app_usage (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_focus_app_usage_date ON focus_app_usage(used_on);
+
+CREATE TABLE IF NOT EXISTS focus_breaks (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES focus_sessions(id),
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_focus_breaks_session ON focus_breaks(session_id);
 """
 
 
@@ -155,15 +168,24 @@ class FocusGoal:
     weekly_minutes: int | None
     description: str | None
     created_at: str
+    subject: str | None = None
+    default_session_minutes: int = DEFAULT_SESSION_MINUTES
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> FocusGoal:
+        keys = row.keys()
         return cls(
             id=row["id"],
             daily_minutes=row["daily_minutes"],
             weekly_minutes=row["weekly_minutes"],
             description=row["description"],
             created_at=row["created_at"],
+            subject=row["subject"] if "subject" in keys else None,
+            default_session_minutes=(
+                row["default_session_minutes"]
+                if "default_session_minutes" in keys and row["default_session_minutes"]
+                else DEFAULT_SESSION_MINUTES
+            ),
         )
 
     def to_dict(self) -> dict:
@@ -172,6 +194,8 @@ class FocusGoal:
             "daily_minutes": self.daily_minutes,
             "weekly_minutes": self.weekly_minutes,
             "description": self.description,
+            "subject": self.subject,
+            "default_session_minutes": self.default_session_minutes,
             "created_at": self.created_at,
         }
 
@@ -200,6 +224,12 @@ class FocusSession:
     created_at: str
     updated_at: str
     interruption_count: int = 0
+    paused_at: str | None = None
+    break_count: int = 0
+
+    @property
+    def paused(self) -> bool:
+        return self.paused_at is not None
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> FocusSession:
@@ -218,6 +248,8 @@ class FocusSession:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             interruption_count=row["interruption_count"] if "interruption_count" in keys else 0,
+            paused_at=row["paused_at"] if "paused_at" in keys else None,
+            break_count=row["break_count"] if "break_count" in keys else 0,
         )
 
     def to_dict(self) -> dict:
@@ -233,6 +265,9 @@ class FocusSession:
             "reflection": self.reflection,
             "rating": self.rating,
             "interruption_count": self.interruption_count,
+            "paused": self.paused_at is not None,
+            "paused_at": self.paused_at,
+            "break_count": self.break_count,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -270,6 +305,37 @@ class FocusInterruption:
 
 
 @dataclass
+class FocusBreak:
+    id: str
+    session_id: str
+    started_at: str
+    ended_at: str | None
+    created_at: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> FocusBreak:
+        return cls(
+            id=row["id"],
+            session_id=row["session_id"],
+            started_at=row["started_at"],
+            ended_at=row["ended_at"],
+            created_at=row["created_at"],
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "session_id": self.session_id,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "created_at": self.created_at,
+            "return_minutes": _minutes_between(self.started_at, self.ended_at)
+            if self.ended_at
+            else None,
+        }
+
+
+@dataclass
 class AppUsage:
     id: str
     used_on: str
@@ -303,26 +369,43 @@ class AppUsage:
         }
 
 
+def _minutes_between(start: str, end: str) -> int:
+    delta = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+    return max(0, int(delta.total_seconds() // 60))
+
+
 SESSION_SELECT = """
 SELECT s.*,
        (SELECT COUNT(*) FROM focus_interruptions i WHERE i.session_id = s.id)
-           AS interruption_count
+           AS interruption_count,
+       (SELECT COUNT(*) FROM focus_breaks b WHERE b.session_id = s.id)
+           AS break_count
 FROM focus_sessions s
 """
 
 
 class FocusStore:
-    def __init__(self, database: str | Path):
+    def __init__(self, database: str | Path, *, readonly: bool = False):
         self.database = Path(database).expanduser()
-        self.database.parent.mkdir(parents=True, exist_ok=True)
-        with self._connection() as conn:
-            self._migrate(conn)
+        self.readonly = readonly
+        if readonly:
+            if not self.database.exists():
+                raise FocusError(f"Focus DB がありません: {self.database}")
+        else:
+            self.database.parent.mkdir(parents=True, exist_ok=True)
+            with self._connection() as conn:
+                self._migrate(conn)
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.database), timeout=10)
+        if self.readonly:
+            uri = f"{self.database.resolve().as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=10)
+            conn.execute("PRAGMA query_only=ON")
+        else:
+            conn = sqlite3.connect(str(self.database), timeout=10)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA foreign_keys=ON")
         return conn
 
     @contextmanager
@@ -342,34 +425,90 @@ class FocusStore:
             )
         if current < 1:
             conn.executescript(SCHEMA)
-            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.execute("PRAGMA user_version = 2")
+            return
+        if current < 2:
+            goal_columns = {row["name"] for row in conn.execute("PRAGMA table_info(focus_goals)")}
+            if "subject" not in goal_columns:
+                conn.execute("ALTER TABLE focus_goals ADD COLUMN subject TEXT")
+            if "default_session_minutes" not in goal_columns:
+                conn.execute(
+                    "ALTER TABLE focus_goals ADD COLUMN default_session_minutes "
+                    "INTEGER NOT NULL DEFAULT 45"
+                )
+            session_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(focus_sessions)")
+            }
+            if "paused_at" not in session_columns:
+                conn.execute("ALTER TABLE focus_sessions ADD COLUMN paused_at TEXT")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS focus_breaks ("
+                " id TEXT PRIMARY KEY,"
+                " session_id TEXT NOT NULL REFERENCES focus_sessions(id),"
+                " started_at TEXT NOT NULL,"
+                " ended_at TEXT,"
+                " created_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_focus_breaks_session ON focus_breaks(session_id)"
+            )
+            conn.execute("PRAGMA user_version = 2")
 
     # ---- goals ---------------------------------------------------------
+    def _ensure_writable(self) -> None:
+        if self.readonly:
+            raise FocusError("読み取り専用の FocusStore では変更できません")
+
     def set_goal(
         self,
         *,
         daily_minutes: int,
         weekly_minutes: int | None = None,
         description: str | None = None,
+        subject: str | None = None,
+        default_session_minutes: int | None = None,
     ) -> FocusGoal:
+        self._ensure_writable()
         daily = _positive_int(daily_minutes, "daily_minutes")
         weekly = None
         if weekly_minutes is not None:
             weekly = _positive_int(weekly_minutes, "weekly_minutes")
             if weekly < daily:
                 raise FocusError("weekly_minutes は daily_minutes 以上にしてください")
+        subject_value = _clean_text(subject)
+        if subject_value and len(subject_value) > 100:
+            raise FocusError("subject は 100 文字以内にしてください")
+        default_minutes = (
+            _positive_int(default_session_minutes, "default_session_minutes")
+            if default_session_minutes is not None
+            else DEFAULT_SESSION_MINUTES
+        )
+        if default_minutes > 600:
+            raise FocusError("default_session_minutes は 600 以下にしてください")
         goal = FocusGoal(
             id=uuid.uuid4().hex,
             daily_minutes=daily,
             weekly_minutes=weekly,
             description=_clean_text(description),
             created_at=_now(),
+            subject=subject_value,
+            default_session_minutes=default_minutes,
         )
         with self._connection() as conn:
             conn.execute(
-                "INSERT INTO focus_goals (id, daily_minutes, weekly_minutes, description, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (goal.id, goal.daily_minutes, goal.weekly_minutes, goal.description, goal.created_at),
+                "INSERT INTO focus_goals "
+                "(id, daily_minutes, weekly_minutes, description, subject, "
+                " default_session_minutes, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    goal.id,
+                    goal.daily_minutes,
+                    goal.weekly_minutes,
+                    goal.description,
+                    goal.subject,
+                    goal.default_session_minutes,
+                    goal.created_at,
+                ),
             )
         return goal
 
@@ -389,6 +528,7 @@ class FocusStore:
         return Consent(enabled=bool(row["enabled"]), updated_at=row["updated_at"])
 
     def set_consent(self, enabled: bool, *, confirmed: bool = False) -> Consent:
+        self._ensure_writable()
         if enabled and not confirmed:
             raise FocusError("アプリ使用ログの収集を有効にするには明示的な確認 (--confirm) が必要です")
         updated_at = _now()
@@ -409,6 +549,7 @@ class FocusStore:
         category: str = "other",
         note: str | None = None,
     ) -> AppUsage:
+        self._ensure_writable()
         if not self.consent_status().enabled:
             raise FocusError("アプリ使用ログの収集には明示的な同意が必要です")
         name = _clean_text(app_name)
@@ -510,6 +651,7 @@ class FocusStore:
         started_on: str | date | None = None,
         started_at: str | datetime | None = None,
     ) -> FocusSession:
+        self._ensure_writable()
         topic_value = _clean_text(topic)
         if not topic_value:
             raise FocusError("topic は必須です")
@@ -568,6 +710,7 @@ class FocusStore:
         category: str = "other",
         occurred_at: str | datetime | None = None,
     ) -> FocusInterruption:
+        self._ensure_writable()
         if session_id is None:
             active = self.active_session()
             if active is None:
@@ -612,6 +755,136 @@ class FocusStore:
             )
         return interruption
 
+    def pause_session(
+        self,
+        session_id: str | None = None,
+        *,
+        paused_at: str | datetime | None = None,
+    ) -> FocusSession:
+        self._ensure_writable()
+        session = self._active_target(session_id)
+        if session.paused_at is not None:
+            raise FocusError("このセッションはすでに一時停止中です")
+        paused_value = _parse_datetime(paused_at, "paused_at")
+        now = _now()
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO focus_breaks (id, session_id, started_at, ended_at, created_at) "
+                "VALUES (?, ?, ?, NULL, ?)",
+                (uuid.uuid4().hex, session.id, paused_value, now),
+            )
+            conn.execute(
+                "UPDATE focus_sessions SET paused_at = ?, updated_at = ? WHERE id = ?",
+                (paused_value, now, session.id),
+            )
+        return self.get_session(session.id)
+
+    def resume_session(
+        self,
+        session_id: str | None = None,
+        *,
+        resumed_at: str | datetime | None = None,
+    ) -> FocusSession:
+        self._ensure_writable()
+        session = self._active_target(session_id)
+        if session.paused_at is None:
+            raise FocusError("このセッションは一時停止していません")
+        resumed_value = _parse_datetime(resumed_at, "resumed_at")
+        if datetime.fromisoformat(resumed_value) < datetime.fromisoformat(session.paused_at):
+            raise FocusError("resumed_at は paused_at 以降にしてください")
+        now = _now()
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT id FROM focus_breaks WHERE session_id = ? AND ended_at IS NULL "
+                "ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                (session.id,),
+            ).fetchone()
+            if row is not None:
+                conn.execute(
+                    "UPDATE focus_breaks SET ended_at = ? WHERE id = ?",
+                    (resumed_value, row["id"]),
+                )
+            conn.execute(
+                "UPDATE focus_sessions SET paused_at = NULL, updated_at = ? WHERE id = ?",
+                (now, session.id),
+            )
+        return self.get_session(session.id)
+
+    def list_breaks(self, *, session_id: str | None = None) -> list[FocusBreak]:
+        query = "SELECT * FROM focus_breaks"
+        params: list[object] = []
+        if session_id is not None:
+            query += " WHERE session_id = ?"
+            params.append(session_id)
+        query += " ORDER BY started_at ASC, rowid ASC"
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [FocusBreak.from_row(row) for row in rows]
+
+    def _active_target(self, session_id: str | None) -> FocusSession:
+        if session_id is None:
+            active = self.active_session()
+            if active is None:
+                raise FocusError("進行中の集中セッションがありません")
+            return active
+        session = self.get_session(session_id)
+        if session.status != "active":
+            raise FocusError("終了したセッションは操作できません")
+        return session
+
+    def active_focus_minutes(self, *, now: str | datetime | None = None) -> int | None:
+        active = self.active_session()
+        if active is None:
+            return None
+        now_value = _parse_datetime(now, "now")
+        until = active.paused_at or now_value
+        with self._connection() as conn:
+            break_seconds = self._break_seconds(conn, active.id, until)
+        started = datetime.fromisoformat(active.started_at)
+        end = datetime.fromisoformat(until)
+        seconds = max(0.0, (end - started).total_seconds() - break_seconds)
+        return int(seconds // 60)
+
+    @staticmethod
+    def _break_seconds(
+        conn: sqlite3.Connection,
+        session_id: str,
+        until: str | None = None,
+    ) -> float:
+        rows = conn.execute(
+            "SELECT started_at, ended_at FROM focus_breaks WHERE session_id = ?",
+            (session_id,),
+        ).fetchall()
+        total = 0.0
+        for row in rows:
+            start = datetime.fromisoformat(row["started_at"])
+            end_text = row["ended_at"] or until
+            if end_text is None:
+                continue
+            end = datetime.fromisoformat(end_text)
+            total += max(0.0, (end - start).total_seconds())
+        return total
+
+    @staticmethod
+    def _close_open_break(
+        conn: sqlite3.Connection,
+        session_id: str,
+        ended_at: str,
+    ) -> None:
+        row = conn.execute(
+            "SELECT id, started_at FROM focus_breaks WHERE session_id = ? AND ended_at IS NULL "
+            "ORDER BY started_at DESC, rowid DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            return
+        if datetime.fromisoformat(ended_at) < datetime.fromisoformat(row["started_at"]):
+            raise FocusError("ended_at は一時停止時刻以降にしてください")
+        conn.execute(
+            "UPDATE focus_breaks SET ended_at = ? WHERE id = ?",
+            (ended_at, row["id"]),
+        )
+
     def end_session(
         self,
         session_id: str | None = None,
@@ -620,27 +893,27 @@ class FocusStore:
         abandon: bool = False,
         ended_at: str | datetime | None = None,
     ) -> FocusSession:
-        if session_id is None:
-            active = self.active_session()
-            if active is None:
-                raise FocusError("進行中の集中セッションがありません")
-            session = active
-        else:
-            session = self.get_session(session_id)
-        if session.status != "active":
-            raise FocusError("このセッションはすでに終了しています")
+        self._ensure_writable()
+        session = self._active_target(session_id)
         ended_at_value = _parse_datetime(ended_at, "ended_at")
+        if datetime.fromisoformat(ended_at_value) < datetime.fromisoformat(session.started_at):
+            raise FocusError("ended_at は started_at 以降にしてください")
         minutes = _non_negative_int(actual_minutes, "actual_minutes")
-        if minutes is None:
-            started = datetime.fromisoformat(session.started_at)
-            ended = datetime.fromisoformat(ended_at_value)
-            minutes = max(0, int((ended - started).total_seconds() // 60))
         status = "abandoned" if abandon else "completed"
+        now = _now()
         with self._connection() as conn:
+            self._close_open_break(conn, session.id, ended_at_value)
+            if minutes is None:
+                started = datetime.fromisoformat(session.started_at)
+                ended = datetime.fromisoformat(ended_at_value)
+                break_seconds = self._break_seconds(conn, session.id, ended_at_value)
+                minutes = max(
+                    0, int(((ended - started).total_seconds() - break_seconds) // 60)
+                )
             conn.execute(
                 "UPDATE focus_sessions SET ended_at = ?, actual_minutes = ?, status = ?, "
-                "updated_at = ? WHERE id = ?",
-                (ended_at_value, minutes, status, _now(), session.id),
+                "paused_at = NULL, updated_at = ? WHERE id = ?",
+                (ended_at_value, minutes, status, now, session.id),
             )
         return self.get_session(session.id)
 
@@ -651,6 +924,7 @@ class FocusStore:
         rating: int | None = None,
         session_id: str | None = None,
     ) -> FocusSession:
+        self._ensure_writable()
         note_value = _clean_text(note)
         if not note_value:
             raise FocusError("note は必須です")
@@ -714,6 +988,7 @@ class FocusStore:
             ),
             "app_usage_minutes": sum(item.minutes for item in usage),
             "active_session": active.to_dict() if active else None,
+            "active_focus_minutes": self.active_focus_minutes(),
         }
 
     def analyze(self, *, days: int = 7, today: str | date | None = None) -> dict:

@@ -34,6 +34,11 @@ def add_gui_parser(sub: argparse._SubParsersAction) -> None:
         action="store_true",
         help="承認フロー（Dry-run）を有効化する。ドメインDBへの書き込みは行わない",
     )
+    gui.add_argument(
+        "--enable-focus-write",
+        action="store_true",
+        help="Approval-first Write 経由の Focus 操作だけを実際に focus.db へ反映する",
+    )
 
 
 def run_gui(args: argparse.Namespace, settings: Settings) -> int:
@@ -52,10 +57,13 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
         )
     if not 0 <= args.port <= 65535:
         raise GuiError(f"ポートが不正です: {args.port}")
-    if args.enable_dry_run and container_bind:
+    focus_write = getattr(args, "enable_focus_write", False)
+    if (args.enable_dry_run or focus_write) and container_bind:
         raise GuiError("承認フローは loopback 以外では有効化できません")
-    if args.enable_dry_run and host not in LOOPBACK_HOSTS:
+    if (args.enable_dry_run or focus_write) and host not in LOOPBACK_HOSTS:
         raise GuiError("承認フローは loopback ホストでのみ有効化できます")
+    if args.enable_dry_run and focus_write:
+        raise GuiError("--enable-dry-run と --enable-focus-write は同時に指定できません")
 
     if args.check:
         result = snapshot(settings)
@@ -73,7 +81,12 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
         return 0
 
     try:
-        flow = ApprovalFlow(settings) if args.enable_dry_run else None
+        if args.enable_dry_run:
+            flow = ApprovalFlow(settings)
+        elif focus_write:
+            flow = ApprovalFlow(settings, dry_run=False, focus_write=True)
+        else:
+            flow = None
         server = create_server(
             settings,
             host,
@@ -84,7 +97,12 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
     except OSError as exc:
         raise GuiError(f"GUI を起動できません: {exc}") from exc
     actual_host, actual_port = server.server_address[:2]
-    mode = "Dry-run 承認フロー" if args.enable_dry_run else "読み取り専用"
+    if args.enable_dry_run:
+        mode = "Dry-run 承認フロー"
+    elif focus_write:
+        mode = "Focus 書き込み（Approval-first）"
+    else:
+        mode = "読み取り専用"
     print(f"RyotaOS GUI（{mode}）: http://{actual_host}:{actual_port}", flush=True)
     print("終了するには Ctrl+C を押してください。", flush=True)
     try:
