@@ -31,6 +31,32 @@ def test_generates_todo_app(tmp_path):
     )
 
 
+def test_templates_support_e2e_checks(tmp_path):
+    workspace = tmp_path / "todo-app"
+    generate_web_app(workspace, "TODO", title="E2E TODO")
+    assert "/healthz" in (workspace / "backend" / "app" / "main.py").read_text(
+        encoding="utf-8"
+    )
+    assert "/healthz" in (workspace / "backend" / "tests" / "test_api.py").read_text(
+        encoding="utf-8"
+    )
+    assert (workspace / "frontend" / "Dockerfile").exists()
+    assert "node_modules/" in (workspace / "frontend" / ".dockerignore").read_text(
+        encoding="utf-8"
+    )
+    assert ".venv/" in (workspace / "backend" / ".dockerignore").read_text(
+        encoding="utf-8"
+    )
+    package = (workspace / "frontend" / "package.json").read_text(encoding="utf-8")
+    assert '"test": "vitest run"' in package
+    assert '"vitest"' in package
+    assert (workspace / "frontend" / "src" / "filter.test.ts").exists()
+    compose = (workspace / "compose.yaml").read_text(encoding="utf-8")
+    assert '"127.0.0.1:8000:8000"' in compose
+    assert '"127.0.0.1:5173:5173"' in compose
+    assert "0.0.0.0" not in compose
+
+
 def test_generated_files_have_no_secret_placeholders(tmp_path):
     workspace = tmp_path / "todo-app"
     generate_web_app(workspace, "タスク管理", title="TODO")

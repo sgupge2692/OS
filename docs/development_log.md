@@ -506,3 +506,12 @@
 - 制限: MVP は TODO アプリのみ。認証・マイグレーション・本番デプロイ・GUI 連携は未実装。
 - テスト: ruff 成功、pytest 432 passed（Web App Generator 20 件）。
 - PR: #130 / マージ: Squash `eb24d10`
+
+### #132 Web App Generator E2E 検証とテンプレート改善
+
+- 変更: `services/web_app_generator.py`, `scripts/webapp_e2e.py`, `tests/test_web_app_generator.py`, `docs/web_app_generator.md`, `docs/web_app_generator_e2e.md`, `README.md`
+- テンプレート改善: `/healthz` 追加、`frontend/Dockerfile`、`frontend/src/filter.ts` + Vitest テスト、`backend`/`frontend` の `.dockerignore`、Compose ポートを `127.0.0.1` に限定。
+- E2E: `data/workspace/webapp-e2e` で生成 → backend pytest 3 passed → npm test 3 passed → npm run build 成功 → FastAPI 起動・`/healthz`・SQLite CRUD → Docker Compose 起動・frontend 200 を確認。自動スクリプトは `--skip-docker` でも成功。
+- 安全: 上書きは `--force` なしで拒否、`../` 等のワークスペース外指定を拒否、外部公開なし。
+- テスト: ruff 成功、pytest 433 passed（テンプレート検証 1 件追加）。
+- PR: 作成予定
