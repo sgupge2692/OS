@@ -315,6 +315,18 @@ python3 -m ryotaos agent ask "今日のまとめ"
 - GUI の `/daily` と、Main Agent の `今日のまとめ` から同じサマリを利用できる
 - Skill Registry では `daily.summary` として利用できる
 
+### Behavior Analysis (CLI)
+学習・集中ログを読み取り専用で詳細分析し、時間帯・アプリ利用・中断・再開・計画達成・進捗・休憩・曜日・予定差を表示する。
+```bash
+python3 -m ryotaos behavior
+python3 -m ryotaos behavior --days 30 --today 2026-12-17
+python3 -m ryotaos behavior --json
+```
+- 集中傾向は5セッション以上、進捗比較は3セッション以上で判断し、不足時はデータ不足と明示する
+- アプリ利用時間を無駄と断定せず、用途確認の質問を返す。同意が無効なアプリログは出力しない
+- 中断後の復帰時間は一時停止から再開までの代理指標として表示する
+- 詳細は `docs/behavior_analysis.md`
+
 ### Personal Insights (CLI)
 学習・集中・筋トレ・就活の既存データを横断し、実測値だけを根拠に改善提案を表示する読み取り専用分析。
 ```bash

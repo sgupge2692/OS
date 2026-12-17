@@ -636,4 +636,13 @@
 - 内容: Daily Assistant に直近14日の Personal Insights を統合し、集中記録の平均から推奨集中時間を算出、根拠付き改善提案とデータ不足を `improvement` として返す。CLI・GUI `/daily`・Main Agent の今日のまとめに表示する。
 - 安全: 既存の読み取り専用アクセスと Planning System を維持し、予定の自動変更・DB書き込み・外部送信は行わない。データ不足時は傾向を断定しない。DBハッシュ不変をテストで確認。
 - テスト: ruff 成功、pytest 522 passed（#164 追加後）。
+- PR: #165 / マージ: Squash `332315a`
+
+
+### #166 Behavior Analysis
+
+- 変更: `core/behavior_analysis.py`, `ryotaos/behavior_cli.py`, `ryotaos/cli.py`, `tests/test_behavior_analysis.py`, `docs/behavior_analysis.md`, `README.md`
+- 内容: 時間帯別集中、アプリ利用・切り替え、中断、再開・休憩の復帰（代理指標）、計画達成率、セッション時間とページ進捗、休憩頻度、曜日別傾向、予定と実績の差を読み取り専用で分析する `behavior` CLI を追加。サンプル不足とデータ不足を明示し、アプリ用途確認の質問を返す。
+- 安全: 全DB読み取り専用。アプリログの同意が無効な場合は出力しない。外部送信・LLMなし。
+- テスト: ruff 成功、pytest 530 passed（#166 追加後）。
 - PR: 作成予定
