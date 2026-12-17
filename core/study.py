@@ -887,6 +887,48 @@ class StudyStore:
         assert completed is not None
         return completed
 
+    def carryover_task(
+        self,
+        task_id: str,
+        *,
+        to_due: str | date | None = None,
+        remaining_minutes: int | str | None = None,
+        reason: str | None = None,
+    ) -> StudyTask:
+        task = self.get_task(task_id)
+        if task is None:
+            raise StudyError(f"タスクが見つかりません: {task_id}")
+        if task.status != "open":
+            raise StudyError(f"{task.status} のタスクは繰り越せません: {task_id}")
+        to_value = _parse_date(to_due or _today(), "to_due", required=True)
+        assert to_value is not None
+        remaining_value = None
+        if remaining_minutes is not None:
+            remaining_value = _optional_int(remaining_minutes, "remaining_minutes")
+            if remaining_value is not None and remaining_value <= 0:
+                raise StudyError("remaining_minutes は 1 以上で指定してください")
+        now = _now()
+        with self._connection() as conn:
+            if task.due_on != to_value:
+                conn.execute(
+                    "INSERT INTO task_moves (id, task_id, from_due, to_due, reason, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (uuid.uuid4().hex, task_id, task.due_on, to_value, _clean_text(reason), now),
+                )
+            if remaining_value is not None:
+                conn.execute(
+                    "UPDATE tasks SET due_on = ?, estimated_minutes = ?, updated_at = ? WHERE id = ?",
+                    (to_value, remaining_value, now, task_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE tasks SET due_on = ?, updated_at = ? WHERE id = ?",
+                    (to_value, now, task_id),
+                )
+        updated = self.get_task(task_id)
+        assert updated is not None
+        return updated
+
     def carryover_tasks(
         self,
         *,

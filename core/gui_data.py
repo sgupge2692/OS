@@ -17,6 +17,7 @@ from core.career import STATUSES as CAREER_STATUSES
 from core.config import Settings
 from core.fitness import FitnessError, fitness_analytics
 from core.focus import FocusError, FocusStore
+from core.focus_study import candidate_tasks
 from core.planning import build_agenda
 from core.state import ACTIVE_STATUSES
 from core.state import STATUSES as JOB_STATUSES
@@ -921,6 +922,7 @@ def focus_page(settings: Settings, *, today: str | None = None) -> dict:
         "adaptive": None,
         "preferences": None,
         "experiments": [],
+        "study_integration": {"tasks": [], "sessions": []},
     }
     if not path.exists():
         return result
@@ -942,6 +944,27 @@ def focus_page(settings: Settings, *, today: str | None = None) -> dict:
             }
             for experiment in store.list_experiments(limit=10)
         ]
+        study_path = settings.data_root / "study.db"
+        if study_path.exists():
+            try:
+                study = StudyStore(study_path, readonly=True)
+                linked = []
+                for item in store.list_sessions(limit=50):
+                    if not item.study_task_id:
+                        continue
+                    task = study.get_task(item.study_task_id)
+                    linked.append(
+                        {
+                            "session": item.to_dict(),
+                            "task": task.to_dict() if task else None,
+                        }
+                    )
+                result["study_integration"] = {
+                    "tasks": candidate_tasks(study, store, limit=10),
+                    "sessions": linked,
+                }
+            except (StudyError, sqlite3.Error):
+                result["study_integration"] = {"tasks": [], "sessions": []}
     except (FocusError, sqlite3.Error) as exc:
         result["error"] = str(exc)
     return result

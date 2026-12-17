@@ -1708,6 +1708,30 @@ def render_focus(settings: Settings) -> str:
             else '<p class="empty">実験はまだありません。CLI または承認フローから作成できます。</p>'
         )
     )
+    study_data = data.get("study_integration") or {}
+    study_task_rows = [
+        [
+            item.get("id", "")[:8] if item.get("id") else "-",
+            item.get("course"),
+            item.get("title"),
+            item.get("due_on"),
+            item.get("estimated_minutes"),
+            item.get("suggested_minutes"),
+        ]
+        for item in study_data.get("tasks") or []
+    ]
+    study_session_rows = [
+        [
+            (item.get("session") or {}).get("started_on"),
+            (item.get("session") or {}).get("topic"),
+            (item.get("session") or {}).get("status")
+            + (" (paused)" if (item.get("session") or {}).get("paused") else ""),
+            (item.get("session") or {}).get("actual_minutes"),
+            (item.get("session") or {}).get("study_outcome") or "未確認",
+            (item.get("task") or {}).get("title") or "タスクなし",
+        ]
+        for item in study_data.get("sessions") or []
+    ]
     metrics = (
         f"<p>セッション {analysis.get('sessions', 0)} / 集中 "
         f"{_format_minutes(analysis.get('focus_minutes'))} / 平均 "
@@ -1729,6 +1753,18 @@ def render_focus(settings: Settings) -> str:
 {active_html}
 <h2>学習目標</h2>
 <div class="section">{goal_html}</div>
+<h2>Study 連携</h2>
+<div class="section">
+  <p class="muted">学習タスクと集中セッションを連携します。
+  学習進捗は時間だけで自動確定せず、終了後にユーザーの完了確認が必要です。</p>
+  <h3>集中対象の未完了タスク</h3>
+  {_table(["ID", "科目", "タスク", "期限", "推定(分)", "既定(分)"], study_task_rows)}
+  <h3>連携セッション</h3>
+  {_table(["開始日", "トピック", "状態", "実集中(分)", "学習結果", "タスク"], study_session_rows)}
+  <p class="muted">操作: <code>focus study start --query ... --minutes ...</code> → 終了 →
+  <code>focus study review</code> →
+  <code>focus study finish --completed または --not-completed --confirm</code></p>
+</div>
 <h2>Focus Analytics（7日）</h2>
 <div class="section">
   {metrics}

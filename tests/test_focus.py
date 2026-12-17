@@ -498,7 +498,7 @@ def test_focus_v2_database_migrates_to_v3(tmp_path):
     assert store.list_app_switches() == []
     with sqlite3.connect(path) as check:
         version = check.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 4
+    assert version == 5
     assert store.list_experiments() == []
     experiment = store.create_experiment("v3 移行後の実験")
     assert store.get_experiment(experiment.id).name == "v3 移行後の実験"

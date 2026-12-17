@@ -12,6 +12,14 @@ from core.focus import (
     INTERRUPTION_CATEGORIES,
     FocusStore,
 )
+from core.focus_study import (
+    FocusStudyError,
+    candidate_tasks,
+    finish_study_focus,
+    review_session,
+    start_study_focus,
+)
+from core.study import StudyStore
 
 
 def add_focus_parser(sub: argparse._SubParsersAction) -> None:
@@ -165,6 +173,40 @@ def add_focus_parser(sub: argparse._SubParsersAction) -> None:
     experiment_compare.add_argument("experiment_id", help="実験ID")
     experiment_compare.add_argument("--json", action="store_true", help="JSON で出力する")
 
+    study_group = focus_sub.add_parser("study", help="学習タスクと Focus セッションの連携")
+    study_sub = study_group.add_subparsers(dest="focus_study_command", required=True)
+    study_tasks = study_sub.add_parser("tasks", help="集中対象にできる未完了タスク一覧")
+    study_tasks.add_argument("--query", help="タイトル・科目・ID で絞り込む")
+    study_tasks.add_argument("--limit", type=int, default=100, help="最大件数 (既定: 100)")
+    study_tasks.add_argument("--json", action="store_true", help="JSON で出力する")
+    study_start = study_sub.add_parser("start", help="学習タスクを選んで集中セッションを開始する")
+    study_start_target = study_start.add_mutually_exclusive_group(required=True)
+    study_start_target.add_argument("--task-id", help="学習タスクID")
+    study_start_target.add_argument("--query", help="タイトル・科目名・ID 前方一致")
+    study_start.add_argument("--minutes", type=int, help="予定時間(分)。省略時はタスクまたは目標の既定値")
+    study_start.add_argument("--date", help="開始日 (既定: 今日)")
+    study_start.add_argument("--started-at", help="開始時刻 ISO (既定: 現在 UTC)")
+    study_start.add_argument("--json", action="store_true", help="JSON で出力する")
+    study_review = study_sub.add_parser("review", help="終了後の実績と完了確認待ちを表示する")
+    study_review.add_argument("--session-id", help="集中セッションID (既定: 最新の連携セッション)")
+    study_review.add_argument("--json", action="store_true", help="JSON で出力する")
+    study_finish = study_sub.add_parser("finish", help="完了確認後に学習履歴を更新し未完了を繰り越す")
+    study_finish.add_argument("--session-id", help="集中セッションID (既定: 最新の連携セッション)")
+    study_finish_result = study_finish.add_mutually_exclusive_group(required=True)
+    study_finish_result.add_argument("--completed", action="store_true", help="ユーザーが完了を確認した")
+    study_finish_result.add_argument("--not-completed", action="store_true", help="未完了として記録する")
+    study_finish.add_argument(
+        "--carryover-date", help="未完了分の繰越先 YYYY-MM-DD (未完了時のみ)"
+    )
+    study_finish.add_argument("--material", help="学習履歴の教材名")
+    study_finish.add_argument("--start-page", type=int, help="学習した開始ページ")
+    study_finish.add_argument("--end-page", type=int, help="学習した終了ページ")
+    study_finish.add_argument("--notes", help="学習履歴のメモ")
+    study_finish.add_argument(
+        "--confirm", action="store_true", help="履歴更新を明示的に確認する（必須）"
+    )
+    study_finish.add_argument("--json", action="store_true", help="JSON で出力する")
+
 
 def _store(settings: Settings) -> FocusStore:
     return FocusStore(settings.data_root / "focus.db")
@@ -237,6 +279,8 @@ def run_focus(args: argparse.Namespace, settings: Settings) -> int:
         return _run_adaptive(args, store)
     if args.focus_command == "experiment":
         return _run_experiment(args, store)
+    if args.focus_command == "study":
+        return _run_focus_study(args, settings, store)
     raise ValueError(f"不明な focus コマンドです: {args.focus_command}")
 
 
@@ -585,3 +629,98 @@ def _print_analysis(analysis: dict) -> None:
         print(
             f"休憩からの復帰: {returns['count']} 回 / 平均 {returns['avg_minutes']} 分"
         )
+
+
+def _run_focus_study(args: argparse.Namespace, settings: Settings, focus: FocusStore) -> int:
+    study = StudyStore(settings.data_root / "study.db")
+    try:
+        if args.focus_study_command == "tasks":
+            tasks = candidate_tasks(study, focus, query=args.query, limit=args.limit)
+            if args.json:
+                _print_json(tasks)
+                return 0
+            if not tasks:
+                print("対象の未完了タスクはありません")
+                return 0
+            for task in tasks:
+                due = task.get("due_on") or "-"
+                print(
+                    f"{task['id'][:8]} {due:10} {task['course']:20} "
+                    f"{task['title']} (推定 {task['suggested_minutes']} 分)"
+                )
+            return 0
+        if args.focus_study_command == "start":
+            result = start_study_focus(
+                study,
+                focus,
+                task_id=args.task_id,
+                query=args.query,
+                planned_minutes=args.minutes,
+                started_on=args.date,
+                started_at=args.started_at,
+            )
+            if args.json:
+                _print_json(result)
+                return 0
+            session = result["session"]
+            print(
+                f"学習タスクで集中開始: [{session['id'][:8]}] {session['topic']} "
+                f"{session['planned_minutes']} 分"
+            )
+            print("中断: focus session interrupt / 一時停止: focus session pause / 終了: focus session end")
+            return 0
+        if args.focus_study_command == "review":
+            result = review_session(study, focus, session_id=args.session_id)
+            if args.json:
+                _print_json(result)
+                return 0
+            print(
+                f"セッション [{result['session']['id'][:8]}]: "
+                f"実集中 {result['actual_minutes']} 分 / 中断 {len(result['interruptions'])} 回"
+            )
+            print(f"タスク: {result['task']['course']} {result['task']['title']}")
+            print(
+                f"推定 {result['estimated_minutes']} 分 / 残り目安 {result['remaining_minutes']} 分"
+            )
+            if result["recorded"]:
+                print(f"学習結果: 確定済み ({result['outcome']})")
+            else:
+                print(
+                    "学習履歴は未更新です。完了確認後に "
+                    "focus study finish --completed または --not-completed --confirm を実行してください"
+                )
+            return 0
+        if args.focus_study_command == "finish":
+            result = finish_study_focus(
+                study,
+                focus,
+                session_id=args.session_id,
+                completed=True if args.completed else False,
+                confirmed=args.confirm,
+                material=args.material,
+                start_page=args.start_page,
+                end_page=args.end_page,
+                notes=args.notes,
+                carryover_date=args.carryover_date,
+            )
+            if args.json:
+                _print_json(result)
+                return 0
+            minutes = result["study_session"]["minutes"] if result["study_session"] else 0
+            print(
+                f"学習結果を確定: {result['outcome']} / 履歴 {_fmt_duration(minutes)}"
+            )
+            if result["carryover"]:
+                carry = result["carryover"]
+                print(
+                    f"未完了分を {carry['to_due']} に繰越 "
+                    f"(残り目安 {carry['remaining_minutes']} 分)"
+                )
+            return 0
+    except FocusStudyError as exc:
+        if args.json:
+            _print_json({"error": str(exc)})
+        else:
+            print(f"エラー: {exc}", file=__import__("sys").stderr)
+        return 1
+    raise ValueError(f"不明な focus study コマンドです: {args.focus_study_command}")
