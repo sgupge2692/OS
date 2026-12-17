@@ -48,6 +48,32 @@ CLI には採用・拒否・更新コマンドを置かない。
 - データ不足時は提案を生成せず `insufficient_data` を返す。
 - 因果関係を保証しない。確信度はサンプル数に応じて `low` / `medium` とし、`high` は自動付与しない。
 
+## 改善実験
+
+採用済み提案を一定期間試し、開始前と同じ長さの期間の実測値と比較する。
+
+- `improvement_proposals`: 提案と状態
+- `improvement_experiments`: 実験条件、期間、開始前スナップショット、交絡要因、比較結果
+- 期間は 1〜90 日（既定14日、7日も指定可能）。終了予定日より前には終了できない
+- 実験開始時に開始前の同じ日数分の指標と交絡要因を読み取り専用で保存する
+- 比較指標: 集中時間、セッションあたり中断、学習ページ数、計画達成率、予定/実績比、完了率、主観的集中度、疲労度
+- 両期間とも集中または学習セッションが3件未満なら `effect: unknown`（効果不明）
+- 結果は `consistent_with_expectation` / `not_consistent` / `no_clear_change` / `unknown` のみで、因果関係は主張しない（`causality_claimed: false`）
+- 交絡要因としてユーザーメモ、科目、睡眠時間、疲労度、曜日を可能な範囲で記録する
+
+### 実験操作（Approval-first Write）
+
+- `improvement.experiment.start`
+- `improvement.experiment.finish`
+- `improvement.experiment.evaluate`
+
+### 参照 CLI
+
+```bash
+.venv/bin/python -m ryotaos improvement experiments --status COMPLETED
+.venv/bin/python -m ryotaos improvement experiment-show <experiment_id>
+```
+
 ## データ
 
 `data/improvement.db` の `improvement_proposals` テーブルのみを使用する。

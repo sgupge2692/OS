@@ -10,6 +10,7 @@ from core.config import Settings
 from core.improvement_loop import (
     ImprovementError,
     generate_proposals,
+    list_experiments,
     list_proposals,
 )
 
@@ -33,6 +34,17 @@ def add_improvement_parser(sub: argparse._SubParsersAction) -> None:
     show.add_argument("proposal_id")
     show.add_argument("--json", action="store_true")
 
+    experiments = commands.add_parser("experiments", help="改善実験の一覧を表示する")
+    experiments.add_argument("--status", help="RUNNING / COMPLETED / EVALUATED")
+    experiments.add_argument("--proposal-id")
+    experiments.add_argument("--json", action="store_true")
+
+    experiment_show = commands.add_parser(
+        "experiment-show", help="実験IDを指定して結果を表示する"
+    )
+    experiment_show.add_argument("experiment_id")
+    experiment_show.add_argument("--json", action="store_true")
+
 
 def _print_proposal(proposal: dict) -> None:
     print(f"{proposal['proposal_id']} [{proposal['status']}] {proposal['title']}")
@@ -41,6 +53,31 @@ def _print_proposal(proposal: dict) -> None:
     print(f"  確信度: {proposal['confidence']}")
     for line in proposal.get("evidence") or []:
         print(f"  根拠: {line}")
+
+
+def _print_experiment(experiment: dict) -> None:
+    print(
+        f"{experiment['experiment_id']} [{experiment['status']}] {experiment['title']}"
+    )
+    print(
+        f"  期間: {experiment['started_on']} 〜 {experiment['ends_on']}"
+        f" ({experiment['duration_days']}日)"
+    )
+    print(f"  A: {experiment['variant_a']}")
+    print(f"  B: {experiment['variant_b']}")
+    result = experiment.get("result")
+    if result:
+        print(f"  判定: {result.get('effect')} / 効果不明: {result.get('effect_unknown')}")
+        print(f"  理由: {result.get('reason')}")
+        print("  比較:")
+        for metric, values in (result.get("comparison") or {}).items():
+            if values.get("status") != "ok":
+                continue
+            print(
+                f"    {metric}: {values['baseline']} → {values['current']}"
+                f" (差分 {values['delta']})"
+            )
+        print("  制約: 短期間の自然な記録の比較であり因果関係を証明しません")
 
 
 def run_improvement(args: argparse.Namespace, settings: Settings) -> int:
@@ -84,6 +121,37 @@ def run_improvement(args: argparse.Namespace, settings: Settings) -> int:
                 print(json.dumps(proposal, ensure_ascii=False))
             else:
                 _print_proposal(proposal)
+            return 0
+        if args.improvement_command == "experiments":
+            experiments = list_experiments(
+                settings.data_root,
+                status=args.status,
+                proposal_id=args.proposal_id,
+            )
+            if args.json:
+                print(json.dumps(experiments, ensure_ascii=False))
+                return 0
+            if not experiments:
+                print("改善実験はありません。")
+                return 0
+            for experiment in experiments:
+                _print_experiment(experiment)
+            return 0
+        if args.improvement_command == "experiment-show":
+            experiments = list_experiments(settings.data_root)
+            experiment = next(
+                (item for item in experiments if item["experiment_id"] == args.experiment_id),
+                None,
+            )
+            if experiment is None:
+                print(
+                    f"実験が見つかりません: {args.experiment_id}", file=sys.stderr
+                )
+                return 1
+            if args.json:
+                print(json.dumps(experiment, ensure_ascii=False))
+            else:
+                _print_experiment(experiment)
             return 0
     except ImprovementError as exc:
         print(f"エラー: {exc}", file=sys.stderr)

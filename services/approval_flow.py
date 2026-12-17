@@ -545,6 +545,26 @@ class ApprovalFlow:
                 note=payload.get("note"),
             )
             return {"proposal": proposal}
+        if kind == "improvement.experiment.start":
+            experiment = store.start_experiment(
+                payload["proposal_id"],
+                duration_days=payload.get("duration_days") or 14,
+                started_on=payload.get("started_on"),
+                variant_a=payload.get("variant_a"),
+                variant_b=payload.get("variant_b"),
+                confounders_note=payload.get("confounders_note"),
+            )
+            return {"experiment": experiment}
+        if kind == "improvement.experiment.finish":
+            experiment = store.finish_experiment(
+                payload["experiment_id"],
+                ended_on=payload.get("ended_on"),
+                confounders_note=payload.get("confounders_note"),
+            )
+            return {"experiment": experiment}
+        if kind == "improvement.experiment.evaluate":
+            experiment = store.evaluate_experiment(payload["experiment_id"])
+            return {"experiment": experiment}
         raise ApprovalError(f"未対応の改善操作です: {kind}")
 
     def audit(self, operation_id: str | None = None) -> dict:
