@@ -151,6 +151,7 @@ STORE_TABLES: dict[str, tuple[str, ...]] = {
         "focus_experiments",
         "focus_experiment_runs",
     ),
+    "improvement": ("improvement_proposals",),
 }
 
 
@@ -362,6 +363,44 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
         },
         store="focus",
         core_method="FocusStore.record_experiment_run",
+    ),
+    "improvement.proposal.accept": OperationSpec(
+        kind="improvement.proposal.accept",
+        risk="low",
+        fields={
+            "proposal_id": FieldSpec("str", required=True, max_length=64),
+            "note": FieldSpec("str", max_length=2000),
+        },
+        store="improvement",
+        core_method="ImprovementStore.accept",
+    ),
+    "improvement.proposal.reject": OperationSpec(
+        kind="improvement.proposal.reject",
+        risk="low",
+        fields={
+            "proposal_id": FieldSpec("str", required=True, max_length=64),
+            "note": FieldSpec("str", max_length=2000),
+        },
+        store="improvement",
+        core_method="ImprovementStore.reject",
+    ),
+    "improvement.proposal.update": OperationSpec(
+        kind="improvement.proposal.update",
+        risk="low",
+        fields={
+            "proposal_id": FieldSpec("str", required=True, max_length=64),
+            "title": FieldSpec("str", max_length=200),
+            "description": FieldSpec("str", max_length=2000),
+            "target_metric": FieldSpec("str", max_length=100),
+            "baseline": FieldSpec("float"),
+            "proposed_change": FieldSpec("str", max_length=1000),
+            "expected_direction": FieldSpec(
+                "str", enum=("increase", "decrease", "maintain")
+            ),
+            "note": FieldSpec("str", max_length=2000),
+        },
+        store="improvement",
+        core_method="ImprovementStore.update",
     ),
 }
 

@@ -42,6 +42,11 @@ def add_gui_parser(sub: argparse._SubParsersAction) -> None:
         help="Approval-first Write 経由の Focus 操作だけを実際に focus.db へ反映する",
     )
     gui.add_argument(
+        "--enable-improvement-write",
+        action="store_true",
+        help="Approval-first Write 経由の改善提案操作だけを improvement.db へ反映する",
+    )
+    gui.add_argument(
         "--readiness",
         action="store_true",
         help="サーバーを起動せず、iPhone 接続に必要な PWA / 安全設定を確認する",
@@ -66,12 +71,16 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
     if not 0 <= args.port <= 65535:
         raise GuiError(f"ポートが不正です: {args.port}")
     focus_write = getattr(args, "enable_focus_write", False)
-    if (args.enable_dry_run or focus_write) and container_bind:
+    improvement_write = getattr(args, "enable_improvement_write", False)
+    write_modes = [args.enable_dry_run, focus_write, improvement_write]
+    if any(write_modes) and container_bind:
         raise GuiError("承認フローは loopback 以外では有効化できません")
-    if (args.enable_dry_run or focus_write) and host not in LOOPBACK_HOSTS:
+    if any(write_modes) and host not in LOOPBACK_HOSTS:
         raise GuiError("承認フローは loopback ホストでのみ有効化できます")
-    if args.enable_dry_run and focus_write:
-        raise GuiError("--enable-dry-run と --enable-focus-write は同時に指定できません")
+    if sum(1 for enabled in write_modes if enabled) > 1:
+        raise GuiError(
+            "--enable-dry-run / --enable-focus-write / --enable-improvement-write は同時に指定できません"
+        )
 
     if getattr(args, "readiness", False):
         report = check_iphone_readiness(settings.repo_root)
@@ -107,6 +116,8 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
             flow = ApprovalFlow(settings)
         elif focus_write:
             flow = ApprovalFlow(settings, dry_run=False, focus_write=True)
+        elif improvement_write:
+            flow = ApprovalFlow(settings, dry_run=False, improvement_write=True)
         else:
             flow = None
         server = create_server(
@@ -123,6 +134,8 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
         mode = "Dry-run 承認フロー"
     elif focus_write:
         mode = "Focus 書き込み（Approval-first）"
+    elif improvement_write:
+        mode = "改善提案書き込み（Approval-first）"
     else:
         mode = "読み取り専用"
     print(f"RyotaOS GUI（{mode}）: http://{actual_host}:{actual_port}", flush=True)

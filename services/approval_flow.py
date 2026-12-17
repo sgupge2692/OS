@@ -31,18 +31,29 @@ class ApprovalFlow:
         *,
         dry_run: bool = True,
         focus_write: bool = False,
+        improvement_write: bool = False,
     ):
-        if not dry_run and not focus_write:
-            raise ApprovalError("本番書き込みは Focus 操作に限定して明示的に有効化してください")
+        if not dry_run and not focus_write and not improvement_write:
+            raise ApprovalError(
+                "本番書き込みは Focus または改善提案の操作に限定して明示的に有効化してください"
+            )
         self.settings = settings
         self.store = store or GuiWriteStore(settings.data_root / "gui_operations.db")
         self.auth_token_path = settings.data_root / "gui_auth_token"
         ensure_auth_token(self.auth_token_path)
         self.dry_run = dry_run
         self.focus_write = focus_write
+        self.improvement_write = improvement_write
 
     def _writes_focus(self, kind: str) -> bool:
         return self.focus_write and not self.dry_run and kind.startswith("focus.")
+
+    def _writes_improvement(self, kind: str) -> bool:
+        return (
+            self.improvement_write
+            and not self.dry_run
+            and kind.startswith("improvement.")
+        )
 
     def proposal(self, kind: str, raw_payload: dict) -> dict:
         spec = get_operation(kind)
@@ -52,6 +63,11 @@ class ApprovalFlow:
             warnings = [
                 "承認・実行後に Focus DB へ書き込みます",
                 "実行時に一時停止・再開・終了の状態を再検証します",
+            ]
+        elif self._writes_improvement(kind):
+            warnings = [
+                "承認・実行後に improvement.db へ書き込みます",
+                "提案の状態遷移を実行時に再検証します",
             ]
         else:
             warnings = [
@@ -356,7 +372,7 @@ class ApprovalFlow:
             return self.execute_dry_run(
                 operation_id, session_hash, payload_hash, approval_token
             )
-        return self.execute_focus_write(
+        return self.execute_domain_write(
             operation_id, session_hash, payload_hash, approval_token
         )
 
@@ -367,13 +383,34 @@ class ApprovalFlow:
         payload_hash: str,
         approval_token: str,
     ) -> dict:
-        if not self.focus_write or self.dry_run:
-            raise ApprovalError("Focus 書き込みは有効化されていません")
+        return self.execute_domain_write(
+            operation_id, session_hash, payload_hash, approval_token
+        )
+
+    def execute_domain_write(
+        self,
+        operation_id: str,
+        session_hash: str,
+        payload_hash: str,
+        approval_token: str,
+    ) -> dict:
+        if self.dry_run:
+            raise ApprovalError("Dry-run モード以外は有効化されていません")
         operation = self.store.get(operation_id, session_hash)
         if operation is None:
             raise ApprovalError("操作が見つかりません")
-        if not operation.kind.startswith("focus."):
-            raise ApprovalError("このモードでは Focus 操作のみ実行できます")
+        if operation.kind.startswith("focus."):
+            if not self.focus_write:
+                raise ApprovalError("このモードでは Focus 操作のみ実行できます")
+        elif operation.kind.startswith("improvement."):
+            if not self.improvement_write:
+                raise ApprovalError("このモードでは改善提案の操作のみ実行できます")
+        else:
+            if self.focus_write and not self.improvement_write:
+                raise ApprovalError("このモードでは Focus 操作のみ実行できます")
+            if self.improvement_write and not self.focus_write:
+                raise ApprovalError("このモードでは改善提案の操作のみ実行できます")
+            raise ApprovalError("このモードで実行できる操作ではありません")
         claimed = self.store.claim_execution(
             operation_id, session_hash, payload_hash, approval_token
         )
@@ -391,11 +428,15 @@ class ApprovalFlow:
             ).to_dict()
         spec = get_operation(operation.kind)
         try:
-            written = self._apply_focus(operation.kind, operation.payload)
+            if operation.kind.startswith("focus."):
+                written = self._apply_focus(operation.kind, operation.payload)
+            else:
+                written = self._apply_improvement(operation.kind, operation.payload)
         except Exception as exc:
             from core.focus import FocusError
+            from core.improvement_loop import ImprovementError
 
-            if isinstance(exc, FocusError):
+            if isinstance(exc, (FocusError, ImprovementError)):
                 return self.store.finish_execution(
                     operation_id, session_hash, success=False, error=str(exc)
                 ).to_dict()
@@ -477,6 +518,34 @@ class ApprovalFlow:
             )
             return {"run": run.to_dict()}
         raise ApprovalError(f"未対応の Focus 操作です: {kind}")
+
+    def _apply_improvement(self, kind: str, payload: dict) -> dict:
+        from core.improvement_loop import ImprovementStore
+
+        store = ImprovementStore(self.settings.data_root / "improvement.db")
+        if kind == "improvement.proposal.accept":
+            proposal = store.accept(
+                payload["proposal_id"], note=payload.get("note")
+            )
+            return {"proposal": proposal}
+        if kind == "improvement.proposal.reject":
+            proposal = store.reject(
+                payload["proposal_id"], note=payload.get("note")
+            )
+            return {"proposal": proposal}
+        if kind == "improvement.proposal.update":
+            proposal = store.update(
+                payload["proposal_id"],
+                title=payload.get("title"),
+                description=payload.get("description"),
+                target_metric=payload.get("target_metric"),
+                baseline=payload.get("baseline"),
+                proposed_change=payload.get("proposed_change"),
+                expected_direction=payload.get("expected_direction"),
+                note=payload.get("note"),
+            )
+            return {"proposal": proposal}
+        raise ApprovalError(f"未対応の改善操作です: {kind}")
 
     def audit(self, operation_id: str | None = None) -> dict:
         if operation_id is not None:

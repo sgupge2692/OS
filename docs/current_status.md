@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-17  
-基準コミット: `332315a`（#164 Daily Assistant × Personal Insights 後）
+基準コミット: `48fa10e`（#166 Behavior Analysis 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,9 +16,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR はマージ済み（`332315a`） |
+| main | クリーン。最新の機能 PR はマージ済み（`48fa10e`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 530 passed（#166 追加後） |
+| テスト | `pytest` 537 passed（#168 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -93,6 +93,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `services/lecture_pipeline.py`: 科目判定 → 音声化 → 文字起こし → 原動画移動 → ジョブ記録。失敗時は原本を保持。
 - `services/downloads_watcher.py`: Downloads のポーリング監視。安定判定（10秒×3回 + 30秒静止）、一時ファイル除外、未分類の保留、再警告抑制。
 - `services/downloads_watcher/service.sh`: launchd 登録。Python watcher を起動。
+- `core/improvement_loop.py` / `ryotaos/improvement_cli.py`: 実測根拠から改善提案を生成・保存し、重複を防止する。採用・拒否・更新は `improvement.proposal.*` の承認フロー操作として実行する。
 - `core/behavior_analysis.py` / `ryotaos/behavior_cli.py`: 時間帯別集中、アプリ利用・切り替え、中断・復帰、計画達成、進捗、休憩、曜日、予定差を読み取り専用で分析する。同意が無効なアプリログは出力しない。
 - `core/personal_insights.py` / `ryotaos/insights_cli.py`: 学習・集中・筋トレ・就活の既存分析を読み取り専用で横断し、実データを根拠にした提案とデータ不足を返す。DB未作成時は非作成。GUI の `/insights` からも閲覧できる。
 - `services/gui_server.py`: 標準ライブラリのみの読み取り専用 HTTP/HTML サーバー。ダッシュボード、個別ページ（`/fitness` に28日分析を含む）、`/daily`、`/notifications`、`/assistant`、`/exam` を提供。loopback bind、Host 制限（userinfo・不正 IPv6 も拒否）、GET/HEAD のみ、CSP/nosniff/no-store/frame 拒否。Docker 用の `--allow-container-bind` は `0.0.0.0` / `::` のみ許可。
@@ -117,6 +118,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - Main Agent GUI: 読み取り Skill のルーティング、書き込み拒否、XSS エスケープ、実行ログ、スキーマ検証、POST 拒否を確認
 - Daily Assistant: DB未作成時の非作成、DBハッシュ不変、期限切れ・面接・試験の優先順位、Personal Insights連携（根拠付き改善提案・推奨集中時間・データ不足）、CLI JSON、GUI/自然言語連携を確認
 - Behavior Analysis: データなし、日付境界・タイムゾーン、同意無効時のアプリログ非出力、中断/復帰/休憩、計画達成、進捗バケット、曜日傾向、CLI JSONを確認
+- Personal Improvement Loop: 提案生成・重複防止・根拠必須、承認フロー経由の採用/拒否/更新、Dry-run非変更、二重実行防止、状態遷移拒否を確認
 - Personal Insights: 4DB横断、DB未作成時の非作成、読み取り前後のDBハッシュ不変、根拠付き提案、データ不足の明示、CLI JSON を確認
 - Exam Generator: ノート/過去問の生成、重複排除、出典必須、未対応形式、CLI JSON、上書き拒否、弱点候補、Main Agent、GUI を確認
 - Smart Notifications: DB未作成時の非作成、DBハッシュ不変、期限切れ・試験・面接・ES期限の優先順位、重複排除、Horizon、CLI JSON、Main Agent、GUI を確認
@@ -225,6 +227,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 32. Daily Assistant は Personal Insights の直近14日分析を読み取り専用で取り込み、推奨集中時間（集中記録の平均）、根拠付き改善提案、データ不足を表示する。データがないドメインは提案・傾向の根拠にせず、予定の自動変更も行わない。
 
 33. Behavior Analysis（`docs/behavior_analysis.md`）は学習・集中ログから10項目の行動指標を読み取り専用で集計する。少量データでは傾向を断定せず、アプリ利用は用途確認の質問を返し、同意が無効なアプリログは出力しない。中断後の復帰は一時停止・再開の代理指標であることを明示する。
+
+34. Personal Improvement Loop（`docs/improvement_loop.md`）は行動分析から実測根拠付きの改善提案を `improvement.db` に生成し、PROPOSED / ACCEPTED / REJECTED / ACTIVE / COMPLETED / EVALUATED で管理する。採用・拒否・変更は `improvement.proposal.*` の Approval-first Write 経由のみで、CLI から直接変更しない。
 
 ## 8. 更新ルール
 

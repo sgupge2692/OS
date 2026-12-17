@@ -645,4 +645,13 @@
 - 内容: 時間帯別集中、アプリ利用・切り替え、中断、再開・休憩の復帰（代理指標）、計画達成率、セッション時間とページ進捗、休憩頻度、曜日別傾向、予定と実績の差を読み取り専用で分析する `behavior` CLI を追加。サンプル不足とデータ不足を明示し、アプリ用途確認の質問を返す。
 - 安全: 全DB読み取り専用。アプリログの同意が無効な場合は出力しない。外部送信・LLMなし。
 - テスト: ruff 成功、pytest 530 passed（#166 追加後）。
+- PR: #167 / マージ: Squash `48fa10e`
+
+
+### #168 Personal Improvement Loop（改善提案管理）
+
+- 変更: `core/improvement_loop.py`, `ryotaos/improvement_cli.py`, `ryotaos/cli.py`, `core/gui_write.py`, `services/approval_flow.py`, `ryotaos/gui_cli.py`, `tests/test_improvement_loop.py`, `docs/improvement_loop.md`, `README.md`
+- 内容: Behavior Analysis の実測値から根拠・対象指標・基準値・変更案・期待方向・確信度付きの改善提案を生成し、重複を `source_key` で防止する `improvement generate/list/show` を追加。採用・拒否・更新は `improvement.proposal.accept/reject/update` として Approval-first Write に登録し、`--enable-improvement-write` の loopback 起動かつ承認トークン実行時のみ `improvement.db` を更新する。
+- 安全: 根拠のない提案を生成しない。データ不足時は提案なし。CLI に直接の採用・拒否・変更コマンドなし。Dry-run ではドメインDB不変、二重実行防止・状態遷移検証をテスト。
+- テスト: ruff 成功、pytest 537 passed（#168 追加後）。
 - PR: 作成予定
