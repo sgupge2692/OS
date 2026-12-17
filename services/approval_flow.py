@@ -433,10 +433,11 @@ class ApprovalFlow:
             else:
                 written = self._apply_improvement(operation.kind, operation.payload)
         except Exception as exc:
+            from core.adaptive_planning import AdaptivePlanningError
             from core.focus import FocusError
             from core.improvement_loop import ImprovementError
 
-            if isinstance(exc, (FocusError, ImprovementError)):
+            if isinstance(exc, (FocusError, ImprovementError, AdaptivePlanningError)):
                 return self.store.finish_execution(
                     operation_id, session_hash, success=False, error=str(exc)
                 ).to_dict()
@@ -565,6 +566,22 @@ class ApprovalFlow:
         if kind == "improvement.experiment.evaluate":
             experiment = store.evaluate_experiment(payload["experiment_id"])
             return {"experiment": experiment}
+        if kind == "improvement.plan.apply":
+            from core.adaptive_planning import apply_plan_adjustment
+
+            return apply_plan_adjustment(
+                self.settings.data_root,
+                payload["adjustment_id"],
+                today=payload.get("today"),
+            )
+        if kind == "improvement.plan.reject":
+            from core.adaptive_planning import reject_plan_adjustment
+
+            return reject_plan_adjustment(
+                self.settings.data_root,
+                payload["adjustment_id"],
+                note=payload.get("note"),
+            )
         raise ApprovalError(f"未対応の改善操作です: {kind}")
 
     def audit(self, operation_id: str | None = None) -> dict:

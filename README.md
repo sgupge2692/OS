@@ -323,10 +323,14 @@ python3 -m ryotaos improvement list --status PROPOSED
 python3 -m ryotaos improvement show <proposal_id>
 python3 -m ryotaos improvement experiments
 python3 -m ryotaos improvement experiment-show <experiment_id>
+python3 -m ryotaos improvement plan-adjust --plan-id <plan_id>
+python3 -m ryotaos improvement plan-adjustments
+python3 -m ryotaos improvement plan-adjustment-show <adjustment_id>
 ```
 - 提案は実測根拠・対象指標・基準値・期待方向・確信度を持ち、重複生成しない
 - 採用・拒否・変更は `ApprovalFlow` 経由のみ。CLI に直接変更コマンドは置かない
 - 採用済み提案は前後期間の実測値と比較する実験を実行でき、サンプル不足時は効果不明・因果断定なし
+- Adaptive Planning は評価済み実験から小幅な計画調整案を保存し、承認フロー経由でのみ既存 replan を適用する
 - 詳細は `docs/improvement_loop.md`
 
 ### Behavior Analysis (CLI)

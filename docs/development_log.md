@@ -663,4 +663,13 @@
 - 内容: 採用済み提案の実験を追加。開始前の同じ日数分の指標・交絡要因を読み取り専用で保存し、実験期間中の実測値と比較する。期間は1〜90日（既定14日）、開始・終了・評価は `improvement.experiment.start/finish/evaluate` の Approval-first Write 経由。実験・評価結果を `improvement_experiments` に保存し、提案状態を ACTIVE → COMPLETED → EVALUATED へ遷移させる。
 - 安全: サンプル不足時は `effect: unknown`、因果関係は主張せず `causality_claimed: false`、交絡要因（科目・睡眠・疲労・曜日・メモ）と制約を保存。終了予定日前の終了を拒否。Dry-run ではドメインDB不変、二重実行防止をテスト。
 - テスト: ruff 成功、pytest 541 passed（#170 追加後）。
+- PR: #171 / マージ: Squash `93f5795`
+
+
+### #172 Adaptive Planning（実験結果の計画反映）
+
+- 変更: `core/adaptive_planning.py`, `core/improvement_loop.py`, `core/gui_write.py`, `services/approval_flow.py`, `ryotaos/improvement_cli.py`, `tests/test_adaptive_planning.py`, `docs/improvement_loop.md`, `README.md`
+- 内容: EVALUATED で結果が期待方向と一致した実験から、有効な学習計画の1日の学習時間を10%相当（1〜10分、上限180分）増やす調整案を `plan_adjustments` に生成する `improvement plan-adjust` を追加。変更前後計画を保存し、生成だけでは計画を変更しない。`improvement.plan.apply/reject` の Approval-first Write 経由のみで適用・拒否し、適用時は既存 `replan` で新リビジョンを作成して旧計画を superseded にする。
+- 安全: 効果不明・期待と不一致・対応指標なし・上限到達は調整案を作らない。重複生成防止、適用時の計画再検証（変更されていれば再プレビュー要求）、二重実行防止、Dry-run 不変をテスト。因果関係の断定なし。
+- テスト: ruff 成功、pytest 545 passed（#172 追加後）。
 - PR: 作成予定
