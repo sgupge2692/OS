@@ -12,6 +12,7 @@ import socket
 from datetime import datetime
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from agents.daily_assistant import DailyAssistant
@@ -44,6 +45,15 @@ from skills.registry import build_registry
 LOGGER = logging.getLogger("ryotaos.gui")
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CONTAINER_BIND_HOSTS = {"0.0.0.0", "::"}
+PWA_ASSETS_DIR = Path(__file__).resolve().parent / "gui_assets"
+PWA_ASSETS = {
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
+    "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+    "/static/pwa.js": ("pwa.js", "text/javascript; charset=utf-8"),
+    "/static/icon-192.png": ("icon-192.png", "image/png"),
+    "/static/icon-512.png": ("icon-512.png", "image/png"),
+    "/static/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+}
 
 NAV = (
     ("/", "概要"),
@@ -197,11 +207,24 @@ footer {
 .watcher-state { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 details summary { cursor: pointer; color: var(--muted); }
 @media (max-width: 720px) {
-  main { padding: 20px 14px 36px; }
+  main { padding: 20px 14px 36px; padding-bottom: max(36px, env(safe-area-inset-bottom)); }
   .header-inner { padding: 12px 14px; gap: 10px; }
   .dash-grid { grid-template-columns: 1fr; }
   .bar-row { grid-template-columns: 44px 1fr 54px; }
   th, td { padding: 8px 7px; }
+  input, select, textarea, button { font-size: 16px; min-height: 44px; }
+  nav a { padding: 8px 10px; }
+  .table-wrap { -webkit-overflow-scrolling: touch; }
+}
+@media (max-width: 480px) {
+  body { -webkit-text-size-adjust: 100%; }
+  .header-inner { flex-direction: column; align-items: flex-start; }
+  nav { width: 100%; }
+  .grid { grid-template-columns: 1fr; }
+  .section-head { flex-direction: column; }
+  .search input, .search select { min-width: 0; width: 100%; }
+  .search label { width: 100%; }
+  .search button { width: 100%; }
 }
 """
 
@@ -273,9 +296,17 @@ def _page(title: str, active: str, content: str, *, extra: str = "") -> str:
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f141b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <title>{escape(title)} - RyotaOS</title>
 <style>{BASE_CSS}</style>
+<script src="/static/pwa.js" defer></script>
 </head>
 <body>
 <header><div class="header-inner">
@@ -1739,7 +1770,7 @@ def render_not_found() -> str:
     return _page("404", "", '<p class="empty">ページが見つかりません。</p>')
 
 
-def dispatch(settings: Settings, target: str) -> tuple[int, str, str]:
+def dispatch(settings: Settings, target: str) -> tuple[int, str, str | bytes]:
     parsed = urlsplit(target)
     path = parsed.path
     query = parse_qs(parsed.query, keep_blank_values=False)
@@ -1748,6 +1779,12 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str]:
         return 200, "text/plain; charset=utf-8", "ok\n"
     if path in ("/favicon.ico",):
         return 204, "text/plain; charset=utf-8", ""
+    if path in PWA_ASSETS:
+        filename, content_type = PWA_ASSETS[path]
+        asset = PWA_ASSETS_DIR / filename
+        if content_type == "image/png":
+            return 200, content_type, asset.read_bytes()
+        return 200, content_type, asset.read_text(encoding="utf-8")
     if path == "/":
         return 200, "text/html; charset=utf-8", render_dashboard(dashboard(settings))
     if path == "/control":
@@ -1850,14 +1887,14 @@ class GuiHandler(BaseHTTPRequestHandler):
         self,
         status: int,
         content_type: str,
-        payload: str,
+        payload: str | bytes,
         *,
         send_body: bool,
         allow: str | None = None,
         cookies: tuple[str, ...] = (),
         location: str | None = None,
     ) -> None:
-        body = payload.encode("utf-8")
+        body = payload if isinstance(payload, bytes) else payload.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -1869,7 +1906,8 @@ class GuiHandler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+            "default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; "
+            "img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; "
             "base-uri 'none'; frame-ancestors 'none'",
         )
         for cookie in cookies:
