@@ -1,0 +1,838 @@
+"""テンプレートベースの Web App Generator。
+
+自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリを生成する。
+MVP はテンプレートのみで、生成物は呼び出し側が指定したワークスペースに閉じる。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+TODO_KEYWORDS = ("todo", "to-do", "タスク", "やること", "todoアプリ", "todolist")
+
+
+class WebAppError(Exception):
+    """生成条件の検証失敗。"""
+
+
+@dataclass
+class WebAppResult:
+    kind: str
+    title: str
+    workspace: str
+    spec: str
+    files: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "kind": self.kind,
+            "title": self.title,
+            "workspace": self.workspace,
+            "spec": self.spec,
+            "files": list(self.files),
+        }
+
+
+TEMPLATES: dict[str, str] = {
+    ".gitignore": """node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+backend/data/
+.env
+""",
+    "README.md": """# __TITLE__
+
+__DESCRIPTION__
+
+## 構成
+
+- `backend/`: FastAPI + SQLite（stdlib sqlite3）
+- `frontend/`: React + Vite + TypeScript
+- `compose.yaml`: backend / frontend のローカル起動
+
+## 起動（Docker Compose）
+
+```bash
+docker compose up --build
+```
+
+- 画面: http://localhost:5173
+- API: http://localhost:8000/api/health
+- API ドキュメント: http://localhost:8000/docs
+
+## 起動（ローカル）
+
+### backend
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+### frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+画面は http://localhost:5173。Vite が `/api` を `http://127.0.0.1:8000` に転送する。
+
+## テスト
+
+```bash
+cd backend
+.venv/bin/python -m pytest
+```
+
+## API
+
+| Method | Path | 内容 |
+|---|---|---|
+| GET | `/api/health` | ヘルスチェック |
+| GET | `/api/todos` | 一覧 |
+| POST | `/api/todos` | 追加 |
+| PATCH | `/api/todos/{id}` | 更新 |
+| DELETE | `/api/todos/{id}` | 削除 |
+
+## データ
+
+SQLite は `backend/data/todos.db`（Compose では `/data/todos.db`）。
+`TODO_DB_PATH` で変更できる。
+
+## 注意
+
+- 秘密情報は含まない。`.env` は生成しない。
+- 本番向けの認証・権限・マイグレーションは未実装。
+- 生成物は RyotaOS 本体とは独立しており、commit / push は行わない。
+""",
+    "compose.yaml": """services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      TODO_DB_PATH: /data/todos.db
+    volumes:
+      - ./backend/data:/data
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_PROXY_TARGET: http://backend:8000
+    depends_on:
+      - backend
+""",
+    "backend/requirements.txt": """fastapi>=0.115,<1
+uvicorn[standard]>=0.32,<1
+""",
+    "backend/requirements-dev.txt": """-r requirements.txt
+pytest>=8,<9
+httpx>=0.28,<1
+""",
+    "backend/Dockerfile": """FROM python:3.13-slim
+
+WORKDIR /app
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app ./app
+RUN mkdir -p /data
+ENV TODO_DB_PATH=/data/todos.db
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+""",
+    "backend/app/__init__.py": '"""__TITLE__ backend."""\n',
+    "backend/app/db.py": '''from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / "data" / "todos.db"
+
+
+def database_path() -> Path:
+    return Path(os.environ.get("TODO_DB_PATH", str(DEFAULT_DB_PATH)))
+
+
+def connect() -> sqlite3.Connection:
+    path = database_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def init_db() -> None:
+    with connect() as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                completed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+''',
+    "backend/app/schemas.py": """from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class Todo(BaseModel):
+    id: int
+    title: str
+    completed: bool
+    created_at: str
+    updated_at: str
+
+
+class TodoCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class TodoUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    completed: bool | None = None
+""",
+    "backend/app/main.py": """from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+
+from .db import connect, init_db
+from .schemas import Todo, TodoCreate, TodoUpdate
+
+
+def _cors_origins() -> list[str]:
+    raw = os.environ.get(
+        "TODO_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    )
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="__TITLE__ API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type"],
+)
+
+
+def _row_to_todo(row) -> Todo:
+    return Todo(
+        id=int(row["id"]),
+        title=str(row["title"]),
+        completed=bool(row["completed"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _fetch(connection, todo_id: int):
+    return connection.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"status": "ok", "app": "__SLUG__"}
+
+
+@app.get("/api/todos", response_model=list[Todo])
+def list_todos() -> list[Todo]:
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT * FROM todos ORDER BY completed ASC, id DESC"
+        ).fetchall()
+    return [_row_to_todo(row) for row in rows]
+
+
+@app.post("/api/todos", response_model=Todo, status_code=status.HTTP_201_CREATED)
+def create_todo(payload: TodoCreate) -> Todo:
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="title is required")
+    with connect() as connection:
+        cursor = connection.execute(
+            "INSERT INTO todos (title) VALUES (?)", (title,)
+        )
+        row = _fetch(connection, int(cursor.lastrowid))
+    return _row_to_todo(row)
+
+
+@app.patch("/api/todos/{todo_id}", response_model=Todo)
+def update_todo(todo_id: int, payload: TodoUpdate) -> Todo:
+    updates: list[str] = []
+    params: list[object] = []
+    if payload.title is not None:
+        title = payload.title.strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="title is required")
+        updates.append("title = ?")
+        params.append(title)
+    if payload.completed is not None:
+        updates.append("completed = ?")
+        params.append(1 if payload.completed else 0)
+    if not updates:
+        raise HTTPException(status_code=400, detail="no fields to update")
+    updates.append("updated_at = datetime('now')")
+    params.append(todo_id)
+    with connect() as connection:
+        connection.execute(
+            f"UPDATE todos SET {', '.join(updates)} WHERE id = ?", params
+        )
+        row = _fetch(connection, todo_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="todo not found")
+    return _row_to_todo(row)
+
+
+@app.delete("/api/todos/{todo_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_todo(todo_id: int) -> None:
+    with connect() as connection:
+        row = _fetch(connection, todo_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="todo not found")
+        connection.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
+""",
+    "backend/tests/test_api.py": """from __future__ import annotations
+
+import os
+import tempfile
+
+os.environ["TODO_DB_PATH"] = str(
+    tempfile.mkdtemp(prefix="todo-test-") + "/todos.db"
+)
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+
+def test_crud_flow():
+    with TestClient(app) as client:
+        created = client.post("/api/todos", json={"title": "first task"})
+        assert created.status_code == 201
+        todo = created.json()
+        assert todo["title"] == "first task"
+        assert todo["completed"] is False
+
+        listed = client.get("/api/todos")
+        assert listed.status_code == 200
+        assert [item["id"] for item in listed.json()] == [todo["id"]]
+
+        updated = client.patch(
+            f"/api/todos/{todo['id']}", json={"completed": True, "title": "done"}
+        )
+        assert updated.status_code == 200
+        assert updated.json()["completed"] is True
+        assert updated.json()["title"] == "done"
+
+        deleted = client.delete(f"/api/todos/{todo['id']}")
+        assert deleted.status_code == 204
+        assert client.get("/api/todos").json() == []
+
+
+def test_validation_and_not_found():
+    with TestClient(app) as client:
+        assert client.post("/api/todos", json={"title": ""}).status_code == 422
+        assert client.post("/api/todos", json={"title": "   "}).status_code == 400
+        assert client.patch("/api/todos/9999", json={"completed": True}).status_code == 404
+        assert client.delete("/api/todos/9999").status_code == 404
+""",
+    "frontend/package.json": """{
+  "name": "__SLUG__-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "~5.7.2",
+    "vite": "^6.0.5"
+  }
+}
+""",
+    "frontend/tsconfig.json": """{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"]
+}
+""",
+    "frontend/vite.config.ts": """import { defineConfig, loadEnv } from "vite";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, ".", "");
+  return {
+    plugins: [react()],
+    server: {
+      port: 5173,
+      proxy: {
+        "/api": {
+          target: env.VITE_API_PROXY_TARGET || "http://127.0.0.1:8000",
+          changeOrigin: true,
+        },
+      },
+    },
+  };
+});
+""",
+    "frontend/index.html": """<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>__TITLE__</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+""",
+    "frontend/src/main.tsx": """import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+import "./styles.css";
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);
+""",
+    "frontend/src/types.ts": """export type Todo = {
+  id: number;
+  title: string;
+  completed: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Filter = "all" | "active" | "done";
+""",
+    "frontend/src/api.ts": """import type { Todo } from "./types";
+
+const BASE = "/api";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${BASE}${path}`, {
+    headers: { "Content-Type": "application/json" },
+    ...init,
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `HTTP ${response.status}`);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+export function fetchTodos(): Promise<Todo[]> {
+  return request<Todo[]>("/todos");
+}
+
+export function addTodo(title: string): Promise<Todo> {
+  return request<Todo>("/todos", {
+    method: "POST",
+    body: JSON.stringify({ title }),
+  });
+}
+
+export function updateTodo(
+  id: number,
+  patch: Partial<Pick<Todo, "title" | "completed">>
+): Promise<Todo> {
+  return request<Todo>(`/todos/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteTodo(id: number): Promise<void> {
+  return request<void>(`/todos/${id}`, { method: "DELETE" });
+}
+""",
+    "frontend/src/App.tsx": """import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { addTodo, deleteTodo, fetchTodos, updateTodo } from "./api";
+import type { Filter, Todo } from "./types";
+
+export default function App() {
+  const [todos, setTodos] = useState<Todo[]>([]);
+  const [title, setTitle] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    try {
+      setTodos(await fetchTodos());
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "読み込みに失敗しました");
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const visible = useMemo(() => {
+    if (filter === "active") return todos.filter((todo) => !todo.completed);
+    if (filter === "done") return todos.filter((todo) => todo.completed);
+    return todos;
+  }, [filter, todos]);
+
+  const remaining = todos.filter((todo) => !todo.completed).length;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const value = title.trim();
+    if (!value || busy) return;
+    setBusy(true);
+    try {
+      const created = await addTodo(value);
+      setTodos((current) => [created, ...current]);
+      setTitle("");
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "追加に失敗しました");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggle(todo: Todo) {
+    try {
+      const updated = await updateTodo(todo.id, { completed: !todo.completed });
+      setTodos((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "更新に失敗しました");
+    }
+  }
+
+  async function remove(todo: Todo) {
+    try {
+      await deleteTodo(todo.id);
+      setTodos((current) => current.filter((item) => item.id !== todo.id));
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "削除に失敗しました");
+    }
+  }
+
+  return (
+    <main className="app">
+      <header>
+        <h1>__TITLE__</h1>
+        <p className="subtitle">残り {remaining} 件 / 全 {todos.length} 件</p>
+      </header>
+
+      <form className="add-form" onSubmit={submit}>
+        <input
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="新しいタスク"
+          maxLength={200}
+          aria-label="新しいタスク"
+        />
+        <button type="submit" disabled={busy || !title.trim()}>
+          追加
+        </button>
+      </form>
+
+      <nav className="filters" aria-label="フィルタ">
+        {(["all", "active", "done"] as Filter[]).map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={filter === value ? "active" : ""}
+            onClick={() => setFilter(value)}
+          >
+            {value === "all" ? "すべて" : value === "active" ? "未完了" : "完了"}
+          </button>
+        ))}
+      </nav>
+
+      {error ? <p className="error" role="alert">{error}</p> : null}
+
+      <ul className="todo-list">
+        {visible.map((todo) => (
+          <li key={todo.id} className={todo.completed ? "completed" : ""}>
+            <label>
+              <input
+                type="checkbox"
+                checked={todo.completed}
+                onChange={() => void toggle(todo)}
+              />
+              <span>{todo.title}</span>
+            </label>
+            <button
+              type="button"
+              className="delete"
+              onClick={() => void remove(todo)}
+              aria-label={`${todo.title} を削除`}
+            >
+              削除
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {visible.length === 0 ? <p className="empty">タスクはありません。</p> : null}
+    </main>
+  );
+}
+""",
+    "frontend/src/styles.css": """:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: start center;
+  padding: 48px 16px;
+  background: radial-gradient(circle at top, #1e293b, #0f172a 60%);
+}
+
+.app {
+  width: min(640px, 100%);
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid #334155;
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 1.8rem;
+}
+
+.subtitle {
+  margin: 0 0 20px;
+  color: #94a3b8;
+}
+
+.add-form {
+  display: flex;
+  gap: 8px;
+}
+
+.add-form input {
+  flex: 1;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #475569;
+  background: #020617;
+  color: inherit;
+  font-size: 1rem;
+}
+
+button {
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: #38bdf8;
+  color: #082f49;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.filters {
+  display: flex;
+  gap: 8px;
+  margin: 18px 0;
+}
+
+.filters button {
+  background: #1e293b;
+  color: #cbd5e1;
+  font-weight: 500;
+}
+
+.filters button.active {
+  background: #38bdf8;
+  color: #082f49;
+}
+
+.todo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.todo-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #111c33;
+  border: 1px solid #263449;
+}
+
+.todo-list li label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  cursor: pointer;
+}
+
+.todo-list li.completed span {
+  text-decoration: line-through;
+  color: #64748b;
+}
+
+.todo-list .delete {
+  background: transparent;
+  color: #f87171;
+  padding: 6px 8px;
+}
+
+.error {
+  color: #fca5a5;
+  background: rgba(127, 29, 29, 0.35);
+  border: 1px solid #7f1d1d;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+
+.empty {
+  color: #94a3b8;
+  text-align: center;
+  padding: 18px 0 4px;
+}
+""",
+}
+
+
+def _detect_kind(spec: str) -> str:
+    lowered = spec.lower()
+    if any(keyword in lowered for keyword in TODO_KEYWORDS):
+        return "todo"
+    raise WebAppError(
+        "MVP で生成できるのは TODO アプリのみです。仕様に TODO / タスク を含めてください"
+    )
+
+
+def _safe_title(title: str | None, spec: str) -> str:
+    raw = ("TODO App" if title is None else title).strip()
+    raw = re.sub(r"[\x00-\x1f\x7f]", " ", raw)
+    raw = re.sub(r'["\'\\<>{}`]', "", raw)
+    raw = re.sub(r"\s+", " ", raw).strip()[:80]
+    if not raw:
+        raise WebAppError("title が空です")
+    return raw
+
+
+def generate_web_app(
+    workspace: Path,
+    spec: str,
+    *,
+    title: str | None = None,
+    force: bool = False,
+) -> WebAppResult:
+    if not spec.strip():
+        raise WebAppError("spec が空です")
+    kind = _detect_kind(spec)
+    workspace = workspace.expanduser().resolve()
+    workspace.mkdir(parents=True, exist_ok=True)
+    existing = [path for path in workspace.rglob("*") if path.is_file()]
+    if existing and not force:
+        raise WebAppError(
+            f"ワークスペースに既存ファイルがあります: {workspace}（--force で上書き）"
+        )
+    app_title = _safe_title(title, spec)
+    slug = re.sub(r"[^a-z0-9]+", "-", workspace.name.lower()).strip("-") or "todo-app"
+    description = spec.strip()
+    replacements = {
+        "__TITLE__": app_title,
+        "__SLUG__": slug,
+        "__DESCRIPTION__": description,
+    }
+    pattern = re.compile("|".join(re.escape(key) for key in replacements))
+    files: list[str] = []
+    for relative, template in sorted(TEMPLATES.items()):
+        content = pattern.sub(lambda match: replacements[match.group(0)], template)
+        target = workspace / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        files.append(relative)
+    return WebAppResult(
+        kind=kind,
+        title=app_title,
+        workspace=str(workspace),
+        spec=description,
+        files=files,
+    )

@@ -21,6 +21,7 @@ from agents.local_coding_agent import (
 )
 from core.config import Settings
 from core.llm import provider_from_settings
+from services.web_app_generator import WebAppError, generate_web_app
 
 
 def _add_plan_options(parser: argparse.ArgumentParser) -> None:
@@ -61,6 +62,13 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     agent.add_argument("--max-fixes", type=int, default=3, help="テスト失敗の最大修正回数")
     agent.add_argument("--timeout", type=float, default=300.0, help="LLM 応答のタイムアウト秒")
     agent.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    webapp = code_sub.add_parser("webapp", help="自然言語の仕様から TODO Web アプリを生成する")
+    webapp.add_argument("--spec", required=True, help="自然言語の仕様")
+    webapp.add_argument("--workspace", help="data/workspace 配下のワークスペース名")
+    webapp.add_argument("--title", help="画面に表示するタイトル")
+    webapp.add_argument("--force", action="store_true", help="既存ファイルを上書きする")
+    webapp.add_argument("--json", action="store_true", help="JSON で出力する")
 
 
 def _print_plan(plan: CodingPlan) -> None:
@@ -150,9 +158,37 @@ def _run_code_agent(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if result.status == "completed" else 2
 
 
+def _run_web_app(args: argparse.Namespace, settings: Settings) -> int:
+    try:
+        workspace = resolve_workspace(
+            settings.data_root / "workspace", args.workspace, args.spec
+        )
+        result = generate_web_app(
+            workspace, args.spec, title=args.title, force=args.force
+        )
+    except (CodingAgentRunError, WebAppError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result.to_dict(), ensure_ascii=False))
+        return 0
+    print(f"生成しました: {result.title} ({result.kind})")
+    print(f"ワークスペース: {result.workspace}")
+    print(f"ファイル: {len(result.files)}")
+    for name in result.files:
+        print(f"  {name}")
+    print("次のコマンド:")
+    print(f"  cd {result.workspace}")
+    print("  docker compose up --build")
+    print("  # または backend / frontend を個別に起動（README.md 参照）")
+    return 0
+
+
 def run_coding(args: argparse.Namespace, settings: Settings) -> int:
     if args.code_command == "agent":
         return _run_code_agent(args, settings)
+    if args.code_command == "webapp":
+        return _run_web_app(args, settings)
     if args.code_command == "status":
         state = agent_status(args.repo, base=args.base)
         if args.json:

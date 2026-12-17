@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from services.web_app_generator import (
+    WebAppError,
+    generate_web_app,
+)
+
+
+def test_generates_todo_app(tmp_path):
+    workspace = tmp_path / "todo-app"
+    result = generate_web_app(
+        workspace,
+        "TODO管理アプリ。タスクを追加・完了・削除できる。",
+        title="My TODO",
+    )
+    assert result.kind == "todo"
+    assert "backend/app/main.py" in result.files
+    assert "frontend/src/App.tsx" in result.files
+    assert "compose.yaml" in result.files
+    assert (workspace / "backend" / "tests" / "test_api.py").exists()
+    assert "My TODO" in (workspace / "README.md").read_text(encoding="utf-8")
+    assert "My TODO" in (workspace / "frontend" / "src" / "App.tsx").read_text(
+        encoding="utf-8"
+    )
+    assert "My TODO API" in (workspace / "backend" / "app" / "main.py").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_generated_files_have_no_secret_placeholders(tmp_path):
+    workspace = tmp_path / "todo-app"
+    generate_web_app(workspace, "タスク管理", title="TODO")
+    for path in workspace.rglob("*"):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            assert "__TITLE__" not in text
+            assert "__SLUG__" not in text
+            assert "__DESCRIPTION__" not in text
+            assert "password" not in text.lower()
+
+
+def test_sanitizes_title_for_embedded_code(tmp_path):
+    workspace = tmp_path / "todo-app"
+    result = generate_web_app(
+        workspace,
+        "TODO",
+        title='My "TODO" <script>{x}</script>\\',
+    )
+    assert result.title == "My TODO scriptx/script"
+    content = (workspace / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
+    assert "<script>" not in content
+    assert "{x}" not in content
+    main = (workspace / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+    assert 'My TODO scriptx/script API' in main
+
+
+@pytest.mark.parametrize("title", ["", "   ", '""', "''"])
+def test_rejects_empty_title(tmp_path, title):
+    with pytest.raises(WebAppError):
+        generate_web_app(tmp_path / "todo-app", "TODO", title=title)
+
+
+def test_title_normalizes_newlines_and_control_chars(tmp_path):
+    workspace = tmp_path / "todo-app"
+    result = generate_web_app(
+        workspace, "TODO", title="My\nTODO\t\r\x00App"
+    )
+    assert result.title == "My TODO App"
+    assert "My\nTODO" not in (workspace / "README.md").read_text(encoding="utf-8")
+
+
+def test_title_keeps_japanese_and_unicode(tmp_path):
+    workspace = tmp_path / "todo-app"
+    result = generate_web_app(workspace, "TODO", title="日本語 TODO 🚀 café")
+    assert result.title == "日本語 TODO 🚀 café"
+    assert "日本語 TODO 🚀 café" in (
+        workspace / "frontend" / "src" / "App.tsx"
+    ).read_text(encoding="utf-8")
+
+
+def test_title_is_truncated_to_80_chars(tmp_path):
+    workspace = tmp_path / "todo-app"
+    result = generate_web_app(workspace, "TODO", title="A" * 200)
+    assert result.title == "A" * 80
+
+
+def test_title_and_spec_placeholders_are_not_rescanned(tmp_path):
+    workspace = tmp_path / "todo-app"
+    result = generate_web_app(
+        workspace, "TODO __TITLE__ __SLUG__ 管理", title="__SLUG__"
+    )
+    assert result.title == "__SLUG__"
+    assert "__SLUG__" in (workspace / "frontend" / "src" / "App.tsx").read_text(
+        encoding="utf-8"
+    )
+    readme = (workspace / "README.md").read_text(encoding="utf-8")
+    assert "TODO __TITLE__ __SLUG__ 管理" in readme
+
+
+def test_path_traversal_title_stays_inside_workspace(tmp_path):
+    workspace = tmp_path / "todo-app"
+    result = generate_web_app(workspace, "TODO", title="../../etc/passwd")
+    root = workspace.resolve()
+    for name in result.files:
+        target = (workspace / name).resolve()
+        assert target.is_relative_to(root)
+    written = sorted(
+        str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()
+    )
+    assert written == sorted(result.files)
+    assert not (tmp_path / "etc").exists()
+
+
+def test_same_name_project_requires_force(tmp_path):
+    workspace = tmp_path / "todo-app"
+    generate_web_app(workspace, "TODO", title="First")
+    with pytest.raises(WebAppError):
+        generate_web_app(workspace, "TODO", title="Second")
+    assert "First" in (workspace / "README.md").read_text(encoding="utf-8")
+    result = generate_web_app(workspace, "TODO", title="Second", force=True)
+    assert len(result.files) == len(set(result.files))
+    assert "Second" in (workspace / "README.md").read_text(encoding="utf-8")
+
+
+def test_only_template_files_are_written(tmp_path):
+    from services.web_app_generator import TEMPLATES
+
+    workspace = tmp_path / "todo-app"
+    result = generate_web_app(workspace, "TODO")
+    assert result.files == sorted(TEMPLATES)
+    root = workspace.resolve()
+    written = sorted(
+        str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()
+    )
+    assert written == result.files
+
+
+def test_rejects_non_todo_spec(tmp_path):
+    with pytest.raises(WebAppError):
+        generate_web_app(tmp_path / "x", "ブログを作る")
+
+
+def test_rejects_empty_spec(tmp_path):
+    with pytest.raises(WebAppError):
+        generate_web_app(tmp_path / "x", "  ")
+
+
+def test_existing_files_require_force(tmp_path):
+    workspace = tmp_path / "todo-app"
+    workspace.mkdir()
+    (workspace / "keep.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(WebAppError):
+        generate_web_app(workspace, "TODO")
+    result = generate_web_app(workspace, "TODO", force=True)
+    assert result.files
+    assert (workspace / "keep.txt").exists()
+
+
+def test_webapp_cli_wiring(tmp_path, monkeypatch, capsys):
+    from ryotaos import coding_cli
+
+    captured = {}
+
+    def fake_generate(workspace, spec, **kwargs):
+        captured["workspace"] = workspace
+        captured["spec"] = spec
+        return SimpleNamespace(
+            kind="todo",
+            title="TODO",
+            workspace=str(workspace),
+            files=["README.md"],
+            to_dict=lambda: {"kind": "todo"},
+        )
+
+    monkeypatch.setattr(coding_cli, "generate_web_app", fake_generate)
+    monkeypatch.setattr(
+        coding_cli, "resolve_workspace", lambda base, name, task: tmp_path / "ws"
+    )
+    settings = SimpleNamespace(data_root=tmp_path)
+    args = SimpleNamespace(
+        code_command="webapp",
+        spec="TODO アプリ",
+        workspace=None,
+        title="TODO",
+        force=False,
+        json=False,
+    )
+    assert coding_cli.run_coding(args, settings) == 0
+    assert captured["spec"] == "TODO アプリ"
+    assert "生成しました" in capsys.readouterr().out
+
+
+def test_generator_does_not_write_outside_workspace(tmp_path):
+    workspace = tmp_path / "todo-app"
+    result = generate_web_app(workspace, "TODO")
+    root = workspace.resolve()
+    assert root.is_relative_to(tmp_path.resolve())
+    for name in result.files:
+        assert (workspace / name).resolve().is_relative_to(root)
+
+
+def test_cli_rejects_workspace_traversal(tmp_path, capsys):
+    from ryotaos import coding_cli
+
+    settings = SimpleNamespace(data_root=tmp_path)
+    args = SimpleNamespace(
+        code_command="webapp",
+        spec="TODO アプリ",
+        workspace="../escape",
+        title="TODO",
+        force=False,
+        json=False,
+    )
+    assert coding_cli.run_coding(args, settings) == 2
+    assert "エラー" in capsys.readouterr().err
+    assert not (tmp_path / "escape").exists()

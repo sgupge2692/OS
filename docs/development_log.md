@@ -495,3 +495,14 @@
 - 実機: `qwen2.5-coder:14b` で hello.py + pytest を 7 ステップ・約98秒で生成し、テスト成功。絶対パスは Tool が拒否。
 - テスト: ruff 成功、pytest 412 passed。
 - PR: #128
+
+## 2026-12-17
+
+### #129 Web App Generator（MVP）
+
+- 変更: `services/web_app_generator.py`, `ryotaos/coding_cli.py`, `tests/test_web_app_generator.py`, `docs/web_app_generator.md`, `README.md`, `docs/current_status.md`
+- 機能: 自然言語の仕様から TODO アプリ（FastAPI + SQLite + React/Vite + Docker Compose）をテンプレート生成。`code webapp --spec --workspace --title --force --json`。
+- 安全: 出力先は `data/workspace` 配下のみ。既存ファイルは `--force` なしで拒否。秘密情報・`.env` は生成しない。タイトルをサニタイズし、単一パス置換でプレースホルダ再展開を防ぐ。commit / push / PR / merge は行わない。
+- 制限: MVP は TODO アプリのみ。認証・マイグレーション・本番デプロイ・GUI 連携は未実装。
+- テスト: ruff 成功、pytest 全件成功（Web App Generator 8 件を追加）。
+- PR: 作成予定
