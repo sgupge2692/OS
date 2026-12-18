@@ -682,3 +682,12 @@
 - 安全: 操作案の作成ではDBを変更せず、スキーマ検証のみ行う。対象は明示IDまたは一意な候補から特定し、曖昧・対象なし・状態不正の場合は推測せず確認質問を返す。読み取り Skill は DB 未作成時にファイルを作らず、既存DBのハッシュ不変をテスト。実行は Approval-first Write 経由のみで、二重実行防止を確認。
 - テスト: ruff 成功、pytest 556 passed（#174 追加後）。
 - PR: 作成予定
+
+
+### #176 / #177 / #178 実利用検証ガイドと改善承認UI
+
+- 変更: `ryotaos/agent_cli.py`, `services/approval_flow.py`, `services/gui_write_server.py`, `tests/test_main_agent.py`, `tests/test_approval_workflow.py`, `docs/improvement_real_use.md`, `docs/improvement_loop.md`, `docs/current_status.md`, `README.md`, `.gitignore`
+- 内容: 実データを使った7日間の検証手順と、記録・確認・GUI承認フローを `docs/improvement_real_use.md` に整理。CLI `agent ask` の改善系出力を `explain_result` による日本語表示へ統一し、データ不足・根拠・実験結果の生JSON出力を解消。Approval Centerのモード表示とJSON `dry_run` を実際の起動モードに合わせ、改善操作のプレビューに対象タイトル・根拠・実験期間・計画変更前後を表示。実行ログの実行時JSONLをGit管理外にした。
+- 安全: 実データのドメインDBは未作成のまま維持し、テストはすべて一時DBで実施。改善操作のプレビューは読み取り専用で、承認・実行時のみ書き込む。実データでの実証はデータ不足のため未実施であり、架空データで代替しない。
+- テスト: ruff 成功、pytest 561 passed（#176〜#178 追加後）。
+- PR: 作成予定

@@ -718,3 +718,102 @@ def test_batch_approval_is_low_risk_only_and_dry_run(server, settings):
         {"operation_ids": [ids[0]], "csrf_token": csrf},
     )
     assert status == 400
+
+
+@pytest.mark.parametrize(
+    ("flow_kwargs", "expected_mode", "expected_text"),
+    [
+        ({}, "dry_run", "Dry-run モード"),
+        (
+            {"dry_run": False, "focus_write": True},
+            "focus_write",
+            "Focus 書き込みモード",
+        ),
+        (
+            {"dry_run": False, "improvement_write": True},
+            "improvement_write",
+            "改善提案書き込みモード",
+        ),
+    ],
+)
+def test_approval_center_reports_actual_write_mode(
+    settings, flow_kwargs, expected_mode, expected_text
+):
+    flow = ApprovalFlow(settings, **flow_kwargs)
+    gui = create_server(settings, "127.0.0.1", 0, approval_flow=flow)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = Client(gui)
+        client.login(flow.auth_token_path.read_text().strip())
+        status, _, raw = client.request("GET", "/write")
+        assert status == 200
+        data = json.loads(raw)
+        assert data["dry_run"] is (expected_mode == "dry_run")
+        assert data["write_mode"] == expected_mode
+
+        status, _, page = client.request("GET", "/write", json_response=False)
+        assert status == 200
+        assert expected_text in page
+
+        if expected_mode == "improvement_write":
+            status, _, focus_page = client.request(
+                "GET", "/write/focus", json_response=False
+            )
+            assert status == 200
+            assert "Focus 書き込みは無効" in focus_page
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
+
+
+def test_improvement_approval_preview_shows_target_details(settings):
+    from core.improvement_loop import ImprovementStore
+
+    title = "夜の集中時間を増やす"
+    evidence = "直近7日間の平均集中時間は20分"
+    store = ImprovementStore(settings.data_root / "improvement.db")
+    proposal, created = store.create_proposal(
+        title=title,
+        description="夜の通知を減らす",
+        target_metric="focus_minutes",
+        baseline=20,
+        proposed_change="21時以降の通知を切る",
+        expected_direction="increase",
+        evidence=[evidence],
+    )
+    assert created is True
+    improvement_db = settings.data_root / "improvement.db"
+    before = improvement_db.read_bytes()
+
+    flow = ApprovalFlow(settings, dry_run=False, improvement_write=True)
+    gui = create_server(settings, "127.0.0.1", 0, approval_flow=flow)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = Client(gui)
+        csrf = client.login(flow.auth_token_path.read_text().strip())
+        status, body = client.preview(
+            csrf,
+            kind="improvement.proposal.accept",
+            payload={"proposal_id": proposal["proposal_id"]},
+        )
+        assert status == 201
+        preview = body["operation"]["preview"]
+        assert preview["summary"] == f"改善提案を採用: {title}"
+        assert preview["target"]["title"] == f"改善提案を採用: {title}"
+        assert any(evidence in item for item in preview["target"]["details"])
+        operation_id = body["operation"]["id"]
+
+        status, _, page = client.request(
+            "GET", f"/write/operations/{operation_id}", json_response=False
+        )
+        assert status == 200
+        assert title in page
+        assert evidence in page
+        assert improvement_db.read_bytes() == before
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)

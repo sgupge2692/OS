@@ -5,6 +5,7 @@ Dry-run モードではドメインDBを一切変更せず、操作レコード�
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -55,6 +56,131 @@ class ApprovalFlow:
             and kind.startswith("improvement.")
         )
 
+    @property
+    def mode(self) -> str:
+        if self.dry_run:
+            return "dry_run"
+        if self.improvement_write:
+            return "improvement_write"
+        if self.focus_write:
+            return "focus_write"
+        return "dry_run"
+
+    def _improvement_target(self, kind: str, payload: dict) -> dict | None:
+        from core.adaptive_planning import AdaptivePlanningError, AdaptivePlanStore
+        from core.improvement_loop import ImprovementError, ImprovementStore
+
+        database = self.settings.data_root / "improvement.db"
+        if not database.exists():
+            return None
+        try:
+            if kind.startswith("improvement.plan."):
+                adjustment = AdaptivePlanStore(database, readonly=True).get(
+                    payload["adjustment_id"]
+                )
+                if adjustment is None:
+                    return None
+                before = adjustment.get("before") or {}
+                after = adjustment.get("after") or {}
+                return {
+                    "type": "plan_adjustment",
+                    "id": adjustment["adjustment_id"],
+                    "title": f"学習計画 {adjustment['plan_id']} の学習時間変更",
+                    "status": adjustment.get("status"),
+                    "details": [
+                        f"1日の学習時間: {before.get('daily_minutes', '未登録')}分 → "
+                        f"{after.get('daily_minutes', '未登録')}分",
+                        f"理由: {adjustment.get('reason') or '未登録'}",
+                    ],
+                }
+            store = ImprovementStore(database, readonly=True)
+            if kind == "improvement.experiment.start":
+                proposal = store.get(payload["proposal_id"])
+                if proposal is None:
+                    return None
+                duration = payload.get("duration_days") or 14
+                details = [
+                    f"対象指標: {proposal.get('target_metric')} / "
+                    f"期待方向: {proposal.get('expected_direction')}",
+                    f"期間: {duration}日 / 開始日: {payload.get('started_on') or '実行日'}",
+                    f"変更案: {proposal.get('proposed_change')}",
+                ]
+                details.extend(
+                    f"根拠: {item}" for item in proposal.get("evidence") or []
+                )
+                return {
+                    "type": "experiment_start",
+                    "id": proposal["proposal_id"],
+                    "title": f"実験開始: {proposal['title']}",
+                    "status": proposal.get("status"),
+                    "details": details,
+                }
+            if kind.startswith("improvement.experiment."):
+                experiment = store.get_experiment(payload["experiment_id"])
+                if experiment is None:
+                    return None
+                action = "終了" if kind.endswith(".finish") else "評価"
+                details = [
+                    f"期間: {experiment.get('started_on')} 〜 {experiment.get('ends_on')}",
+                    f"状態: {experiment.get('status')}",
+                    f"比較: A={experiment.get('variant_a') or '通常'} / "
+                    f"B={experiment.get('variant_b') or '未設定'}",
+                ]
+                if kind.endswith(".finish"):
+                    details.append(f"終了日: {payload.get('ended_on') or '実行日'}")
+                result = experiment.get("result") or {}
+                if result:
+                    details.append(
+                        f"判定: {result.get('effect')} / 信頼度: {result.get('confidence')}"
+                    )
+                    details.append(f"理由: {result.get('reason')}")
+                proposal = store.get(experiment["proposal_id"])
+                if proposal:
+                    details.extend(
+                        f"根拠: {item}" for item in proposal.get("evidence") or []
+                    )
+                return {
+                    "type": "experiment",
+                    "id": experiment["experiment_id"],
+                    "title": f"実験{action}: {experiment['title']}",
+                    "status": experiment.get("status"),
+                    "details": details,
+                }
+            proposal = store.get(payload["proposal_id"])
+            if proposal is None:
+                return None
+            action = {
+                "accept": "採用",
+                "reject": "拒否",
+                "update": "更新",
+            }.get(kind.rsplit(".", 1)[-1], "操作")
+            details = [
+                f"対象指標: {proposal.get('target_metric')} / "
+                f"期待方向: {proposal.get('expected_direction')}",
+                f"基準値: {proposal.get('baseline') if proposal.get('baseline') is not None else '未登録'}",
+                f"変更案: {proposal.get('proposed_change')}",
+                f"信頼度: {proposal.get('confidence')}",
+            ]
+            details.extend(f"根拠: {item}" for item in proposal.get("evidence") or [])
+            if payload.get("note"):
+                details.append(f"メモ: {payload['note']}")
+            return {
+                "type": "proposal",
+                "id": proposal["proposal_id"],
+                "title": f"改善提案を{action}: {proposal['title']}",
+                "status": proposal.get("status"),
+                "details": details,
+            }
+        except (
+            AdaptivePlanningError,
+            ImprovementError,
+            KeyError,
+            TypeError,
+            ValueError,
+            sqlite3.Error,
+        ):
+            return None
+
     def proposal(self, kind: str, raw_payload: dict) -> dict:
         spec = get_operation(kind)
         payload = normalize_payload(kind, raw_payload)
@@ -84,6 +210,11 @@ class ApprovalFlow:
             "feasible": True,
             "reversible": "訂正履歴を残す形で対応可能",
         }
+        if spec.store == "improvement":
+            target = self._improvement_target(kind, payload)
+            if target:
+                preview["summary"] = target["title"]
+                preview["target"] = target
         return {
             "kind": kind,
             "risk": spec.risk,

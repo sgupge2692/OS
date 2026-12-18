@@ -340,6 +340,7 @@ python3 -m ryotaos agent propose "改善提案 <proposal_id> を採用して"
 - Adaptive Planning は評価済み実験から小幅な計画調整案を保存し、承認フロー経由でのみ既存 replan を適用する
 - 読み取り専用 Skill `personal.improvement` が分析・行動パターン・提案・実験・調整案を返す。自然言語の採用/拒否・実験開始/終了/評価・計画調整案の適用/拒否は操作案のみを作り、DB変更せず承認フローへ渡す。対象が曖昧なら確認を返す
 - 詳細は `docs/improvement_loop.md`
+- 実データでの記録開始、承認操作、7日間の検証計画は `docs/improvement_real_use.md`
 
 ### Behavior Analysis (CLI)
 学習・集中ログを読み取り専用で詳細分析し、時間帯・アプリ利用・中断・再開・計画達成・進捗・休憩・曜日・予定差を表示する。

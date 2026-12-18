@@ -6,6 +6,7 @@ import argparse
 import json
 from datetime import date
 
+from agents.explain import explain_result
 from agents.main_agent import EXAMPLES, RULES, AgentResult, MainAgent, RoutePlan
 from core.agent_control import control_center
 from core.config import Settings
@@ -80,6 +81,9 @@ def _print_plan(plan: RoutePlan) -> None:
 
 def _print_result(result: AgentResult) -> None:
     if result.status == "ok":
+        if (result.plan.intent or "").startswith("improvement."):
+            print(explain_result(result))
+            return
         print(result.message)
         output = result.output or {}
         warnings = output.get("warnings") or []

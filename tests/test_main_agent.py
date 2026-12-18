@@ -371,3 +371,39 @@ def test_route_and_execute_knowledge(tmp_path):
     result = a.handle("ナレッジの統計", today=TODAY)
     assert result.status == "ok"
     assert result.output["outputs"]["stats"]["total"] == 1
+
+
+def test_agent_cli_improvement_ask_is_human_readable(tmp_path, capsys):
+    cfg = settings(tmp_path)
+
+    assert (
+        main(
+            [
+                "agent",
+                "ask",
+                "最近勉強が進まない原因を分析して",
+                "--today",
+                "2026-12-15",
+            ],
+            settings=cfg,
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Personal Insights" in out
+    assert "データ不足" in out
+    assert '"domains"' not in out
+    assert not (cfg.data_root / "improvement.db").exists()
+
+    assert (
+        main(
+            ["agent", "ask", "行動パターン", "--today", "2026-12-15"],
+            settings=cfg,
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "行動分析" in out
+    assert "推測しません" in out
+    assert '"findings"' not in out
+    assert not (cfg.data_root / "focus.db").exists()
