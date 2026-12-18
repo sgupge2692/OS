@@ -119,3 +119,5 @@ CLI には採用・拒否・更新コマンドを置かない。
 `data/improvement.db` の `improvement_proposals` / `improvement_experiments` /
 `plan_adjustments` テーブルを使用する。
 外部送信・LLM・通知は行わない。個人データはローカルのみ。
+
+実データでの開始手順と7日間の検証計画は `docs/improvement_real_use.md` を参照する。

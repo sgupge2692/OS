@@ -1,7 +1,8 @@
-"""Dry-run 専用の承認フロー GUI。
+"""承認フロー GUI。
 
 セッションCookie、CSRF、Origin 検証をすべての POST に適用する。
-ドメインDBへの書き込みは行わず、操作DBと監査ログのみを更新する。
+Dry-run ではドメインDBを変更せず、明示的に有効化した場合のみ
+Focus または改善提案の操作を承認・実行できる。
 """
 
 from __future__ import annotations
@@ -415,12 +416,19 @@ class WriteGuiHandler(GuiHandler):
             "</nav>"
         )
 
+    def _write_mode_message(self) -> str:
+        if self.approval_flow.mode == "improvement_write":
+            return "改善提案書き込みモード: 承認・実行後に improvement.db のみ変更されます。"
+        if self.approval_flow.mode == "focus_write":
+            return "Focus 書き込みモード: 承認・実行後に focus.db のみ変更されます。"
+        return "Dry-run モード: ドメインDBは変更されません。"
+
     def _center(self, *, send_body: bool) -> None:
         csrf = self._csrf_token()
         rows = self.approval_flow.pending(self._session_hash)
         body = f"<h1>Approval Center</h1>{self._nav(csrf)}"
         body += f'{_hidden("csrf_token", csrf)}'
-        body += '<p class="empty">Dry-run モード: ドメインDBは変更されません。</p>'
+        body += f'<p class="empty">{_esc(self._write_mode_message())}</p>'
         if not rows:
             body += '<p class="empty">承認待ちの操作はありません。</p>'
         else:
@@ -438,7 +446,15 @@ class WriteGuiHandler(GuiHandler):
                 )
             body += "</table>"
         if self._json_requested():
-            self._respond_json(200, {"pending": rows, "dry_run": True}, send_body=send_body)
+            self._respond_json(
+                200,
+                {
+                    "pending": rows,
+                    "dry_run": self.approval_flow.dry_run,
+                    "write_mode": self.approval_flow.mode,
+                },
+                send_body=send_body,
+            )
         else:
             self._respond_html(200, body, send_body=send_body, title="Approval Center")
 
@@ -512,11 +528,15 @@ class WriteGuiHandler(GuiHandler):
                 experiments = store.list_experiments(limit=20)
             except FocusError as exc:
                 store_error = str(exc)
-        mode = (
-            "Focus 書き込みモード: 承認・実行後に focus.db へ反映します"
-            if self.approval_flow._writes_focus("focus.session.start")
-            else "Dry-run モード: ドメインDBは変更されません"
-        )
+        if self.approval_flow.mode == "focus_write":
+            mode = "Focus 書き込みモード: 承認・実行後に focus.db へ反映します"
+        elif self.approval_flow.dry_run:
+            mode = "Dry-run モード: ドメインDBは変更されません"
+        else:
+            mode = (
+                "この起動では Focus 書き込みは無効です"
+                "（プレビューはできますが実行できません）"
+            )
         default_topic = active.topic if active else (goal.subject if goal and goal.subject else "")
         default_minutes = (
             active.planned_minutes
@@ -838,6 +858,17 @@ class WriteGuiHandler(GuiHandler):
                 f"{_hidden('csrf_token', csrf)}<button type=\"submit\">{execute_label}</button></form>"
             )
         warning = '<p class="error">対象データが変更されました。再プレビューが必要です。</p>' if detail["stale"] else ""
+        target = preview.get("target") or {}
+        target_html = ""
+        if target:
+            target_details = "".join(
+                f"<li>{_esc(line)}</li>" for line in target.get("details") or []
+            )
+            target_html = (
+                f"<h2>確認対象</h2><p><strong>{_esc(target.get('title'))}</strong> "
+                f"/ 状態: {_esc(target.get('status'))}</p>"
+                f"<ul>{target_details}</ul>"
+            )
         events = "".join(
             f"<li>{_esc(event['created_at'])} {_esc(event['event'])}</li>" for event in detail["events"]
         )
@@ -847,6 +878,7 @@ class WriteGuiHandler(GuiHandler):
         <p>状態: {_esc(operation['status'])} / 作成: {_esc(operation['created_at'])}
         / 期限: {_esc(operation['expires_at'])}</p>
         {warning}
+        {target_html}
         <h2>変更内容</h2><pre>{_esc(json.dumps(preview, ensure_ascii=False, indent=2))}</pre>
         <h2>実行結果</h2><pre>{_esc(json.dumps(operation.get('result') or {}, ensure_ascii=False, indent=2))}</pre>
         <h2>監査</h2><ul>{events}</ul>
@@ -914,8 +946,9 @@ class WriteGuiHandler(GuiHandler):
             if item["eligible"]
         )
         body = f"""
-        <h1>Batch Approval（Dry-run）</h1>{self._nav(csrf)}
+        <h1>Batch Approval</h1>{self._nav(csrf)}
         <p class="empty">高リスク・期限切れ・対象変更済みの操作は一括承認の対象外です。</p>
+        <p class="empty">一括操作は承認のみです。実行は各操作の詳細画面で行います。</p>
         <ul>{rows or '<li>操作がありません</li>'}</ul>
         <form method="post" action="/write/batch/approve">
           {_hidden('csrf_token', csrf)}

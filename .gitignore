@@ -1,5 +1,6 @@
 .DS_Store
 logs/*.log
+logs/*.jsonl
 .venv/
 __pycache__/
 
