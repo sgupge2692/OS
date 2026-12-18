@@ -326,11 +326,19 @@ python3 -m ryotaos improvement experiment-show <experiment_id>
 python3 -m ryotaos improvement plan-adjust --plan-id <plan_id>
 python3 -m ryotaos improvement plan-adjustments
 python3 -m ryotaos improvement plan-adjustment-show <adjustment_id>
+python3 -m ryotaos agent ask "今週の勉強どう？"
+python3 -m ryotaos agent ask "行動パターン"
+python3 -m ryotaos agent ask "先週と比較"
+python3 -m ryotaos agent ask "改善提案"
+python3 -m ryotaos agent ask "実験結果"
+python3 -m ryotaos agent ask "適応計画"
+python3 -m ryotaos agent propose "改善提案 <proposal_id> を採用して"
 ```
 - 提案は実測根拠・対象指標・基準値・期待方向・確信度を持ち、重複生成しない
 - 採用・拒否・変更は `ApprovalFlow` 経由のみ。CLI に直接変更コマンドは置かない
 - 採用済み提案は前後期間の実測値と比較する実験を実行でき、サンプル不足時は効果不明・因果断定なし
 - Adaptive Planning は評価済み実験から小幅な計画調整案を保存し、承認フロー経由でのみ既存 replan を適用する
+- 読み取り専用 Skill `personal.improvement` が分析・行動パターン・提案・実験・調整案を返す。自然言語の採用/拒否・実験開始/終了/評価・計画調整案の適用/拒否は操作案のみを作り、DB変更せず承認フローへ渡す。対象が曖昧なら確認を返す
 - 詳細は `docs/improvement_loop.md`
 
 ### Behavior Analysis (CLI)
@@ -489,8 +497,17 @@ python3 -m ryotaos agent ask "ナレッジ一覧"
 python3 -m ryotaos agent ask "今日のまとめ"
 python3 -m ryotaos agent ask "通知"
 python3 -m ryotaos agent ask "「OS」の試験問題を作って"
+python3 -m ryotaos agent ask "今週の勉強どう？"
+python3 -m ryotaos agent ask "行動パターン"
+python3 -m ryotaos agent ask "先週と比較"
+python3 -m ryotaos agent ask "改善提案"
+python3 -m ryotaos agent ask "実験結果"
+python3 -m ryotaos agent ask "適応計画"
+python3 -m ryotaos agent propose "改善提案 <proposal_id> を採用して"
 ```
 - 読み取り操作は即時実行し、書き込み操作は `--execute` を付けた場合のみ実行する
+- 改善システムの読み取りは `personal.improvement` Skill にルーティングし、操作案はプレビュー・承認フローへ渡す（操作案作成のみでは DB を変更しない）
+- 改善提案・実験・計画調整案の対象が曖昧な場合は推測せず ID の確認を返す
 - 必須情報が不足する場合は実行せず、確認質問を返す（例: 科目名、学習時間、種目、回数）
 - 意図を特定できない場合は対応例を返す
 - `agent route` は実行計画（意図・Skill・payload）だけを表示する

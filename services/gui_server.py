@@ -1385,6 +1385,7 @@ def render_assistant(settings: Settings, query: str) -> str:
   <p>既存の Skill を決定論的に選び、ローカルデータだけを読み取って日本語で説明します。</p>
   <ul class="recommend">
     <li>今日・今週の計画、学習状況、学習分析</li>
+    <li>個人改善の横断分析、行動パターン、改善提案、実験結果</li>
     <li>筋トレ状況、漸進的負荷の目安、種目一覧</li>
     <li>就活の期限、面接予定、応募・企業一覧</li>
     <li>ローカル知識の検索・一覧・統計</li>

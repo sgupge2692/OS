@@ -1004,3 +1004,10 @@ def list_experiments(
     return ImprovementStore(database, readonly=True).list_experiments(
         status=status, proposal_id=proposal_id
     )
+
+
+def get_experiment(data_root: str | Path, experiment_id: str) -> dict | None:
+    database = Path(data_root).expanduser() / "improvement.db"
+    if not database.exists():
+        return None
+    return ImprovementStore(database, readonly=True).get_experiment(experiment_id)

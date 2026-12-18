@@ -94,7 +94,28 @@ CLI には採用・拒否・更新コマンドを置かない。
 .venv/bin/python -m ryotaos improvement plan-adjustment-show <adjustment_id>
 ```
 
+## 自然言語・Skill 連携
+
+`personal.improvement` は改善システムの読み取り専用 Skill。Main Agent から以下の自然言語で参照できる。
+
+- 今週の勉強どう？ → 横断分析（Personal Insights、7日）
+- 行動パターン → 行動分析
+- 先週と比較 → 行動分析（14日）
+- 改善提案 → 提案一覧
+- 実験結果 → 実験一覧（ID指定時は実験詳細）
+- 適応計画 → 計画調整案一覧
+
+自然言語の操作案は `agent propose` / GUI `/write/agent/propose` から作成でき、
+提案の採用・拒否、実験の開始・終了・評価、計画調整案の適用・拒否を構造化 payload に変換する。
+操作案の作成時点では `improvement.db` を変更せず、スキーマ検証後に既存のプレビュー・承認・実行フローへ渡す。
+
+- 対象IDを明示するか、DB内で一意に特定できる場合だけ操作案を有効にする
+- 候補が複数・対象なし・状態遷移が不正な場合は推測せず確認質問を返す
+- 実行は `improvement.*` の Approval-first Write 経由のみで、二重実行は承認トークン消費により拒否される
+- GUI アシスタントと CLI は分析・提案根拠・実験比較・計画調整案を日本語で表示する。E2E は一時DBで分析から承認付き計画変更まで確認する
+
 ## データ
 
-`data/improvement.db` の `improvement_proposals` テーブルのみを使用する。
+`data/improvement.db` の `improvement_proposals` / `improvement_experiments` /
+`plan_adjustments` テーブルを使用する。
 外部送信・LLM・通知は行わない。個人データはローカルのみ。

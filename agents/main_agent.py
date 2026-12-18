@@ -514,6 +514,98 @@ def _build_knowledge_stats(match: re.Match[str], text: str, today: date, overrid
     return {"action": "stats"}, [], []
 
 
+PROPOSAL_ID_PATTERN = re.compile(r"imp-[a-z0-9]+", re.IGNORECASE)
+EXPERIMENT_ID_PATTERN = re.compile(
+    r"exp-[a-z0-9]+|(?<![0-9a-zA-Z])[0-9a-f]{12,32}(?![0-9a-zA-Z])",
+    re.IGNORECASE,
+)
+ADJUSTMENT_ID_PATTERN = re.compile(r"adj-[a-z0-9]+", re.IGNORECASE)
+
+
+def _improvement_days(text: str) -> int:
+    if re.search(r"\d+\s*(?:日|日間|週間)", text):
+        return _extract_days(text, 14)
+    if "今週" in text:
+        return 7
+    return 14
+
+
+def _improvement_status(text: str, allowed: tuple[str, ...]) -> str | None:
+    match = re.search(r"\b(" + "|".join(allowed) + r")\b", text, re.IGNORECASE)
+    return match.group(1).upper() if match else None
+
+
+def _build_improvement_insights(
+    match: re.Match[str], text: str, today: date, overrides: dict
+):
+    payload = {
+        "action": "insights",
+        "days": _improvement_days(text),
+        "today": _base_date(text, today, overrides).isoformat(),
+    }
+    return payload, [], []
+
+
+def _build_improvement_behavior(
+    match: re.Match[str], text: str, today: date, overrides: dict
+):
+    payload = {
+        "action": "behavior",
+        "days": _improvement_days(text),
+        "today": _base_date(text, today, overrides).isoformat(),
+    }
+    return payload, [], []
+
+
+def _build_improvement_proposals(
+    match: re.Match[str], text: str, today: date, overrides: dict
+):
+    payload: dict = {"action": "proposals"}
+    status = _improvement_status(
+        text, ("PROPOSED", "ACCEPTED", "REJECTED", "ACTIVE", "COMPLETED", "EVALUATED")
+    )
+    if status:
+        payload["status"] = status
+    return payload, [], []
+
+
+def _build_improvement_experiments(
+    match: re.Match[str], text: str, today: date, overrides: dict
+):
+    payload: dict = {"action": "experiments"}
+    proposal = PROPOSAL_ID_PATTERN.search(text)
+    if proposal:
+        payload["proposal_id"] = proposal.group(0)
+    status = _improvement_status(text, ("RUNNING", "COMPLETED", "EVALUATED"))
+    if status:
+        payload["status"] = status
+    return payload, [], []
+
+
+def _build_improvement_experiment(
+    match: re.Match[str], text: str, today: date, overrides: dict
+):
+    found = EXPERIMENT_ID_PATTERN.search(text)
+    payload: dict = {"action": "experiment"}
+    if found:
+        payload["experiment_id"] = found.group(0)
+    missing = [] if found else ["experiment_id"]
+    questions = (
+        [] if found else ["対象の実験ID（experiment_id）を指定してください。"]
+    )
+    return payload, missing, questions
+
+
+def _build_improvement_plan_adjustments(
+    match: re.Match[str], text: str, today: date, overrides: dict
+):
+    payload: dict = {"action": "plan_adjustments"}
+    status = _improvement_status(text, ("PROPOSED", "APPLIED", "REJECTED"))
+    if status:
+        payload["status"] = status
+    return payload, [], []
+
+
 def _rule(
     intent: str,
     pattern: str,
@@ -526,6 +618,64 @@ def _rule(
 
 
 RULES: tuple[Rule, ...] = (
+    _rule(
+        "improvement.experiment",
+        r"(?:exp-[a-z0-9]+)|実験.*(?:詳細|内容)|[0-9a-f]{12,32}.*実験|実験.*[0-9a-f]{12,32}",
+        "personal.improvement",
+        True,
+        "指定した改善実験の詳細を表示する",
+        _build_improvement_experiment,
+    ),
+    _rule(
+        "improvement.experiments",
+        r"実験.*(結果|一覧|履歴|状況|記録)|(結果|一覧).*実験",
+        "personal.improvement",
+        True,
+        "改善実験の一覧・結果を表示する",
+        _build_improvement_experiments,
+    ),
+    _rule(
+        "improvement.proposals",
+        r"改善提案|提案.*(一覧|リスト|状況|見せて|確認|教えて|どう)",
+        "personal.improvement",
+        True,
+        "改善提案の一覧を表示する",
+        _build_improvement_proposals,
+    ),
+    _rule(
+        "improvement.plan_adjustments",
+        r"適応計画|計画.*調整案|調整案.*(一覧|リスト|確認|見せて)|計画.*(調整|適応)",
+        "personal.improvement",
+        True,
+        "実験結果を反映した計画調整案を表示する",
+        _build_improvement_plan_adjustments,
+    ),
+    _rule(
+        "improvement.compare",
+        r"先週と(?:の)?比較|先週.*比べ|前期間.*比較|前の週.*比較",
+        "personal.improvement",
+        True,
+        "先週と比較した行動パターンを表示する",
+        _build_improvement_behavior,
+    ),
+    _rule(
+        "improvement.behavior",
+        r"行動パターン|行動分析|行動.*傾向|時間帯.*集中.*傾向",
+        "personal.improvement",
+        True,
+        "行動パターンの分析を表示する",
+        _build_improvement_behavior,
+    ),
+    _rule(
+        "improvement.insights",
+        r"今週の(勉強|学習).*(どう|調子|具合|状況|進捗)"
+        r"|(勉強|学習).*(進まない|進んでいない|はかどらない).*(原因|分析)"
+        r"|個人.*インサイト|横断.*分析|インサイト",
+        "personal.improvement",
+        True,
+        "個人改善の横断分析を表示する",
+        _build_improvement_insights,
+    ),
     _rule(
         "study.log",
         r"(学習|勉強|講義).*(記録|ログ|した)|(記録|ログ).*(学習|勉強)|勉強した|学習した",
@@ -774,6 +924,12 @@ EXAMPLES = (
     "ナレッジ一覧",
     "「OS」の試験問題を作って",
     "通知",
+    "今週の勉強どう？",
+    "行動パターン",
+    "先週と比較",
+    "改善提案",
+    "実験結果",
+    "適応計画",
 )
 
 
@@ -785,7 +941,8 @@ class MainAgent:
     def propose_write(self, text: str, *, today: date | None = None) -> dict:
         from agents.natural_actions import propose_action
 
-        return propose_action(text, today=today).to_dict()
+        data_root = self.settings.data_root if self.settings is not None else None
+        return propose_action(text, today=today, data_root=data_root).to_dict()
 
     def route(self, text: str, *, today: date | None = None, overrides: dict | None = None) -> RoutePlan:
         base = today or date.today()

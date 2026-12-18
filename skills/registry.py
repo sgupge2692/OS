@@ -30,6 +30,7 @@ BUILTIN_SKILL_MODULES = (
     "skills.knowledge.knowledge_base",
     "skills.personal.daily",
     "skills.personal.notifications",
+    "skills.personal.improvement",
 )
 
 
