@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from agents.agent_company import DesignError, build_design_review
 from agents.coding_agent import (
     DEFAULT_BASE,
     CodingPlan,
@@ -52,6 +53,9 @@ def _add_plan_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--patch", help="適用する unified diff")
     parser.add_argument("--test", help="テストコマンド（未指定なら推定）")
     parser.add_argument("--branch", help="ブランチ名（未指定なら自動生成）")
+    parser.add_argument(
+        "--design", action="store_true", help="8 役職の設計レビューを計画に含める"
+    )
     parser.add_argument("--json", action="store_true", help="JSON で出力する")
 
 
@@ -61,6 +65,14 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
 
     plan = code_sub.add_parser("plan", help="読み取り専用の実行計画を表示する")
     _add_plan_options(plan)
+
+    design = code_sub.add_parser(
+        "design", help="8 役職の設計意見・リスク・代替案と設計コンテキストを表示する"
+    )
+    design_task = design.add_mutually_exclusive_group(required=True)
+    design_task.add_argument("--task", help="タスク内容")
+    design_task.add_argument("--task-file", help="タスク内容のファイル")
+    design.add_argument("--json", action="store_true", help="JSON で出力する")
 
     apply = code_sub.add_parser("apply", help="ブランチ作成・パッチ適用・テストを実行する")
     _add_plan_options(apply)
@@ -82,6 +94,9 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     agent.add_argument(
         "--review", action="store_true", help="完了後に Multi-Agent Review を実行する"
     )
+    agent.add_argument(
+        "--design", action="store_true", help="8 役職の設計レビューを生成してレビューへ渡す"
+    )
     agent.add_argument("--json", action="store_true", help="JSON で出力する")
 
     req = code_sub.add_parser("requirements", help="自然言語タスクから構造化要件を生成する")
@@ -99,6 +114,9 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     pr_plan.add_argument("--branch", help="作成するブランチ名")
     pr_plan.add_argument("--title", help="PR タイトル")
     pr_plan.add_argument("--review", action="store_true", help="PR 提案前に Multi-Agent Review を実行する")
+    pr_plan.add_argument(
+        "--design", action="store_true", help="8 役職の設計レビューを PR 提案に含める"
+    )
     pr_plan.add_argument("--json", action="store_true", help="JSON で出力する")
 
     evaluate = code_sub.add_parser("evaluate", help="複数 Ollama モデルで同じタスクを実行して比較する")
@@ -133,6 +151,31 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     webapp.add_argument("--json", action="store_true", help="JSON で出力する")
 
 
+def _print_design(design: dict) -> None:
+    print(f"設計レビュー: {design.get('decision_label') or design.get('decision')}")
+    print(f"  承認要不要: {'必要' if design.get('requires_user_approval') else '不要'}")
+    verification = design.get("verification") or {}
+    independent = "はい" if verification.get("independent_verification") else "いいえ"
+    print(f"  独立検証: {independent}")
+    if verification.get("note"):
+        print(f"  注意: {verification['note']}")
+    for opinion in design.get("opinions") or []:
+        print(f"\n  [{opinion.get('role_name')}] {opinion.get('evaluation')} ({opinion.get('recommendation')})")
+        print(f"    根拠: {opinion.get('rationale')}")
+        if opinion.get("concerns"):
+            print("    懸念:")
+            for concern in opinion["concerns"]:
+                print(f"      - {concern}")
+        if opinion.get("alternatives"):
+            print("    代替案:")
+            for alternative in opinion["alternatives"]:
+                print(f"      - {alternative}")
+        print(
+            f"    リスク: {opinion.get('risk')} / 確信度: {opinion.get('confidence')} / "
+            f"ユーザー承認: {'必要' if opinion.get('requires_user_approval') else '不要'}"
+        )
+
+
 def _print_plan(plan: CodingPlan) -> None:
     first_line = plan.task.splitlines()[0] if plan.task else ""
     print(f"タスク: {first_line[:120]}")
@@ -154,6 +197,8 @@ def _print_plan(plan: CodingPlan) -> None:
             print(f"  {file_name}")
     print(f"テスト: {' '.join(plan.test_command) if plan.test_command else '-'}")
     print(f"Ready: {'yes' if plan.ready else 'no'}")
+    if plan.design:
+        _print_design(plan.design)
     if plan.warnings:
         print("警告:")
         for warning in plan.warnings:
@@ -229,23 +274,28 @@ def _run_code_agent(args: argparse.Namespace, settings: Settings) -> int:
             timeout_sec=args.timeout,
         )
         result = agent.run(task)
+        design = build_design_review(task).to_dict() if getattr(args, "design", False) else None
         review = None
         if getattr(args, "review", False):
             try:
-                review = review_coding_result(workspace, result.to_dict())
+                review = review_coding_result(workspace, result.to_dict(), design=design)
             except CodingReviewError as exc:
                 print(f"エラー: レビュー失敗: {exc}", file=sys.stderr)
                 return 2
-    except CodingAgentRunError as exc:
+    except (CodingAgentRunError, DesignError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
     payload = result.to_dict()
+    if design is not None:
+        payload["design"] = design
     if review is not None:
         payload["review"] = review
     if args.json:
         print(json.dumps(payload, ensure_ascii=False))
     else:
         _print_agent_result(result)
+        if design is not None:
+            _print_design(design)
         if review is not None:
             _print_review(review)
     return 0 if result.status == "completed" else 2
@@ -280,6 +330,21 @@ def _run_requirements(args, settings: Settings) -> int:
     return 0
 
 
+def _run_design(args, settings: Settings) -> int:
+    del settings
+    try:
+        task = _read_task(args)
+        design = build_design_review(task).to_dict()
+    except (CodingAgentRunError, DesignError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(design, ensure_ascii=False))
+    else:
+        _print_design(design)
+    return 0
+
+
 def _run_pr_plan(args, settings: Settings) -> int:
     try:
         workspace = resolve_workspace(
@@ -290,9 +355,12 @@ def _run_pr_plan(args, settings: Settings) -> int:
         if result is None:
             print("エラー: このワークスペースの実行履歴が見つかりません", file=sys.stderr)
             return 2
+        design = None
+        if getattr(args, "design", False):
+            design = build_design_review(str(result.get("summary") or workspace.name)).to_dict()
         review = None
         if args.review:
-            review = review_coding_result(workspace, result)
+            review = review_coding_result(workspace, result, design=design)
         proposal = build_pr_proposal(
             workspace,
             result,
@@ -300,12 +368,15 @@ def _run_pr_plan(args, settings: Settings) -> int:
             branch=args.branch,
             title=args.title,
             review=review,
+            design=design,
         )
-    except (CodingAgentRunError, CodingReviewError) as exc:
+    except (CodingAgentRunError, CodingReviewError, DesignError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
     if args.json:
         payload = dict(proposal)
+        if design is not None:
+            payload["design"] = design
         if review is not None:
             payload["review"] = review
         print(json.dumps(payload, ensure_ascii=False))
@@ -318,6 +389,8 @@ def _run_pr_plan(args, settings: Settings) -> int:
         print("--- commands ---")
         for command in proposal["commands"]:
             print(f"  {command}")
+        if design is not None:
+            _print_design(design)
         if review is not None:
             _print_review(review)
     return 0
@@ -448,6 +521,8 @@ def run_coding(args: argparse.Namespace, settings: Settings) -> int:
         return _run_code_agent(args, settings)
     if args.code_command == "requirements":
         return _run_requirements(args, settings)
+    if args.code_command == "design":
+        return _run_design(args, settings)
     if args.code_command == "pr-plan":
         return _run_pr_plan(args, settings)
     if args.code_command == "evaluate":
@@ -478,6 +553,7 @@ def run_coding(args: argparse.Namespace, settings: Settings) -> int:
         patch_path=args.patch,
         test_command=args.test,
         branch=args.branch,
+        include_design=getattr(args, "design", False),
     )
 
     if args.code_command == "plan":

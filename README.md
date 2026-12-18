@@ -408,9 +408,10 @@ Ollama のローカルモデルと安全な Tool を使い、`data/workspace` �
 python3 -m ryotaos llm status
 python3 -m ryotaos llm models
 python3 -m ryotaos code agent --task "FizzBuzz の関数と pytest テストを作り、テストを通して" --workspace fizzbuzz
-python3 -m ryotaos code agent --task-file task.md --workspace demo --model qwen2.5-coder:14b --review
+python3 -m ryotaos code agent --task-file task.md --workspace demo --model qwen2.5-coder:14b --review --design
 python3 -m ryotaos code requirements --task "FizzBuzz の CLI と pytest テストを作る"
-python3 -m ryotaos code pr-plan --workspace demo --review
+python3 -m ryotaos code design --task "FizzBuzz の CLI と pytest テストを作る"
+python3 -m ryotaos code pr-plan --workspace demo --review --design
 python3 -m ryotaos code evaluate --task "hello.py を作る" --model gemma2:2b --model qwen2.5-coder:14b
 python3 -m ryotaos code e2e --task "TODO管理Webアプリを作って" --workspace coding-e2e-todo
 ```
@@ -419,6 +420,7 @@ python3 -m ryotaos code e2e --task "TODO管理Webアプリを作って" --worksp
 - テスト失敗は最大3回まで修正し、同一Tool・同一引数は重複実行しない
 - 有料 API へのフォールバックはない。commit / push / PR / merge は行わない
 - 自然言語から要件定義を生成し、`--review` で Multi-Agent Review を実行できる
+- `code design` / `--design` で 8 役職の設計意見・リスク・代替案を生成し、計画・レビュー・PR 提案へ渡せる。同一実行の意見は独立検証ではないと明示する
 - PR 提案は `code pr-plan` で生成するが、実行は常に未実行・ユーザー承認必須
 - 複数モデルの比較は `code evaluate`（別ワークスペース、ローカル Ollama のみ）
 - 自然言語から TODO Web アプリの生成・テスト・修正・ローカル起動まで検証する `code e2e`
@@ -449,7 +451,8 @@ python3 -m ryotaos review --diff /tmp/change.diff --test-log /tmp/tests.log --js
 - 各役職は評価・根拠・懸念・代替案・推奨判断を出力する
 - テスト結果未提供・失敗時は `request_changes`、危険パターンや削除時は `needs_user_approval`
 - LLM・外部 API・DB 書き込みなし
-- 詳細: `docs/multi_agent_review.md`
+- 8 役職の設計意見は `code design` と `--design` で Coding Agent の計画・レビュー・PR 提案へ接続する（同一実行の意見を独立検証として扱わない）
+- 詳細: `docs/multi_agent_review.md` / `docs/multi_agent_coding.md`
 
 ### Focus System (CLI)
 集中セッション・学習目標・同意ベースのアプリ使用ログをローカルの `data/focus.db` に記録し、分析と Soft Focus の改善提案を行う。

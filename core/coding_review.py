@@ -10,6 +10,7 @@ import json
 import re
 from pathlib import Path
 
+from agents.agent_company import merge_decisions
 from agents.multi_agent_review import DECISION_LABELS, ReviewError, review_change
 
 MAX_REVIEW_FILES = 80
@@ -80,11 +81,28 @@ def _test_counts(result: dict) -> tuple[int, int, int]:
     return passed, failed, errors
 
 
-def review_coding_result(workspace: Path, result: dict) -> dict:
+def _attach_design(payload: dict, design: dict) -> dict:
+    payload["design"] = design
+    payload["design_decision"] = design.get("decision")
+    payload["design_requires_user_approval"] = bool(design.get("requires_user_approval"))
+    payload["verification"] = design.get("verification")
+    decision = merge_decisions(payload.get("decision"), design.get("decision"))
+    payload["decision"] = decision
+    payload["decision_label"] = DECISION_LABELS.get(decision, decision)
+    payload["requires_user_approval"] = bool(payload.get("requires_user_approval")) or bool(
+        design.get("requires_user_approval")
+    )
+    design_summary = design.get("summary")
+    if design_summary:
+        payload["summary"] = f"{payload.get('summary', '')} 設計レビュー: {design_summary}".strip()
+    return payload
+
+
+def review_coding_result(workspace: Path, result: dict, *, design: dict | None = None) -> dict:
     """Coding Agent 結果から決定的レビューを生成する。"""
     files = list(result.get("files_changed") or [])
     if not files:
-        return {
+        payload = {
             "decision": "not_reviewed",
             "decision_label": "レビュー対象なし",
             "requires_user_approval": False,
@@ -92,6 +110,7 @@ def review_coding_result(workspace: Path, result: dict) -> dict:
             "changed_files": [],
             "tests_basis": "test_commands",
         }
+        return _attach_design(payload, design) if design else payload
     try:
         diff = workspace_snapshot_diff(workspace, files)
         passed, failed, errors = _test_counts(result)
@@ -107,6 +126,8 @@ def review_coding_result(workspace: Path, result: dict) -> dict:
     payload["decision_label"] = DECISION_LABELS.get(review.decision, review.decision)
     payload["tests_basis"] = "test_commands"
     payload["diff_basis"] = "workspace_snapshot_as_additions"
+    if design is not None:
+        payload = _attach_design(payload, design)
     return payload
 
 
@@ -123,6 +144,7 @@ def build_pr_proposal(
     branch: str | None = None,
     title: str | None = None,
     review: dict | None = None,
+    design: dict | None = None,
 ) -> dict:
     """PR 作成の提案だけを返す。git / gh は実行しない。"""
     files = [str(item) for item in (result.get("files_changed") or [])]
@@ -161,10 +183,26 @@ def build_pr_proposal(
         "## Multi-Agent Review",
         f"- {review_line}",
         "",
-        "## Notes",
-        "- Local Coding Agent が隔離ワークスペースに生成した変更です。",
-        "- この提案は未実行です。内容を確認してからユーザー承認後に commit / push / PR を作成してください。",
     ]
+    if design is not None:
+        verification = design.get("verification") or {}
+        body_lines.extend(
+            [
+                "## Design Review",
+                f"- 判定: {design.get('decision_label') or design.get('decision')}",
+                f"- 承認要否: {'必要' if design.get('requires_user_approval') else '不要'}",
+                "- 独立検証: いいえ（同一実行の役職意見は独立検証ではない）",
+                f"- 検証方法: {verification.get('method', 'unknown')}",
+                "",
+            ]
+        )
+    body_lines.extend(
+        [
+            "## Notes",
+            "- Local Coding Agent が隔離ワークスペースに生成した変更です。",
+            "- この提案は未実行です。内容を確認してからユーザー承認後に commit / push / PR を作成してください。",
+        ]
+    )
     body = "\n".join(body_lines)
     quoted_title = json.dumps(pr_title, ensure_ascii=False)
     commands = [

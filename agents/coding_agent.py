@@ -17,6 +17,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from agents.agent_company import DesignError, build_design_review
+
 DEFAULT_BASE = "main"
 APPLY_TIMEOUT_SEC = 600
 OUTPUT_LIMIT = 12000
@@ -97,6 +99,7 @@ class CodingPlan:
     warnings: list[str]
     next_commands: list[str]
     ready: bool
+    design: dict | None = None
     dry_run: bool = True
 
     def to_dict(self) -> dict:
@@ -112,6 +115,7 @@ class CodingPlan:
             "warnings": list(self.warnings),
             "next_commands": list(self.next_commands),
             "ready": self.ready,
+            "design": self.design,
             "dry_run": self.dry_run,
         }
 
@@ -341,6 +345,7 @@ def build_plan(
     patch_path: str | None = None,
     test_command: str | None = None,
     branch: str | None = None,
+    include_design: bool = False,
     fetch_issue_fn=None,
 ) -> CodingPlan:
     repo = resolve_repo(repo_path)
@@ -366,6 +371,12 @@ def build_plan(
     validate_branch(branch_name)
     patch = validate_patch(repo, patch_path) if patch_path else None
     test = detect_test_command(repo, test_command)
+    design = None
+    if include_design:
+        try:
+            design = build_design_review(task_text).to_dict()
+        except DesignError as exc:
+            raise CodingError(str(exc)) from exc
 
     warnings: list[str] = []
     if not state.clean:
@@ -378,6 +389,8 @@ def build_plan(
         warnings.extend(f"パッチ: {error}" for error in patch.errors)
     if not test:
         warnings.append("テストコマンドを検出できませんでした。--test を指定してください。")
+    if design is not None and design["requires_user_approval"]:
+        warnings.append("Multi-Agent 設計レビューがユーザー承認を要求しています。")
 
     branch_check = _run(["git", "rev-parse", "--verify", "--quiet", branch_name], cwd=repo)
     if branch_check.returncode == 0:
@@ -390,6 +403,7 @@ def build_plan(
         and patch.valid
         and bool(test)
         and branch_check.returncode != 0
+        and (design is None or not design["requires_user_approval"])
     )
 
     title = task_text.splitlines()[0].strip()[:72] or "update"
@@ -431,6 +445,7 @@ def build_plan(
         warnings=warnings,
         next_commands=next_commands,
         ready=ready,
+        design=design,
     )
 
 

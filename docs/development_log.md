@@ -691,3 +691,12 @@
 - 安全: 実データのドメインDBは未作成のまま維持し、テストはすべて一時DBで実施。改善操作のプレビューは読み取り専用で、承認・実行時のみ書き込む。実データでの実証はデータ不足のため未実施であり、架空データで代替しない。
 - テスト: ruff 成功、pytest 561 passed（#176〜#178 追加後）。
 - PR: #179 / マージ: Squash `449253f`
+
+
+### #161 Multi-Agent Company × Coding Agent 設計・レビュー連携
+
+- 変更: `agents/agent_company.py`, `agents/coding_agent.py`, `core/coding_review.py`, `ryotaos/coding_cli.py`, `tests/test_agent_company.py`, `docs/multi_agent_coding.md`, `docs/multi_agent_review.md`, `docs/multi_agent_company.md`, `docs/current_status.md`, `README.md`
+- 内容: 8役職（CEO/CTO/PM/Engineer/QA/Security/UI-UX/DevOps）の設計意見・リスク・代替案を決定論的に生成する `build_design_review` を追加。要件・キーワードから役職別の評価・懸念・代替案・承認要否を返し、Coding Agent の設計コンテキストへ変換する。`code design` を追加し、`code plan/agent/pr-plan` の `--design` で設計レビューを計画・コードレビュー・PR提案へ接続した。設計レビューが承認必須の場合は `plan.ready=False` とし apply を拒否する。
+- 安全: 安全ルールを上書きする役職・引数を拒否し、安全ルール回避要求（承認なし・force push・自動マージ等）は採用せず `needs_user_approval` を返す。対象外（non-goal）の認証は判定信号から除外する。同一実行の8役職意見を独立検証として扱わない旨を `verification` メタデータ・CLI表示・PR提案本文へ明示する。LLM・外部 API・DB書き込みなし。
+- テスト: ruff 成功、pytest 574 passed（#161 追加後）。
+- PR: 作成予定

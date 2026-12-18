@@ -77,6 +77,9 @@ CLI 自体は 0 を返す（判定は出力で確認する）。
 - テストログの件数は `N passed` / `N failed` / `N errors` 形式を想定する。
 - 会議の進行・意見の統合は Phase 3（Meeting Orchestrator、#121）で扱う。
 - GUI 表示は Phase 5（#123）で扱う。
+- Coding Agent の設計コンテキスト連携（8 役職の設計意見）は Phase 4 として
+  `docs/multi_agent_coding.md` に実装済み。`code design` と `code plan --design` /
+  `code agent --design` / `code pr-plan --design` で利用できる。
 
 ## 7. テスト
 
