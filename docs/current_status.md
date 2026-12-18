@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
-最終更新: 2026-12-17  
-基準コミット: `93f5795`（#170 Personal Improvement Experiments 後）
+最終更新: 2026-12-18
+基準コミット: `f497df9`（#172 Adaptive Planning 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,9 +16,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR はマージ済み（`93f5795`） |
+| main | クリーン。最新の機能 PR はマージ済み（`f497df9`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 545 passed（#172 追加後） |
+| テスト | `pytest` 553 passed（#174 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -60,10 +60,10 @@ University System の中核パイプラインと常駐監視は実装済みで�
 ### Agents
 
 - `agents/main_agent.py`: 自然言語を既存 Skill に振り分ける決定論的ルーター。学習・計画・フィットネス・就活・知識検索・Daily Assistant に対応。読み取りは即時実行、書き込みは `--execute` で承認。外部API・LLM不使用。`propose_write` は操作案を生成するだけでDBを変更しない。
-- `agents/natural_actions.py`: 自然言語から学習・筋トレ・就活の構造化操作案を生成し、スキーマ検証とプレビューまでを行う。曖昧な入力は確認を求める。DB変更なし。
+- `agents/natural_actions.py`: 自然言語から学習・筋トレ・就活に加え、改善提案の採用/拒否・実験の開始/終了/評価・計画調整案の適用/拒否の構造化操作案を生成し、スキーマ検証とプレビューまでを行う。対象が曖昧・状態不正なら確認を求める。DB変更なし。
 - `agents/explain.py`: Main Agent の実行結果を日本語で説明する Formatter。
 - `agents/daily_assistant.py`: 学習・復習・試験・課題・就活を横断し、期限・重要度・見積時間で優先順位を付ける読み取り専用アシスタント。未登録項目は生成しない。
-- `agents/main_agent.py`: 試験問題生成を `university.exam`、通知候補を `personal.notifications` にルーティング。科目未指定時は確認質問を返す。
+- `agents/main_agent.py`: 試験問題生成を `university.exam`、通知候補を `personal.notifications`、個人改善の分析・提案・実験・適応計画を `personal.improvement` にルーティング。対象ID未指定時は確認質問を返す。
 - `agents/coding_agent.py`: タスク/Issueからブランチ作成・パッチ適用・テスト・PR手順を扱う dry-run オーケストレーター。commit/push/PRは自動実行しない。
 - `agents/multi_agent_review.py` / `ryotaos/review_cli.py`: 既存8役職レジストリを再利用し、diff とテストログから役職別レビューを決定論的に生成。通常4役職、重要変更は Security/DevOps を追加。テスト失敗・未提供は `request_changes`、危険パターン・秘密情報・削除・認証関連は `needs_user_approval`。読み取り専用で LLM/外部 API なし。
 
@@ -87,6 +87,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `skills/personal/daily.py`: 今日の横断サマリ Skill。`daily.summary` として登録。
 - `skills/university/exam_generator.py`: ノート・過去問から問題を生成する Skill。`university.exam` として登録。
 - `skills/personal/notifications.py`: 通知候補 Skill。`personal.notifications` として登録。
+- `skills/personal/improvement.py`: 個人改善の読み取り専用 Skill。`personal.improvement` として登録し、insights/behavior/proposals/experiments/experiment/plan_adjustments を返す。DB未作成時は作成しない。
 
 ### Services
 
@@ -121,6 +122,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - Personal Improvement Loop: 提案生成・重複防止・根拠必須、承認フロー経由の採用/拒否/更新、Dry-run非変更、二重実行防止、状態遷移拒否を確認
 - Improvement Experiments: 開始前スナップショット・前後比較・サンプル不足時の効果不明・因果断定なし・早期終了拒否・交絡要因記録・承認フロー経由の開始/終了/評価・二重実行防止・Dry-run非変更・CLI参照を確認
 - Adaptive Planning: 評価済み実験から小幅調整案生成・重複防止・180分上限・効果不明スキップ・計画未変更・承認後のみ replan・旧計画 superseded・変更前後保存・古い計画の適用拒否・拒否/CLI参照を確認
+- NL Improvement Integration: `personal.improvement` の読み取り専用参照とDB非作成、改善意図ルーティング、自然言語操作案のスキーマ検証、曖昧・対象なし・状態不正時の確認質問、操作案作成時のDB不変、承認フロー実行と二重実行防止、CLI/GUI連携を確認
 - Personal Insights: 4DB横断、DB未作成時の非作成、読み取り前後のDBハッシュ不変、根拠付き提案、データ不足の明示、CLI JSON を確認
 - Exam Generator: ノート/過去問の生成、重複排除、出典必須、未対応形式、CLI JSON、上書き拒否、弱点候補、Main Agent、GUI を確認
 - Smart Notifications: DB未作成時の非作成、DBハッシュ不変、期限切れ・試験・面接・ES期限の優先順位、重複排除、Horizon、CLI JSON、Main Agent、GUI を確認
@@ -235,6 +237,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 35. Personal Improvement Experiments（`docs/improvement_loop.md`）は採用済み提案について開始前の同日照合期間の指標と交絡要因を保存し、実験期間中の実測値と比較する。両期間のサンプルが3件未満なら効果不明とし、結果は因果関係を証明しない。開始・終了・評価は `improvement.experiment.*` の Approval-first Write 経由のみ。
 
 36. Adaptive Planning（`docs/improvement_loop.md`）は EVALUATED かつ期待方向と一致した実験結果だけから、1日の学習時間を1〜10分（10%相当、上限180分）増やす計画調整案を `plan_adjustments` に保存する。調整案生成では計画を変更せず、`improvement.plan.apply` / `reject` の Approval-first Write 経由のみで承認・適用し、適用時は既存 `replan` で新リビジョンを作成する。効果不明・不一致・古い計画状態は適用しない。
+
+37. 自然言語改善連携（`docs/improvement_loop.md`）は読み取り専用 Skill `personal.improvement` と Main Agent ルーティングで改善分析・提案・実験・適応計画を参照する。自然言語の操作案は対象を明示IDまたは一意な候補から特定し、曖昧・対象なし・状態不正なら推測せず確認を返す。操作案作成時はDBを変更せず、スキーマ検証後に既存のプレビュー・承認・実行フローへ渡す。
 
 ## 8. 更新ルール
 

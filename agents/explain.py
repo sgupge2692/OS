@@ -217,6 +217,156 @@ def _exam_generate(outputs: dict) -> list[str]:
     return lines
 
 
+def _improvement_insights(outputs: dict) -> list[str]:
+    data = outputs.get("insights") or {}
+    period = data.get("period") or {}
+    lines = [
+        f"Personal Insights（{period.get('start')} 〜 {period.get('end')} / "
+        f"{_num(period.get('days'))}日）"
+    ]
+    for name, item in (data.get("domains") or {}).items():
+        if item.get("status") == "ok":
+            evidence = " / ".join(item.get("evidence") or []) or "実測値あり"
+            lines.append(f"{name}: {evidence}")
+        else:
+            lines.append(
+                f"{name}: データ不足（{item.get('reason') or item.get('status')}）"
+            )
+    suggestions = data.get("suggestions") or []
+    lines.append("提案:")
+    for suggestion in suggestions:
+        lines.append(
+            f"- [{suggestion.get('priority')}] {suggestion.get('title')}"
+        )
+        for evidence in suggestion.get("evidence") or []:
+            lines.append(f"  根拠: {evidence}")
+        if suggestion.get("action"):
+            lines.append(f"  行動: {suggestion.get('action')}")
+    return lines
+
+
+def _improvement_behavior(outputs: dict) -> list[str]:
+    data = outputs.get("behavior") or {}
+    period = data.get("period") or {}
+    lines = [
+        f"行動分析（{period.get('start')} 〜 {period.get('end')} / "
+        f"{_num(period.get('days'))}日）"
+    ]
+    best = (data.get("time_of_day") or {}).get("best_window")
+    if best:
+        lines.append(
+            f"最も集中できる時間帯: {best.get('label')} "
+            f"（{_num(best.get('focus_minutes'))}分）"
+        )
+    interruptions = data.get("interruptions") or {}
+    if interruptions.get("status") == "ok":
+        lines.append(
+            f"中断: 合計{_num(interruptions.get('total'))}回 / "
+            f"平均{_num(interruptions.get('per_session'))}回/セッション"
+        )
+    findings = data.get("findings") or []
+    lines.append("根拠のある所見:")
+    if not findings:
+        lines.append("  なし（記録が不足している項目は推測しません）")
+    for finding in findings:
+        lines.append(f"- {finding.get('title')}")
+        for evidence in finding.get("evidence") or []:
+            lines.append(f"  根拠: {evidence}")
+    return lines
+
+
+def _improvement_proposals(outputs: dict) -> list[str]:
+    items = outputs.get("proposals")
+    if items is None:
+        single = outputs.get("proposal")
+        items = [single] if single else []
+    if not items:
+        return ["改善提案はありません。"]
+    lines = [f"改善提案: {len(items)}件"]
+    for item in items:
+        lines.append(
+            f"[{item.get('status')}] {item.get('title')} "
+            f"({item.get('proposal_id')})"
+        )
+        lines.append(
+            f"  対象: {item.get('target_metric')} / "
+            f"基準値: {_num(item.get('baseline'))} / "
+            f"期待方向: {item.get('expected_direction')}"
+        )
+        lines.append(f"  変更案: {item.get('proposed_change')}")
+        for evidence in item.get("evidence") or []:
+            lines.append(f"  根拠: {evidence}")
+        lines.append(
+            f"  信頼度: {item.get('confidence')} / "
+            f"採用・拒否は承認後に実行されます"
+        )
+    return lines
+
+
+def _experiment_detail(item: dict) -> list[str]:
+    lines = [
+        f"[{item.get('status')}] {item.get('title')} "
+        f"({item.get('experiment_id')})",
+        f"  期間: {item.get('started_on')} 〜 {item.get('ends_on')}"
+        f"（{_num(item.get('duration_days'))}日）",
+    ]
+    if item.get("ended_on"):
+        lines.append(f"  終了日: {item.get('ended_on')}")
+    if item.get("variant_a") or item.get("variant_b"):
+        lines.append(
+            f"  比較: A={item.get('variant_a') or '通常'} / "
+            f"B={item.get('variant_b') or '未設定'}"
+        )
+    result = item.get("result")
+    if result:
+        target = result.get("target_metric")
+        comparison = (result.get("comparison") or {}).get(target) or {}
+        lines.append(
+            f"  判定: {result.get('effect')} / 信頼度: {result.get('confidence')}"
+        )
+        lines.append(f"  理由: {result.get('reason')}")
+        if comparison.get("status") == "ok":
+            lines.append(
+                f"  根拠: {target} {_num(comparison.get('baseline'))} → "
+                f"{_num(comparison.get('current'))} "
+                f"（差分 {comparison.get('delta'):+g}）"
+            )
+        if result.get("causality_claimed") is False:
+            lines.append("  注意: 因果関係は主張しません")
+    return lines
+
+
+def _improvement_experiments(outputs: dict) -> list[str]:
+    items = outputs.get("experiments")
+    if items is None:
+        single = outputs.get("experiment")
+        items = [single] if single else []
+    if not items:
+        return ["改善実験はありません。"]
+    lines = [f"改善実験: {len(items)}件"]
+    for item in items:
+        lines.extend(_experiment_detail(item))
+    return lines
+
+
+def _improvement_plans(outputs: dict) -> list[str]:
+    items = outputs.get("plan_adjustments") or []
+    if not items:
+        return ["計画調整案はありません。"]
+    lines = [f"計画調整案: {len(items)}件"]
+    for item in items:
+        before = (item.get("before") or {}).get("daily_minutes")
+        after = (item.get("after") or {}).get("daily_minutes")
+        lines.append(
+            f"[{item.get('status')}] {item.get('adjustment_id')} "
+            f"（計画 {item.get('plan_id')}）"
+        )
+        lines.append(f"  変更案: 1日の学習時間 {_num(before)}分 → {_num(after)}分")
+        lines.append(f"  根拠: {item.get('reason')}")
+        lines.append("  注意: 適用は承認後に実行され、それまで計画は変更されません")
+    return lines
+
+
 def explain_result(result: AgentResult) -> str:
     if result.status == "unknown":
         return result.message
@@ -270,6 +420,16 @@ def explain_result(result: AgentResult) -> str:
         lines = _exam_generate(outputs)
     elif intent == "notifications.list":
         lines = _notifications(outputs)
+    elif intent == "improvement.insights":
+        lines = _improvement_insights(outputs)
+    elif intent in ("improvement.behavior", "improvement.compare"):
+        lines = _improvement_behavior(outputs)
+    elif intent == "improvement.proposals":
+        lines = _improvement_proposals(outputs)
+    elif intent in ("improvement.experiments", "improvement.experiment"):
+        lines = _improvement_experiments(outputs)
+    elif intent == "improvement.plan_adjustments":
+        lines = _improvement_plans(outputs)
     elif intent == "planning.carry":
         lines = [f"繰越: {len(outputs.get('moved') or [])} 件"]
         lines.extend(

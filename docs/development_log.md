@@ -673,3 +673,12 @@
 - 安全: 効果不明・期待と不一致・対応指標なし・上限到達は調整案を作らない。重複生成防止、適用時の計画再検証（変更されていれば再プレビュー要求）、二重実行防止、Dry-run 不変をテスト。因果関係の断定なし。
 - テスト: ruff 成功、pytest 545 passed（#172 追加後）。
 - PR: 作成予定
+
+
+### #174 自然言語改善システム連携
+
+- 変更: `skills/personal/improvement.py`, `skills/registry.py`, `core/improvement_loop.py`, `agents/main_agent.py`, `agents/natural_actions.py`, `agents/explain.py`, `services/gui_server.py`, `tests/test_nl_improvement.py`, `tests/test_improvement_e2e.py`, `docs/improvement_loop.md`, `docs/current_status.md`, `README.md`
+- 内容: 読み取り専用 Skill `personal.improvement` を追加し、Main Agent から「今週の勉強どう？」「行動パターン」「先週と比較」「改善提案」「実験結果」「適応計画」を insights/behavior/proposals/experiments/experiment/plan_adjustments にルーティングする。自然言語の操作案として提案の採用・拒否、実験の開始・終了・評価、計画調整案の適用・拒否を構造化 payload に変換し、既存のプレビュー・承認・実行フローへ渡す。
+- 安全: 操作案の作成ではDBを変更せず、スキーマ検証のみ行う。対象は明示IDまたは一意な候補から特定し、曖昧・対象なし・状態不正の場合は推測せず確認質問を返す。読み取り Skill は DB 未作成時にファイルを作らず、既存DBのハッシュ不変をテスト。実行は Approval-first Write 経由のみで、二重実行防止を確認。
+- テスト: ruff 成功、pytest 556 passed（#174 追加後）。
+- PR: 作成予定
