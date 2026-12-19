@@ -311,3 +311,116 @@ def test_host_header_rejects_userinfo_and_malformed_values(server):
         status, _, body = request(gui, "GET", "/", headers={"Host": host})
         assert status == 403
         assert "loopback" in body
+
+
+def test_control_center_displays_benchmark_and_review_dashboard(tmp_path):
+    cfg = settings(tmp_path)
+    benchmark_dir = cfg.data_root / "benchmark"
+    workspace_dir = cfg.data_root / "workspace"
+    benchmark_dir.mkdir(parents=True)
+    workspace_dir.mkdir(parents=True)
+    report = {
+        "model": "<script>alert(1)</script>",
+        "finished_at": "2026-12-19T10:00:00+00:00",
+        "summary": {
+            "cases_total": 1,
+            "tasks_succeeded": 1,
+            "task_success_rate": 1.0,
+            "test_success_rate": 1.0,
+            "average_execution_time_ms": 4321,
+            "average_inference_time_ms": 3000,
+            "total_fix_attempts": 2,
+            "auto_fix_cases_attempted": 1,
+            "auto_fix_cases_succeeded": 1,
+            "auto_fix_cases_failed": 0,
+            "tool_calling_success_rate": 0.9,
+            "memory_peak_mb": 300.0,
+            "model_memory_peak_mb": 9000.0,
+            "model_memory_vram_peak_mb": 8000.0,
+            "failure_categories": {"none": 1},
+        },
+        "cases": [
+            {
+                "id": "python_bug_fix",
+                "title": "<img src=x onerror=alert(1)>",
+                "category": "python",
+                "model": "<script>alert(1)</script>",
+                "task_success": True,
+                "failure_category": "none",
+                "metrics": {
+                    "execution_time_ms": 4321,
+                    "inference_time_ms": 3000,
+                    "fix_attempts": 2,
+                    "memory_usage_mb": 300.0,
+                    "model_memory_usage_mb": 9000.0,
+                    "tool_calling_success_rate": 0.9,
+                    "tests_passed": 3,
+                    "tests_failed": 0,
+                    "tests_errors": 0,
+                },
+            }
+        ],
+    }
+    (benchmark_dir / "qwen-report.json").write_text(
+        json.dumps(report, ensure_ascii=False), encoding="utf-8"
+    )
+    comparison = {
+        "generated_at": "2026-12-19T11:00:00+00:00",
+        "model": "gemma2:2b",
+        "task": "FizzBuzz",
+        "results": {
+            "A": {
+                "metrics": {
+                    "test_success_rate": 0.5,
+                    "bugs_found": 2,
+                    "security_findings": 0,
+                    "implementation_time_ms": 5000,
+                    "inference_time_ms": 4000,
+                    "token_usage": {"total": 1200},
+                    "fixes": 1,
+                }
+            },
+            "B": {
+                "metrics": {
+                    "test_success_rate": 1.0,
+                    "bugs_found": 1,
+                    "security_findings": 1,
+                    "implementation_time_ms": 6500,
+                    "inference_time_ms": 5200,
+                    "token_usage": {"total": 1500},
+                    "fixes": 0,
+                    "review_findings": 3,
+                }
+            },
+        },
+    }
+    (workspace_dir / "fizzbuzz-ab-report.json").write_text(
+        json.dumps(comparison, ensure_ascii=False), encoding="utf-8"
+    )
+
+    gui = create_server(cfg, "127.0.0.1", 0)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, _, body = request(gui, "GET", "/control")
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
+
+    assert status == 200
+    assert "Agent Performance Dashboard（Benchmark実測）" in body
+    assert "モデル・タスク別結果（最新レポート）" in body
+    assert "失敗分類（最新レポート）" in body
+    assert "Multi-Agent Review あり/なし比較（A/B評価）" in body
+    assert "最新A/Bの指標比較" in body
+    assert "4321 ms" in body
+    assert "9000 MB" in body
+    assert "test_failure" not in body
+    assert "python_bug_fix" in body
+    assert "gemma2:2b" in body
+    assert "50.0%" in body
+    assert "+50.0%" in body
+    assert "<script>alert(1)</script>" not in body
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+    assert "<img src=x onerror=alert(1)>" not in body

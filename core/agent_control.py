@@ -770,6 +770,209 @@ def _autonomous_tasks(settings: Settings, *, limit: int = HISTORY_LIMIT) -> dict
     return result
 
 
+
+
+BENCHMARK_DIR_NAME = "benchmark"
+AB_REPORT_SUFFIX = "-ab-report.json"
+PERFORMANCE_REPORT_LIMIT = 10
+
+
+def _read_json_dict(path: Path) -> tuple[dict | None, str | None]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, _short(exc, 200)
+    if not isinstance(raw, dict):
+        return None, "JSON objectではありません"
+    return raw, None
+
+
+def _recent_json_files(directory: Path, pattern: str) -> list[Path]:
+    if not directory.exists():
+        return []
+    files = [path for path in directory.glob(pattern) if path.is_file()]
+    files.sort(key=lambda path: (path.stat().st_mtime, path.name), reverse=True)
+    return files[:PERFORMANCE_REPORT_LIMIT]
+
+
+def _number(value: object, default: float | int | None = None):
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float)):
+        return value
+    return default
+
+
+def _benchmark_reports(settings: Settings) -> dict:
+    result: dict = {"available": False, "reports": [], "latest": None, "errors": []}
+    directory = settings.data_root / BENCHMARK_DIR_NAME
+    for path in _recent_json_files(directory, "*-report.json"):
+        raw, error = _read_json_dict(path)
+        if raw is None:
+            result["errors"].append({"file": path.name, "error": error})
+            continue
+        summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+        conditions = raw.get("conditions") if isinstance(raw.get("conditions"), dict) else {}
+        cases: list[dict] = []
+        for item in raw.get("cases") or []:
+            if not isinstance(item, dict):
+                continue
+            metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
+            token_usage = (
+                metrics.get("token_usage")
+                if isinstance(metrics.get("token_usage"), dict)
+                else {}
+            )
+            model_memory = (
+                item.get("model_memory")
+                if isinstance(item.get("model_memory"), dict)
+                else {}
+            )
+            cases.append(
+                {
+                    "id": str(item.get("id") or ""),
+                    "title": _short(item.get("title"), 120),
+                    "category": str(item.get("category") or ""),
+                    "model": str(item.get("model") or raw.get("model") or ""),
+                    "task_success": bool(item.get("task_success")),
+                    "execution_time_ms": _number(metrics.get("execution_time_ms"), 0),
+                    "inference_time_ms": _number(metrics.get("inference_time_ms"), 0),
+                    "fix_attempts": int(_number(metrics.get("fix_attempts"), 0) or 0),
+                    "memory_usage_mb": _number(metrics.get("memory_usage_mb"), 0.0),
+                    "model_memory_usage_mb": _number(
+                        metrics.get("model_memory_usage_mb"),
+                        _number(model_memory.get("size_mb")),
+                    ),
+                    "model_memory_vram_mb": _number(
+                        metrics.get("model_memory_vram_mb"),
+                        _number(model_memory.get("size_vram_mb")),
+                    ),
+                    "failure_category": str(
+                        item.get("failure_category") or metrics.get("failure_category") or "none"
+                    ),
+                    "tool_calling_success_rate": _number(
+                        metrics.get("tool_calling_success_rate")
+                    ),
+                    "tests_passed": int(_number(metrics.get("tests_passed"), 0) or 0),
+                    "tests_failed": int(_number(metrics.get("tests_failed"), 0) or 0),
+                    "tests_errors": int(_number(metrics.get("tests_errors"), 0) or 0),
+                    "auto_fix_attempted": bool(metrics.get("auto_fix_attempted")),
+                    "auto_fix_succeeded": bool(metrics.get("auto_fix_succeeded")),
+                    "auto_fix_failed": bool(metrics.get("auto_fix_failed")),
+                    "tokens_total": int(_number(token_usage.get("total"), 0) or 0),
+                }
+            )
+        failures = summary.get("failure_categories")
+        failure_categories = (
+            {str(key): int(_number(value, 0) or 0) for key, value in failures.items()}
+            if isinstance(failures, dict)
+            else {}
+        )
+        reports = result["reports"]
+        report = {
+            "prefix": path.name.removesuffix("-report.json"),
+            "report_file": str(path),
+            "generated_at": str(raw.get("finished_at") or raw.get("started_at") or ""),
+            "model": str(raw.get("model") or conditions.get("model") or ""),
+            "cases_total": int(_number(summary.get("cases_total"), len(cases)) or len(cases)),
+            "tasks_succeeded": int(_number(summary.get("tasks_succeeded"), 0) or 0),
+            "task_success_rate": _number(summary.get("task_success_rate"), 0.0),
+            "test_success_rate": _number(summary.get("test_success_rate"), 0.0),
+            "average_execution_time_ms": _number(
+                summary.get("average_execution_time_ms"), 0
+            ),
+            "average_inference_time_ms": _number(
+                summary.get("average_inference_time_ms"), 0
+            ),
+            "total_fix_attempts": int(_number(summary.get("total_fix_attempts"), 0) or 0),
+            "auto_fix_cases_attempted": int(
+                _number(summary.get("auto_fix_cases_attempted"), 0) or 0
+            ),
+            "auto_fix_cases_succeeded": int(
+                _number(summary.get("auto_fix_cases_succeeded"), 0) or 0
+            ),
+            "auto_fix_cases_failed": int(
+                _number(summary.get("auto_fix_cases_failed"), 0) or 0
+            ),
+            "tool_calling_success_rate": _number(
+                summary.get("tool_calling_success_rate")
+            ),
+            "memory_peak_mb": _number(summary.get("memory_peak_mb"), 0.0),
+            "model_memory_peak_mb": _number(summary.get("model_memory_peak_mb")),
+            "model_memory_vram_peak_mb": _number(
+                summary.get("model_memory_vram_peak_mb")
+            ),
+            "failure_categories": failure_categories,
+            "security_violations": int(
+                _number(summary.get("security_violations"), 0) or 0
+            ),
+            "cases": cases,
+        }
+        reports.append(report)
+        result["available"] = True
+        result["latest"] = result["reports"][0]
+    return result
+
+
+def _review_comparisons(settings: Settings) -> dict:
+    result: dict = {"available": False, "comparisons": [], "latest": None, "errors": []}
+    directory = settings.data_root / "workspace"
+    for path in _recent_json_files(directory, f"*{AB_REPORT_SUFFIX}"):
+        raw, error = _read_json_dict(path)
+        if raw is None:
+            result["errors"].append({"file": path.name, "error": error})
+            continue
+        results = raw.get("results") if isinstance(raw.get("results"), dict) else {}
+        arms: dict[str, dict] = {}
+        for name in ("A", "B"):
+            arm = results.get(name) if isinstance(results.get(name), dict) else {}
+            metrics = arm.get("metrics") if isinstance(arm.get("metrics"), dict) else {}
+            tokens = (
+                metrics.get("token_usage")
+                if isinstance(metrics.get("token_usage"), dict)
+                else {}
+            )
+            default_strategy = (
+                "coding_agent_only" if name == "A" else "coding_agent_multi_agent_review"
+            )
+            arms[name] = {
+                "strategy": str(arm.get("strategy") or default_strategy),
+                "test_success_rate": _number(metrics.get("test_success_rate"), 0.0),
+                "tests_passed": int(_number(metrics.get("tests_passed"), 0) or 0),
+                "tests_failed": int(_number(metrics.get("tests_failed"), 0) or 0),
+                "tests_errors": int(_number(metrics.get("tests_errors"), 0) or 0),
+                "bugs_found": int(_number(metrics.get("bugs_found"), 0) or 0),
+                "review_findings": int(_number(metrics.get("review_findings"), 0) or 0),
+                "security_findings": int(
+                    _number(metrics.get("security_findings"), 0) or 0
+                ),
+                "implementation_time_ms": _number(
+                    metrics.get("implementation_time_ms"), 0
+                ),
+                "inference_time_ms": _number(metrics.get("inference_time_ms"), 0),
+                "token_total": int(_number(tokens.get("total"), 0) or 0),
+                "fixes": int(_number(metrics.get("fixes"), 0) or 0),
+                "statuses": " / ".join(
+                    str(item) for item in metrics.get("agent_statuses") or []
+                ),
+            }
+        deltas = raw.get("deltas") if isinstance(raw.get("deltas"), dict) else {}
+        result["comparisons"].append(
+            {
+                "prefix": path.name.removesuffix(AB_REPORT_SUFFIX),
+                "report_file": str(path),
+                "generated_at": str(raw.get("generated_at") or ""),
+                "model": str(raw.get("model") or ""),
+                "task": _short(raw.get("task"), 160),
+                "arms": arms,
+                "deltas": deltas,
+            }
+        )
+        result["available"] = True
+        result["latest"] = result["comparisons"][0] if result["comparisons"] else None
+    return result
+
+
 def _agent_state(log: dict, *, now: datetime) -> str:
     last = log.get("last")
     if not last:
@@ -791,6 +994,8 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
     coding = _coding(settings)
     coding_log = _coding_log(settings)
     autonomous = _autonomous_tasks(settings)
+    benchmark = _benchmark_reports(settings)
+    review_comparisons = _review_comparisons(settings)
     analytics_entries = _analytics_entries(settings)
     agent_analytics = _agent_analytics(analytics_entries)
     main_analytics = next(
@@ -895,4 +1100,9 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
         "pending_approvals": approvals.get("pending", []),
         "errors": errors[:HISTORY_LIMIT],
         "running_jobs": jobs.get("active_jobs", []),
+        "benchmark": benchmark,
+        "benchmark_reports": benchmark.get("reports", []),
+        "benchmark_latest": benchmark.get("latest"),
+        "review_comparisons": review_comparisons.get("comparisons", []),
+        "review_comparison_latest": review_comparisons.get("latest"),
     }

@@ -838,3 +838,11 @@
 - 内容: e2e の自動修正上限を最大3回へ統一し、`auto_fix` に失敗検出（`failure_detected`）、エラー内容取得（`error_retrieved`）、修正適用（`fix_applied`）、再テスト回数（`retest_count`）、修正成功/未修正件数（`fixed_count` / `unfixed_count`）、重複Tool呼び出し防止数（`duplicate_calls_prevented`）を追加した。既存 LocalCodingAgent の最大3回停止・重複呼び出し防止テストを維持する。
 - 安全: 自動修正はワークスペース内のみ、安全ルール緩和なし。`workspace_only=true` / `safety_rules_relaxed=false` を維持。
 - テスト: ruff 成功、`tests/test_coding_e2e.py` / `tests/test_local_coding_agent.py` 19 passed。
+
+
+### #216 Agent Performance Dashboard（Benchmark実測・Multi-Agent Review比較）
+
+- 変更: `core/agent_control.py`, `services/gui_server.py`, `tests/test_agent_control.py`, `tests/test_gui_server.py`, `docs/agent_control_center.md`, `docs/current_status.md`, `README.md`
+- 内容: `control_center` に `data/benchmark/*-report.json` と `data/workspace/*-ab-report.json` の読み取り専用集約を追加し、`/control` に最新Benchmarkカード、レポート一覧、モデル・タスク別結果、失敗分類、A/B評価履歴、最新A/B指標比較（差分 B-A）を表示する。
+- 安全: 存在しないファイル・DBを作成せず、破損JSONはスキップ。HTMLは既存エスケープ経由で出力し、ループバック・CSP・読み取り専用を維持する。
+- テスト: ruff 成功、`tests/test_agent_control.py` / `tests/test_gui_server.py` 16 passed。

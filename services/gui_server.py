@@ -263,6 +263,24 @@ def _num(value) -> str:
     return str(value)
 
 
+def _rate_text(value) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "-"
+    return f"{value:.1%}"
+
+
+def _ms_text(value) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "-"
+    return f"{value:.0f} ms"
+
+
+def _mb_text(value) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "-"
+    return f"{value:.0f} MB"
+
+
 def _table(headers: list[str], rows: list[list]) -> str:
     if not rows:
         return '<p class="empty">データはありません</p>'
@@ -1679,6 +1697,10 @@ def render_control(settings: Settings, review_task: str = "") -> str:
     jobs = data.get("jobs") or {}
     tools = data.get("tool_calling") or {}
     models = data.get("model_usage") or []
+    benchmark_latest = data.get("benchmark_latest") or {}
+    benchmark_reports = data.get("benchmark_reports") or []
+    review_comparisons = data.get("review_comparisons") or []
+    review_latest = data.get("review_comparison_latest") or {}
     agent_tones = {"要確認": "danger", "最近実行": "ok", "実行中": "ok", "待機中": ""}
     tool_rate = tools.get("success_rate")
     cards = [
@@ -1885,6 +1907,207 @@ def render_control(settings: Settings, review_task: str = "") -> str:
         ]
         for item in data.get("errors") or []
     ]
+    benchmark_summary = benchmark_latest or {}
+    benchmark_cards = [
+        _card(
+            "Benchmark タスク成功率",
+            _rate_text(benchmark_summary.get("task_success_rate"))
+            if benchmark_latest
+            else "-",
+            (
+                f"{benchmark_summary.get('model') or '-'} / "
+                f"{benchmark_summary.get('tasks_succeeded', 0)}"
+                f"/{benchmark_summary.get('cases_total', 0)} 課題"
+                if benchmark_latest
+                else "ベンチマーク未実行"
+            ),
+        ),
+        _card(
+            "平均実行時間",
+            _ms_text(benchmark_summary.get("average_execution_time_ms"))
+            if benchmark_latest
+            else "-",
+            (
+                f"推論平均 {_ms_text(benchmark_summary.get('average_inference_time_ms'))}"
+                if benchmark_latest
+                else "code benchmark 実行後に表示"
+            ),
+        ),
+        _card(
+            "Auto-fix 成功/試行",
+            (
+                f"{benchmark_summary.get('auto_fix_cases_succeeded', 0)}"
+                f"/{benchmark_summary.get('auto_fix_cases_attempted', 0)}"
+                if benchmark_latest
+                else "-"
+            ),
+            (
+                f"修正回数 {benchmark_summary.get('total_fix_attempts', 0)} / "
+                f"未修正 {benchmark_summary.get('auto_fix_cases_failed', 0)}"
+                if benchmark_latest
+                else "-"
+            ),
+        ),
+        _card(
+            "モデルメモリピーク",
+            _mb_text(benchmark_summary.get("model_memory_peak_mb"))
+            if benchmark_summary.get("model_memory_peak_mb") is not None
+            else "-",
+            (
+                f"プロセスRSS {_mb_text(benchmark_summary.get('memory_peak_mb'))} / "
+                f"VRAM {_mb_text(benchmark_summary.get('model_memory_vram_peak_mb'))}"
+                if benchmark_latest
+                else "-"
+            ),
+        ),
+    ]
+    benchmark_report_rows = [
+        [
+            item.get("generated_at"),
+            item.get("model"),
+            item.get("prefix"),
+            f"{item.get('tasks_succeeded', 0)}/{item.get('cases_total', 0)} "
+            f"({_rate_text(item.get('task_success_rate'))})",
+            _rate_text(item.get("test_success_rate")),
+            _ms_text(item.get("average_execution_time_ms")),
+            _ms_text(item.get("average_inference_time_ms")),
+            item.get("total_fix_attempts"),
+            f"{item.get('auto_fix_cases_succeeded', 0)}/"
+            f"{item.get('auto_fix_cases_attempted', 0)}"
+            f" (失敗 {item.get('auto_fix_cases_failed', 0)})",
+            _mb_text(item.get("memory_peak_mb")),
+            _mb_text(item.get("model_memory_peak_mb")),
+            _mb_text(item.get("model_memory_vram_peak_mb")),
+            _rate_text(item.get("tool_calling_success_rate")),
+            " / ".join(
+                f"{category}:{count}"
+                for category, count in sorted(
+                    (item.get("failure_categories") or {}).items(),
+                    key=lambda pair: (-int(pair[1] or 0), str(pair[0])),
+                )
+            )
+            or "なし",
+        ]
+        for item in benchmark_reports
+    ]
+    benchmark_case_rows = [
+        [
+            item.get("model"),
+            item.get("id"),
+            item.get("title"),
+            item.get("category"),
+            "OK" if item.get("task_success") else "NG",
+            _ms_text(item.get("execution_time_ms")),
+            _ms_text(item.get("inference_time_ms")),
+            item.get("fix_attempts"),
+            _mb_text(item.get("memory_usage_mb")),
+            _mb_text(item.get("model_memory_usage_mb")),
+            item.get("failure_category"),
+            _rate_text(item.get("tool_calling_success_rate")),
+            f"{item.get('tests_passed', 0)}pass/"
+            f"{item.get('tests_failed', 0)}fail/"
+            f"{item.get('tests_errors', 0)}err",
+        ]
+        for item in benchmark_summary.get("cases") or []
+    ]
+    benchmark_failure_rows = [
+        [category, count]
+        for category, count in sorted(
+            (benchmark_summary.get("failure_categories") or {}).items(),
+            key=lambda pair: (-int(pair[1] or 0), str(pair[0])),
+        )
+    ]
+    review_history_rows = [
+        [
+            item.get("generated_at"),
+            item.get("model"),
+            item.get("task"),
+            f"{(item.get('arms') or {}).get('A', {}).get('test_success_rate', 0):.1%}"
+            " → "
+            f"{(item.get('arms') or {}).get('B', {}).get('test_success_rate', 0):.1%}",
+            f"{(item.get('arms') or {}).get('A', {}).get('bugs_found', 0)} → "
+            f"{(item.get('arms') or {}).get('B', {}).get('bugs_found', 0)}",
+            f"{(item.get('arms') or {}).get('A', {}).get('security_findings', 0)} → "
+            f"{(item.get('arms') or {}).get('B', {}).get('security_findings', 0)}",
+            f"{_ms_text((item.get('arms') or {}).get('A', {}).get('implementation_time_ms'))}"
+            " → "
+            f"{_ms_text((item.get('arms') or {}).get('B', {}).get('implementation_time_ms'))}",
+            f"{(item.get('arms') or {}).get('A', {}).get('token_total', 0)} → "
+            f"{(item.get('arms') or {}).get('B', {}).get('token_total', 0)}",
+            f"{(item.get('arms') or {}).get('A', {}).get('fixes', 0)} → "
+            f"{(item.get('arms') or {}).get('B', {}).get('fixes', 0)}",
+            (item.get("arms") or {}).get("B", {}).get("review_findings", 0),
+        ]
+        for item in review_comparisons
+    ]
+    review_arms = review_latest.get("arms") or {}
+    arm_a = review_arms.get("A") or {}
+    arm_b = review_arms.get("B") or {}
+
+    def _delta_text(key: str, rate: bool = False) -> str:
+        if key not in arm_a or key not in arm_b:
+            return "-"
+        left = arm_a.get(key) or 0
+        right = arm_b.get(key) or 0
+        diff = right - left
+        if rate:
+            return f"{diff:+.1%}"
+        return f"{diff:+.0f}"
+
+    def _ab_value(arm: dict, key: str, kind: str = "number") -> str:
+        if not arm:
+            return "-"
+        value = arm.get(key)
+        if kind == "rate":
+            return _rate_text(value)
+        if kind == "ms":
+            return _ms_text(value)
+        return str(value if value is not None else "-")
+
+    review_metric_rows = [
+        [
+            "テスト成功率",
+            _ab_value(arm_a, "test_success_rate", "rate"),
+            _ab_value(arm_b, "test_success_rate", "rate"),
+            _delta_text("test_success_rate", rate=True) if review_latest else "-",
+        ],
+        [
+            "発見バグ数",
+            _ab_value(arm_a, "bugs_found"),
+            _ab_value(arm_b, "bugs_found"),
+            _delta_text("bugs_found") if review_latest else "-",
+        ],
+        [
+            "Security指摘",
+            _ab_value(arm_a, "security_findings"),
+            _ab_value(arm_b, "security_findings"),
+            _delta_text("security_findings") if review_latest else "-",
+        ],
+        [
+            "実装時間",
+            _ab_value(arm_a, "implementation_time_ms", "ms"),
+            _ab_value(arm_b, "implementation_time_ms", "ms"),
+            _delta_text("implementation_time_ms") if review_latest else "-",
+        ],
+        [
+            "推論時間",
+            _ab_value(arm_a, "inference_time_ms", "ms"),
+            _ab_value(arm_b, "inference_time_ms", "ms"),
+            _delta_text("inference_time_ms") if review_latest else "-",
+        ],
+        [
+            "トークン合計",
+            _ab_value(arm_a, "token_total"),
+            _ab_value(arm_b, "token_total"),
+            _delta_text("token_total") if review_latest else "-",
+        ],
+        [
+            "修正回数",
+            _ab_value(arm_a, "fixes"),
+            _ab_value(arm_b, "fixes"),
+            _delta_text("fixes") if review_latest else "-",
+        ],
+    ]
     latest_coding = (data.get("coding_history") or [{}])[0]
     latest_tests = latest_coding.get("tests") or []
     review_html = _render_multi_agent_review(
@@ -1904,6 +2127,73 @@ def render_control(settings: Settings, review_task: str = "") -> str:
   <a class="pill" href="/notifications">通知</a>
 </div>
 <div class="grid">{''.join(cards)}</div>
+<h2>Agent Performance Dashboard（Benchmark実測）</h2>
+<p class="muted">ローカルOllamaの実測Benchmark結果を読み取り専用で表示します（未実行・破損は補完しません）。</p>
+<div class="grid">{"".join(benchmark_cards)}</div>
+<h3>Benchmarkレポート</h3>
+<div class="section">{_table(
+  [
+    "日時",
+    "モデル",
+    "プレフィックス",
+    "タスク成功",
+    "テスト成功率",
+    "平均実行",
+    "平均推論",
+    "修正回数",
+    "Auto-fix成功/試行",
+    "プロセスRSS",
+    "モデルメモリ",
+    "VRAM",
+    "Tool成功率",
+    "失敗分類",
+  ],
+  benchmark_report_rows,
+)}</div>
+<h3>モデル・タスク別結果（最新レポート）</h3>
+<div class="section">{_table(
+  [
+    "モデル",
+    "課題ID",
+    "課題",
+    "カテゴリ",
+    "成功",
+    "実行時間",
+    "推論時間",
+    "修正回数",
+    "プロセスRSS",
+    "モデルメモリ",
+    "失敗分類",
+    "Tool成功率",
+    "テスト",
+  ],
+  benchmark_case_rows,
+)}</div>
+<h3>失敗分類（最新レポート）</h3>
+<div class="section">{_table(["分類", "件数"], benchmark_failure_rows)}</div>
+<h2>Multi-Agent Review あり/なし比較（A/B評価）</h2>
+<p class="muted">A=Coding Agent単独、B=Multi-Agent Reviewあり。既存のA/B評価レポートを比較します。</p>
+<h3>最新A/Bの指標比較</h3>
+<div class="section">{_table(
+  ["指標", "A: Reviewなし", "B: Reviewあり", "差分 (B-A)"],
+  review_metric_rows,
+)}</div>
+<h3>A/B評価レポート履歴</h3>
+<div class="section">{_table(
+  [
+    "日時",
+    "モデル",
+    "タスク",
+    "テスト成功率 A→B",
+    "発見バグ A→B",
+    "Security A→B",
+    "実装時間 A→B",
+    "トークン A→B",
+    "修正 A→B",
+    "B Review指摘",
+  ],
+  review_history_rows,
+)}</div>
 <h2>実行中の自律開発タスク</h2>
 <p class="muted">{escape(autonomous_note)}</p>
 <div class="section">{_table(
