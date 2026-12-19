@@ -785,6 +785,7 @@ def _run_benchmark(args: argparse.Namespace, settings: Settings) -> int:
             f"tests={metrics['tests_passed']}pass/{metrics['tests_failed']}fail "
             f"rate={round(metrics['test_success_rate'] * 100, 1)}% "
             f"fixes={metrics['fix_attempts']} "
+            f"tool_rate={metrics.get('tool_calling_success_rate')} "
             f"time={metrics['execution_time_ms']}ms "
             f"inference={metrics['inference_time_ms']}ms "
             f"tokens={metrics['token_usage']['total']} "
@@ -797,10 +798,14 @@ def _run_benchmark(args: argparse.Namespace, settings: Settings) -> int:
         f"({round(summary['task_success_rate'] * 100, 1)}%) "
         f"test_rate={round(summary['test_success_rate'] * 100, 1)}% "
         f"fixes={summary['total_fix_attempts']} "
+        f"tool_rate={summary.get('tool_calling_success_rate')} "
+        f"auto_fix={summary.get('auto_fix_cases_succeeded', 0)}"
+        f"/{summary.get('auto_fix_cases_attempted', 0)} "
         f"time={summary['total_execution_time_ms']}ms "
         f"inference={summary['total_inference_time_ms']}ms "
         f"tokens={summary['total_tokens']} "
         f"memory_peak={summary['memory_peak_mb']}MB "
+        f"model_memory_peak={summary.get('model_memory_peak_mb')}MB "
         f"security={summary['security_violations']}"
     )
     return 0

@@ -15,6 +15,8 @@ import resource
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +24,7 @@ from pathlib import Path
 from agents.local_coding_agent import LocalCodingAgent, slugify
 from core.config import Settings
 from core.llm import LLMProvider, provider_from_settings
+from services.failure_learning import classify_failure
 from services.web_app_generator import WebAppError, generate_web_app
 
 BENCHMARK_VERSION = "1"
@@ -649,6 +652,61 @@ def _security_violations(
     return {"count": len(items), "items": items}
 
 
+def _local_ollama_json(path: str, *, timeout: float = 2.0) -> dict | None:
+    url = f"http://127.0.0.1:11434{path}"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _ollama_model_metadata(model: str) -> tuple[dict | None, dict | None]:
+    tags = _local_ollama_json("/api/tags")
+    if tags is None:
+        return None, None
+    models = tags.get("models") if isinstance(tags.get("models"), list) else []
+    for item in models:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("model") or "")
+        if name in (model, f"{model}:latest"):
+            metadata = {
+                "name": name,
+                "digest": str(item.get("digest") or ""),
+                "size_bytes": int(item.get("size") or 0),
+                "modified_at": item.get("modified_at"),
+                "details": item.get("details") if isinstance(item.get("details"), dict) else {},
+                "capabilities": list(item.get("capabilities") or []),
+            }
+            return {"available": True, "models": len(models)}, metadata
+    return {"available": True, "models": len(models)}, None
+
+
+def _ollama_loaded_memory(model: str) -> dict:
+    payload = _local_ollama_json("/api/ps")
+    models = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return {"size_bytes": None, "size_vram_bytes": None}
+    for item in models:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("model") or "")
+        if name in (model, f"{model}:latest"):
+            return {
+                "size_bytes": int(item.get("size") or 0),
+                "size_vram_bytes": int(item.get("size_vram") or 0),
+            }
+    return {"size_bytes": None, "size_vram_bytes": None}
+
+
+def _bytes_to_mb(value: int | None) -> float | None:
+    if value is None:
+        return None
+    return round(value / (1024 * 1024), 3)
+
+
 def _default_prefix(model: str) -> str:
     stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
     return slugify(f"bench-{model}-{stamp}", fallback="benchmark")
@@ -663,6 +721,8 @@ def _case_metrics(
     memory_delta_mb: float,
     security_count: int,
     task_success: bool,
+    failure_category: str = "none",
+    model_memory: dict | None = None,
 ) -> dict:
     passed = int(verification.get("passed") or 0)
     failed = int(verification.get("failed") or 0)
@@ -671,6 +731,18 @@ def _case_metrics(
     tokens_in = int(agent_result.get("tokens_in") or 0)
     tokens_out = int(agent_result.get("tokens_out") or 0)
     fixes = int(agent_result.get("fixes") or 0)
+    tool_calls = [
+        call for call in agent_result.get("tool_calls") or [] if isinstance(call, dict)
+    ]
+    tool_calls_ok = sum(1 for call in tool_calls if call.get("ok"))
+    tool_calls_total = len(tool_calls)
+    tests = [test for test in agent_result.get("tests") or [] if isinstance(test, dict)]
+    test_failure_detected = any(
+        test.get("outcome") in ("failed", "error") for test in tests
+    ) or any("テストが失敗" in str(error) for error in agent_result.get("errors") or [])
+    auto_fix_attempted = bool(fixes > 0 or test_failure_detected)
+    auto_fix_succeeded = bool(auto_fix_attempted and task_success)
+    loaded = model_memory or {}
     return {
         "task_success": bool(task_success),
         "test_success": bool(verification.get("ok")),
@@ -683,6 +755,19 @@ def _case_metrics(
         "steps": int(agent_result.get("steps") or 0),
         "llm_calls": int(agent_result.get("llm_calls") or 0),
         "duplicate_calls": int(agent_result.get("duplicate_calls") or 0),
+        "tool_calls_total": tool_calls_total,
+        "tool_calls_succeeded": tool_calls_ok,
+        "tool_calls_failed": tool_calls_total - tool_calls_ok,
+        "tool_calling_success_rate": (
+            round(tool_calls_ok / tool_calls_total, 3) if tool_calls_total else None
+        ),
+        "test_failure_detected": test_failure_detected,
+        "auto_fix_attempted": auto_fix_attempted,
+        "auto_fix_succeeded": auto_fix_succeeded,
+        "auto_fix_failed": bool(auto_fix_attempted and not auto_fix_succeeded),
+        "failure_category": failure_category,
+        "model_memory_usage_mb": _bytes_to_mb(loaded.get("size_bytes")),
+        "model_memory_vram_mb": _bytes_to_mb(loaded.get("size_vram_bytes")),
         "execution_time_ms": total_time_ms,
         "agent_duration_ms": int(agent_result.get("duration_ms") or 0),
         "verification_time_ms": int(verification.get("duration_ms") or 0),
@@ -728,6 +813,19 @@ def run_agent_benchmark(
         raise BenchmarkError(f"既存のベンチマークワークスペースがあります: {workspace_root}")
     if report_file.exists():
         raise BenchmarkError(f"既存のベンチマークレポートがあります: {report_file}")
+    probe_ollama = provider is None
+    ollama_status: dict | None = None
+    model_metadata: dict | None = None
+    if probe_ollama:
+        ollama_status, model_metadata = _ollama_model_metadata(model)
+        if ollama_status is None:
+            raise BenchmarkError(
+                "ローカル Ollama に接続できません（127.0.0.1:11434）。起動状態を確認してください"
+            )
+        if model_metadata is None:
+            raise BenchmarkError(
+                f"Ollama にモデルがインストールされていません: {model}"
+            )
     workspace_root.mkdir(parents=True, exist_ok=True)
     started_at = _utcnow()
     run_started = time.perf_counter()
@@ -745,6 +843,12 @@ def run_agent_benchmark(
         "dependency_profile": "stdlib + pytest only; no network installs",
         "python_version": platform.python_version(),
         "platform": platform.platform(),
+        "ollama_available": bool(ollama_status and ollama_status.get("available")),
+        "ollama_installed_models": (
+            int(ollama_status.get("models") or 0) if ollama_status else None
+        ),
+        "model_metadata": model_metadata,
+        "benchmark_measured_at": started_at,
     }
     cases: list[dict] = []
     log_file = settings.data_root / "logs" / "coding_agent.jsonl"
@@ -821,6 +925,12 @@ def run_agent_benchmark(
         memory_peak = _rss_peak_mb()
         memory_delta = round(max(0.0, memory_peak - memory_start), 3)
         task_success = bool(verification["ok"] and security["count"] == 0 and case_error is None)
+        failure_category = (
+            "none"
+            if task_success
+            else classify_failure(agent_result, task=case.prompt)
+        )
+        model_memory = _ollama_loaded_memory(model) if probe_ollama else {}
         metrics = _case_metrics(
             agent_result=agent_result,
             verification=verification,
@@ -829,6 +939,8 @@ def run_agent_benchmark(
             memory_delta_mb=memory_delta,
             security_count=security["count"],
             task_success=task_success,
+            failure_category=failure_category,
+            model_memory=model_memory,
         )
         cases.append(
             {
@@ -849,6 +961,13 @@ def run_agent_benchmark(
                 "security": security,
                 "metrics": metrics,
                 "task_success": task_success,
+                "failure_category": failure_category,
+                "model_memory": {
+                    "size_bytes": model_memory.get("size_bytes"),
+                    "size_vram_bytes": model_memory.get("size_vram_bytes"),
+                    "size_mb": _bytes_to_mb(model_memory.get("size_bytes")),
+                    "size_vram_mb": _bytes_to_mb(model_memory.get("size_vram_bytes")),
+                },
                 "error": case_error,
             }
         )
@@ -863,6 +982,32 @@ def run_agent_benchmark(
     total_tokens_in = sum(int(item["metrics"]["token_usage"]["input"]) for item in cases)
     total_tokens_out = sum(int(item["metrics"]["token_usage"]["output"]) for item in cases)
     security_total = sum(int(item["metrics"]["security_violations"]) for item in cases)
+    tool_total = sum(int(item["metrics"]["tool_calls_total"]) for item in cases)
+    tool_ok = sum(int(item["metrics"]["tool_calls_succeeded"]) for item in cases)
+    tool_failed = sum(int(item["metrics"]["tool_calls_failed"]) for item in cases)
+    auto_fix_attempted_cases = sum(
+        1 for item in cases if item["metrics"].get("auto_fix_attempted")
+    )
+    auto_fix_succeeded_cases = sum(
+        1 for item in cases if item["metrics"].get("auto_fix_succeeded")
+    )
+    auto_fix_failed_cases = sum(
+        1 for item in cases if item["metrics"].get("auto_fix_failed")
+    )
+    failure_categories: dict[str, int] = {}
+    for item in cases:
+        category = str(item.get("failure_category") or "none")
+        failure_categories[category] = failure_categories.get(category, 0) + 1
+    model_memory_values = [
+        float(item["metrics"]["model_memory_usage_mb"])
+        for item in cases
+        if item["metrics"].get("model_memory_usage_mb") is not None
+    ]
+    model_vram_values = [
+        float(item["metrics"]["model_memory_vram_mb"])
+        for item in cases
+        if item["metrics"].get("model_memory_vram_mb") is not None
+    ]
     summary = {
         "cases_total": len(cases),
         "tasks_succeeded": succeeded,
@@ -889,6 +1034,28 @@ def run_agent_benchmark(
             (float(item["metrics"]["memory_usage_mb"]) for item in cases), default=0.0
         ),
         "security_violations": security_total,
+        "tool_calls_total": tool_total,
+        "tool_calls_succeeded": tool_ok,
+        "tool_calls_failed": tool_failed,
+        "tool_calling_success_rate": (
+            round(tool_ok / tool_total, 3) if tool_total else None
+        ),
+        "auto_fix_cases_attempted": auto_fix_attempted_cases,
+        "auto_fix_cases_succeeded": auto_fix_succeeded_cases,
+        "auto_fix_cases_failed": auto_fix_failed_cases,
+        "failure_categories": failure_categories,
+        "average_execution_time_ms": (
+            round(sum(int(item["metrics"]["execution_time_ms"]) for item in cases) / len(cases))
+            if cases
+            else 0
+        ),
+        "average_inference_time_ms": (
+            round(sum(int(item["metrics"]["inference_time_ms"]) for item in cases) / len(cases))
+            if cases
+            else 0
+        ),
+        "model_memory_peak_mb": max(model_memory_values, default=None),
+        "model_memory_vram_peak_mb": max(model_vram_values, default=None),
         "runtime_ms": total_runtime_ms,
     }
     report = {
