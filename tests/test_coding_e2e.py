@@ -76,14 +76,14 @@ def test_e2e_happy_path_uses_dedicated_workspace(tmp_path, monkeypatch):
         "local_bind": "127.0.0.1",
     }
     assert called["agent"]["workspace"] == workspace / "backend"
-    assert report["auto_fix"] == {
-        "enabled": True,
-        "max_fixes": 2,
-        "status": "completed",
-        "fixes": 0,
-        "workspace_only": True,
-        "safety_rules_relaxed": False,
-    }
+    assert report["auto_fix"]["enabled"] is True
+    assert report["auto_fix"]["max_fixes"] == 3
+    assert report["auto_fix"]["status"] == "completed"
+    assert report["auto_fix"]["fixes"] == 0
+    assert report["auto_fix"]["fixed_count"] == 0
+    assert report["auto_fix"]["unfixed_count"] == 0
+    assert report["auto_fix"]["workspace_only"] is True
+    assert report["auto_fix"]["safety_rules_relaxed"] is False
     assert report["generated"]["screen_plan"]["kind"] == "todo"
     assert report["generated"]["screen_plan"]["pages"]
     assert all(check["ok"] for check in report["checks"])
@@ -303,14 +303,14 @@ def test_fitness_e2e_happy_path_saves_workflow_review(tmp_path, monkeypatch):
     }
     assert called["agent"]["app_label"] == "筋トレ管理"
     assert called["docker"]["title"] == "筋トレ管理"
-    assert report["auto_fix"] == {
-        "enabled": True,
-        "max_fixes": 2,
-        "status": "completed",
-        "fixes": 0,
-        "workspace_only": True,
-        "safety_rules_relaxed": False,
-    }
+    assert report["auto_fix"]["enabled"] is True
+    assert report["auto_fix"]["max_fixes"] == 3
+    assert report["auto_fix"]["status"] == "completed"
+    assert report["auto_fix"]["fixes"] == 0
+    assert report["auto_fix"]["fixed_count"] == 0
+    assert report["auto_fix"]["unfixed_count"] == 0
+    assert report["auto_fix"]["workspace_only"] is True
+    assert report["auto_fix"]["safety_rules_relaxed"] is False
     plan = report["generated"]["screen_plan"]
     assert plan["kind"] == "fitness"
     assert [page["key"] for page in plan["pages"]] == [
@@ -415,3 +415,61 @@ def test_cli_e2e_dispatches_fitness_task(tmp_path, monkeypatch, capsys):
     assert captured["workspace_name"] == "coding-e2e-fitness"
     assert captured["run_agent"] is False
     assert captured["run_docker"] is True
+
+
+def test_auto_fix_summary_counts_detection_retest_and_outcomes():
+    from services.coding_e2e import _auto_fix_summary
+
+    agent = {
+        "status": "completed",
+        "fixes": 1,
+        "duplicate_calls": 1,
+        "files_changed": ["app.py"],
+        "tests": [
+            {"outcome": "failed", "returncode": 1, "ok": False},
+            {"outcome": "passed", "returncode": 0, "ok": True},
+        ],
+        "tool_calls": [
+            {
+                "tool": "run_tests",
+                "ok": True,
+                "output": {"returncode": 1, "output": "AssertionError: boom"},
+            },
+            {
+                "tool": "run_tests",
+                "ok": True,
+                "output": {"returncode": 0, "output": "1 passed"},
+            },
+        ],
+    }
+    summary = _auto_fix_summary(agent, enabled=True)
+    assert summary["max_fixes"] == 3
+    assert summary["failure_detected"] is True
+    assert summary["error_retrieved"] is True
+    assert summary["fix_applied"] is True
+    assert summary["retest_count"] == 1
+    assert summary["fixed_count"] == 1
+    assert summary["unfixed_count"] == 0
+    assert summary["duplicate_calls_prevented"] == 1
+
+    unfixed = _auto_fix_summary(
+        {
+            "status": "incomplete",
+            "fixes": 3,
+            "tests": [
+                {"outcome": "failed", "returncode": 1, "ok": False},
+                {"outcome": "failed", "returncode": 1, "ok": False},
+            ],
+            "tool_calls": [],
+            "files_changed": [],
+        },
+        enabled=True,
+    )
+    assert unfixed["failure_detected"] is True
+    assert unfixed["fixed_count"] == 0
+    assert unfixed["unfixed_count"] == 1
+    assert unfixed["retest_count"] == 1
+
+    skipped = _auto_fix_summary(None, enabled=False)
+    assert skipped["max_fixes"] == 0
+    assert skipped["fixed_count"] == 0

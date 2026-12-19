@@ -127,4 +127,4 @@ python -m pytest tests/test_web_app_generator.py
 - `matched_requirements`: 検出した要件（例: 種目登録、セット・重量・回数記録、トレーニング履歴、成長グラフ、SQLite保存）
 - `features`: 生成する機能（CRUD、フォーム検証、API接続、テスト、エラー自動修正、README、ローカル起動、Docker Compose等）
 
-筋トレ管理テンプレートは記録 / 履歴 / 分析の3ページ、TODOテンプレートはタスク管理ページを返す。`code e2e` のレポートには `auto_fix`（有効/無効、最大修正回数2、実行結果、`workspace_only=true`、`safety_rules_relaxed=false`）を記録する。
+筋トレ管理テンプレートは記録 / 履歴 / 分析の3ページ、TODOテンプレートはタスク管理ページを返す。`code e2e` のレポートには `auto_fix`（有効/無効、最大修正回数3、実行結果、失敗検出・エラー取得・再テスト・成功/未修正件数、`workspace_only=true`、`safety_rules_relaxed=false`）を記録する。

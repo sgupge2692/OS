@@ -453,7 +453,7 @@ python3 -m ryotaos code webapp \
 - 既存ファイルがある場合は `--force` なしで拒否する。秘密情報・`.env` は生成しない
 - 生成物は `data/workspace` に閉じ、commit / push は行わない。起動は README の手順で手動実行する
 - 筋トレ管理アプリは種目・重量・セット・回数・日付・メモの CRUD、履歴検索、種目別の最大重量/ボリューム成長グラフ（SVG）、`/api/workouts/progress` を含む
-- E2E 検証: `python scripts/webapp_e2e.py --workspace webapp-e2e-script`（TODO）、`code e2e`（TODO / 筋トレ管理）。`code e2e` はテスト失敗時に Coding Agent で最大2回まで安全に自動修正する
+- E2E 検証: `python scripts/webapp_e2e.py --workspace webapp-e2e-script`（TODO）、`code e2e`（TODO / 筋トレ管理）。`code e2e` はテスト失敗時に Coding Agent で最大3回まで安全に自動修正する
 - 詳細: `docs/web_app_generator.md` / `docs/web_app_generator_e2e.md`
 
 ### Multi-Agent Review (CLI)
