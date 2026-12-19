@@ -11,8 +11,10 @@
 
 ## 役職選択
 
-- 全タスクで必須: `product_manager` / `software_engineer` / `qa_engineer`
-- 追加候補: `cto`（設計・中〜高難易度）、`security_engineer`（高リスク・認証・秘密情報・外部公開・Web アプリ）、`ui_ux_designer`（UI・フロントエンド）、`devops_engineer`（CI・Docker・デプロイ・高難易度）、`ceo`（高リスク・高難易度・セキュリティ・Web アプリ）
+- 全タスクで必須: `software_engineer` / `qa_engineer`
+- `product_manager`: 小規模修正（低難易度・低リスクの bug_fix/test/docs）とセキュリティ専門タスク以外で追加
+- 追加候補: `cto`（設計・中〜高難易度）、`security_engineer`（高リスク・認証・秘密情報・外部公開）、`ui_ux_designer`（UI・フロントエンド）、`devops_engineer`（CI・Docker・デプロイ・database/security・高難易度）、`ceo`（高難易度・Web アプリ）
+- 例: 小規模修正は `software_engineer` + `qa_engineer`、通常開発は `product_manager` + `cto` + `software_engineer` + `qa_engineer`、認証・DB・セキュリティは `cto` + `security_engineer` + `software_engineer` + `qa_engineer` + `devops_engineer`
 - 既存の Role Registry の役職のみを選び、未登録役職・安全ルールを上書きできる役職は拒否する
 - `selected_roles` に各役職の選択理由、`excluded_roles` に除外理由を記録する
 - `verification.independent_verification=false` を明示し、決定論的ルールの一致を独立検証として扱わない
