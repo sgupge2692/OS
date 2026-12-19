@@ -774,7 +774,7 @@
 - 内容: `code benchmark` を追加し、8課題（Pythonバグ修正、pytest失敗調査、FastAPIエンドポイント、SQLite CRUD、Reactコンポーネント、TypeScript型修正、筋トレ管理Webアプリ生成、リファクタリング）を固定プロンプト・上限値・独立ワークスペース・独立 hidden pytest で実行する。条件（モデル、全プロンプト、実行順、依存プロファイル、Python/プラットフォーム）、各課題と全体の成功率、テスト pass/fail/error、修正回数、実行/推論/検証時間、トークン、RSSメモリ、セキュリティ違反を `data/benchmark/<prefix>-report.json` に保存する。`--list` / `--cases` / `--json` / `--max-steps` / `--max-fixes` / `--timeout` に対応。
 - 安全: 既存の非空ワークスペースと既存レポートを拒否し、既存プロジェクトを変更しない。ローカル Ollama と Web App Generator のみ使用し、有料 API・外部送信・commit/push/PR/merge なし。検証は stdlib + pytest のみで、FastAPI は依存なし shim、React/TypeScript は静的仕様チェック、Web アプリは生成物検証とする。検出した秘密情報値はレポートに含めない。
 - テスト: ruff 成功、pytest 619 passed（#197 追加後）。
-- PR: 作成予定
+- PR: #198（Squashマージ済み `bdd5fc3`）
 
 
 ### #199 Failure Learning（失敗分類と次回実行への安全な対策適用）
@@ -783,7 +783,7 @@
 - 内容: Coding Agent の失敗を9分類（security_rejected / timeout / llm_error / fix_limit / test_failure / tool_error / max_steps / requirement_unclear / other）し、秘密情報をサニタイズして `data/logs/failure_learning.jsonl` に保存する。次回実行時は同一タスク種別の失敗履歴から上位2分類の固定ガイダンスのみを system message に追加し、`failure_category` / `failure_learning_applied` を結果とログへ記録する。`code failures` で集計・最近の失敗・`--task` の適用予定対策を確認できる。`code agent` と `code auto` は自動適用、benchmark / ab-eval / e2e は固定条件のため適用しない。
 - 安全: 過去の生のタスク文・エラー文・Tool 引数はプロンプトへ再利用せず、固定ガイダンスのみを渡す（`weakens_rules=false` / `raw_content_excluded=true`）。秘密情報は `[REDACTED]` に置換し、ファイル内容は保存しない。安全ルール・権限・承認ゲート・ワークスペース制限は変更しない。学習ログの読み書き失敗で Agent 実行を壊さない。
 - テスト: ruff 成功、pytest 626 passed（#199 追加後）。
-- PR: 作成予定
+- PR: #200（Squashマージ済み `51ce7ad`）
 
 
 ### #201 Dynamic Team Selection（タスク種別・難易度・リスクに応じた役職選択と理由記録）
@@ -792,7 +792,7 @@
 - 内容: タスク種別（11種）・難易度（low/medium/high）・リスク（low/medium/high）をキーワードと件数・長さ・ファイル数・テスト失敗から決定論的に判定し、既存 Role Registry の8役職からチームを選択する。必須は PM / Software Engineer / QA の3役職で、CTO / Security / UI-UX / DevOps / CEO を条件付きで追加する。選択理由・除外理由・判定シグナル・高リスク承認要否・独立検証でない旨を返し、`build_design_review` と `coding_context`、`code auto` のレポート要約へ記録する。`code team` で単体表示、`code design --llm --team` で選択役職のみの LLM レビューに対応。
 - 安全: 既存 Role Registry の役職のみを選択し、未登録役職・安全ルールを上書きできる役職を拒否する。`safety_rules_relaxed=false` / `can_override_safety=false` を常に記録し、高リスク判定は承認ゲートを追加する方向にのみ働く。LLM・有料 API・外部送信・DB 書き込みなし。既存の8役職設計意見は互換性のため維持する。
 - テスト: ruff 成功、pytest 634 passed（#201 追加後）。
-- PR: 作成予定
+- PR: #202（Squashマージ済み `b272765`）
 
 
 ### #203 Web App Generator 強化（複数ページ・CRUD・検証・成長グラフ・起動確認）
@@ -829,4 +829,4 @@
 - 内容: 仕様のキーワードからページ・セクション・一致要件・生成機能を決定論的に生成する `build_screen_plan` を追加し、`WebAppResult.screen_plan` と README に記録した。筋トレ管理は記録/履歴/分析の3ページと成長グラフ・SQLite保存等を要件として検出する。`code e2e` レポートに `auto_fix`（有効/無効、最大2回、status、fixes、workspace_only=true、safety_rules_relaxed=false）を追加した。
 - 安全: 生成物は専用ワークスペースに閉じ、既存ファイルは `--force` なしで拒否する。秘密情報・`.env` を生成せず、自動修正はワークスペース内の backend のみ・最大2回で安全ルールを緩和しない。
 - テスト: ruff 成功、pytest 637 passed（#209 追加後）。
-- PR: 作成予定
+- PR: #210（Squashマージ済み `44e6be4`）
