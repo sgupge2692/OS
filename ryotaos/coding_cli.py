@@ -63,6 +63,12 @@ from services.coding_e2e import (
     run_fitness_webapp_e2e,
     run_todo_webapp_e2e,
 )
+from services.failure_learning import (
+    FailureLearningError,
+    build_failure_guidance,
+    load_failure_records,
+    summarize_failures,
+)
 from services.web_app_generator import (
     WebAppError,
     detect_web_app_kind,
@@ -207,6 +213,13 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     benchmark.add_argument("--timeout", type=float, default=180.0, help="LLM 応答のタイムアウト秒")
     benchmark.add_argument("--list", action="store_true", help="評価課題の一覧を表示する")
     benchmark.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    failures = code_sub.add_parser(
+        "failures", help="失敗学習の分類集計と次回適用する安全な対策を表示する"
+    )
+    failures.add_argument("--task", help="このタスクで次回適用される対策をプレビューする")
+    failures.add_argument("--limit", type=int, default=20, help="表示する最近の失敗件数")
+    failures.add_argument("--json", action="store_true", help="JSON で出力する")
 
     e2e = code_sub.add_parser(
         "e2e", help="自然言語から Web アプリ生成・テスト・起動まで検証する"
@@ -418,6 +431,10 @@ def _print_agent_result(result) -> None:
         for test in result.tests:
             command = " ".join(test.get("command") or []) or "-"
             print(f"  {test.get('outcome')}: {command} -> {test.get('returncode')}")
+    if getattr(result, "failure_category", None):
+        print(f"失敗分類: {result.failure_category}")
+    if getattr(result, "failure_learning_applied", False):
+        print("失敗学習: 過去の安全な対策を適用")
     for error in result.errors:
         print(f"エラー: {error}")
 
@@ -437,6 +454,7 @@ def _run_code_agent(args: argparse.Namespace, settings: Settings) -> int:
             max_steps=args.max_steps,
             max_fixes=args.max_fixes,
             timeout_sec=args.timeout,
+            failure_learning_file=settings.data_root / "logs" / "failure_learning.jsonl",
         )
         result = agent.run(task)
         design = build_design_review(task).to_dict() if getattr(args, "design", False) else None
@@ -759,6 +777,54 @@ def _run_benchmark(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _run_failures(args: argparse.Namespace, settings: Settings) -> int:
+    learning_file = settings.data_root / "logs" / "failure_learning.jsonl"
+    try:
+        records = load_failure_records(learning_file)
+    except FailureLearningError as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    summary = summarize_failures(records)
+    recent = list(reversed(records))[: max(0, args.limit)]
+    payload: dict = {
+        "learning_file": str(learning_file),
+        "summary": summary,
+        "recent": recent,
+    }
+    if getattr(args, "task", None):
+        payload["guidance"] = build_failure_guidance(learning_file, task=args.task)
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0
+    print("失敗学習（安全ルールは緩和しません）")
+    print(f"ログ: {learning_file}")
+    print(f"記録: {summary['total']} 件")
+    if summary["by_category"]:
+        print("分類:")
+        for category, count in summary["by_category"].items():
+            print(f"  {category}: {count}")
+    if summary["by_task_type"]:
+        print("タスク種別:")
+        for task_type, count in summary["by_task_type"].items():
+            print(f"  {task_type}: {count}")
+    if recent:
+        print("最近の失敗:")
+        for record in recent:
+            print(
+                f"  {record['timestamp']} [{record['task_type']}/{record['category']}] "
+                f"model={record['model']} status={record['status']} "
+                f"fixes={record['fixes']}"
+            )
+    guidance = payload.get("guidance")
+    if guidance is not None:
+        if guidance["applied"]:
+            print(f"次回適用する対策（task_type={guidance['task_type']}）:")
+            print(guidance["prompt"])
+        else:
+            print("次回適用する対策: なし（同種の失敗履歴なし）")
+    return 0
+
+
 def _run_code_e2e(args, settings: Settings) -> int:
     try:
         if getattr(args, "task", None) or getattr(args, "task_file", None):
@@ -977,6 +1043,8 @@ def run_coding(args: argparse.Namespace, settings: Settings) -> int:
         return _run_ab_evaluation(args, settings)
     if args.code_command == "benchmark":
         return _run_benchmark(args, settings)
+    if args.code_command == "failures":
+        return _run_failures(args, settings)
     if args.code_command == "e2e":
         return _run_code_e2e(args, settings)
     if args.code_command == "auto":

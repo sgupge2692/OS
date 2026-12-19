@@ -775,3 +775,12 @@
 - 安全: 既存の非空ワークスペースと既存レポートを拒否し、既存プロジェクトを変更しない。ローカル Ollama と Web App Generator のみ使用し、有料 API・外部送信・commit/push/PR/merge なし。検証は stdlib + pytest のみで、FastAPI は依存なし shim、React/TypeScript は静的仕様チェック、Web アプリは生成物検証とする。検出した秘密情報値はレポートに含めない。
 - テスト: ruff 成功、pytest 619 passed（#197 追加後）。
 - PR: 作成予定
+
+
+### #199 Failure Learning（失敗分類と次回実行への安全な対策適用）
+
+- 変更: `services/failure_learning.py`, `agents/local_coding_agent.py`, `services/autonomous_development.py`, `ryotaos/coding_cli.py`, `tests/test_failure_learning.py`, `docs/failure_learning.md`, `docs/current_status.md`, `README.md`
+- 内容: Coding Agent の失敗を9分類（security_rejected / timeout / llm_error / fix_limit / test_failure / tool_error / max_steps / requirement_unclear / other）し、秘密情報をサニタイズして `data/logs/failure_learning.jsonl` に保存する。次回実行時は同一タスク種別の失敗履歴から上位2分類の固定ガイダンスのみを system message に追加し、`failure_category` / `failure_learning_applied` を結果とログへ記録する。`code failures` で集計・最近の失敗・`--task` の適用予定対策を確認できる。`code agent` と `code auto` は自動適用、benchmark / ab-eval / e2e は固定条件のため適用しない。
+- 安全: 過去の生のタスク文・エラー文・Tool 引数はプロンプトへ再利用せず、固定ガイダンスのみを渡す（`weakens_rules=false` / `raw_content_excluded=true`）。秘密情報は `[REDACTED]` に置換し、ファイル内容は保存しない。安全ルール・権限・承認ゲート・ワークスペース制限は変更しない。学習ログの読み書き失敗で Agent 実行を壊さない。
+- テスト: ruff 成功、pytest 626 passed（#199 追加後）。
+- PR: 作成予定
