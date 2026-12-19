@@ -28,6 +28,9 @@ def test_control_center_empty_does_not_create_databases(tmp_path):
     assert data["jobs"]["available"] is False
     assert data["approvals"]["available"] is False
     assert data["approvals"]["pending"] == []
+    assert data["benchmark"]["available"] is False
+    assert data["benchmark_latest"] is None
+    assert data["review_comparisons"] == []
     assert not (cfg.data_root / "gui_operations.db").exists()
     assert not cfg.database.exists()
     assert [agent["name"] for agent in data["agents"]] == [
@@ -274,3 +277,124 @@ def test_agent_control_cli_json(tmp_path, capsys):
     assert data["agent_analytics"][0]["agent"] == "main_agent"
     assert data["tool_calling"]["total"] == 0
     assert not (cfg.data_root / "gui_operations.db").exists()
+
+
+def test_control_center_reads_benchmark_and_review_comparison(tmp_path):
+    cfg = settings(tmp_path)
+    benchmark_dir = cfg.data_root / "benchmark"
+    workspace_dir = cfg.data_root / "workspace"
+    benchmark_dir.mkdir(parents=True)
+    workspace_dir.mkdir(parents=True)
+    report = {
+        "model": "qwen2.5-coder:14b",
+        "finished_at": "2026-12-19T10:00:00+00:00",
+        "conditions": {"model": "qwen2.5-coder:14b"},
+        "summary": {
+            "cases_total": 2,
+            "tasks_succeeded": 1,
+            "task_success_rate": 0.5,
+            "test_success_rate": 0.75,
+            "average_execution_time_ms": 1200,
+            "average_inference_time_ms": 900,
+            "total_fix_attempts": 2,
+            "auto_fix_cases_attempted": 1,
+            "auto_fix_cases_succeeded": 1,
+            "auto_fix_cases_failed": 0,
+            "tool_calling_success_rate": 0.8,
+            "memory_peak_mb": 256.0,
+            "model_memory_peak_mb": 8192.0,
+            "model_memory_vram_peak_mb": 7168.0,
+            "failure_categories": {"test_failure": 1, "none": 1},
+            "security_violations": 0,
+        },
+        "cases": [
+            {
+                "id": "python_bug_fix",
+                "title": "Python bug fix",
+                "category": "python",
+                "model": "qwen2.5-coder:14b",
+                "task_success": True,
+                "failure_category": "none",
+                "metrics": {
+                    "execution_time_ms": 800,
+                    "inference_time_ms": 600,
+                    "fix_attempts": 1,
+                    "memory_usage_mb": 200.0,
+                    "model_memory_usage_mb": 8192.0,
+                    "tool_calling_success_rate": 1.0,
+                    "tests_passed": 2,
+                    "tests_failed": 0,
+                    "tests_errors": 0,
+                    "auto_fix_attempted": True,
+                    "auto_fix_succeeded": True,
+                },
+            },
+            {
+                "id": "sqlite_crud",
+                "title": "SQLite CRUD",
+                "category": "database",
+                "task_success": False,
+                "failure_category": "test_failure",
+                "metrics": {"execution_time_ms": 1600, "fix_attempts": 1},
+            },
+        ],
+    }
+    (benchmark_dir / "qwen-bench-report.json").write_text(
+        json.dumps(report, ensure_ascii=False), encoding="utf-8"
+    )
+    (benchmark_dir / "broken-report.json").write_text("{bad json", encoding="utf-8")
+    comparison = {
+        "evaluation": "coding_agent_single_vs_multi_agent_review",
+        "generated_at": "2026-12-19T11:00:00+00:00",
+        "model": "qwen2.5-coder:14b",
+        "task": "FizzBuzz を作って",
+        "results": {
+            "A": {
+                "strategy": "coding_agent_only",
+                "metrics": {
+                    "test_success_rate": 0.5,
+                    "bugs_found": 2,
+                    "security_findings": 0,
+                    "implementation_time_ms": 5000,
+                    "inference_time_ms": 4000,
+                    "token_usage": {"total": 1200},
+                    "fixes": 1,
+                    "review_findings": 0,
+                },
+            },
+            "B": {
+                "strategy": "coding_agent_multi_agent_review",
+                "metrics": {
+                    "test_success_rate": 1.0,
+                    "bugs_found": 1,
+                    "security_findings": 0,
+                    "implementation_time_ms": 6500,
+                    "inference_time_ms": 5200,
+                    "token_usage": {"total": 1500},
+                    "fixes": 0,
+                    "review_findings": 3,
+                },
+            },
+        },
+    }
+    (workspace_dir / "fizzbuzz-ab-report.json").write_text(
+        json.dumps(comparison, ensure_ascii=False), encoding="utf-8"
+    )
+
+    data = control_center(cfg, now=datetime(2026, 12, 19, 12, 0, tzinfo=UTC))
+
+    assert data["benchmark"]["available"] is True
+    assert data["benchmark"]["errors"]
+    latest = data["benchmark_latest"]
+    assert latest["model"] == "qwen2.5-coder:14b"
+    assert latest["task_success_rate"] == 0.5
+    assert latest["average_execution_time_ms"] == 1200
+    assert latest["memory_peak_mb"] == 256.0
+    assert latest["failure_categories"] == {"test_failure": 1, "none": 1}
+    assert latest["cases"][1]["failure_category"] == "test_failure"
+    assert latest["cases"][0]["model_memory_usage_mb"] == 8192.0
+    comparison_latest = data["review_comparison_latest"]
+    assert comparison_latest["model"] == "qwen2.5-coder:14b"
+    assert comparison_latest["arms"]["A"]["test_success_rate"] == 0.5
+    assert comparison_latest["arms"]["B"]["token_total"] == 1500
+    assert comparison_latest["arms"]["B"]["review_findings"] == 3

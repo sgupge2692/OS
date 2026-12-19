@@ -660,3 +660,8 @@ python -m ryotaos watcher logs
 - ログは `logs/downloads_watcher.log`
 - スクリプトを更新したら `install` をやり直す
 - `Operation not permitted` が出たら、フルディスクアクセスに `/bin/bash` を追加する
+
+
+## Agent Performance Dashboard
+
+`/control` は `data/benchmark/*-report.json` の実測Benchmark結果（モデル・タスク別成功率、平均実行時間、修正回数、メモリ、失敗分類、Tool Calling成功率）と、`data/workspace/*-ab-report.json` の Multi-Agent Review あり/なしA/B比較を読み取り専用で表示します。レポート未作成時は補完せず空表示とし、破損JSONはスキップします。

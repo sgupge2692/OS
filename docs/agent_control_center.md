@@ -1,7 +1,7 @@
 # Agent Control Center（読み取り専用）
 
 最終更新: 2026-12-19
-Issue: #150 / #186 / #194
+Issue: #150 / #186 / #194 / #216
 
 ## 1. 目的
 
@@ -27,6 +27,11 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 | エラー | Agent / Coding / Job / Approval の失敗・要確認 | 各ストアの読み取り |
 | Multi-Agent 設計レビュー | 8役職の意見・根拠・懸念・代替案・リスク・承認要否、意見の相違、最終判断、独立検証でない旨 | `build_design_review`（決定論的・読み取り専用） |
 | テスト結果 | Local Coding Agent 最新実行のテストコマンド・結果・終了コード | `data/logs/coding_agent.jsonl` |
+| Agent Performance Dashboard | 最新Benchmarkのタスク成功率、平均実行/推論時間、Auto-fix成功/試行、モデルメモリピーク、プロセスRSS | `data/benchmark/*-report.json` |
+| Benchmarkレポート一覧 | モデル別・レポート別の課題成功率、テスト成功率、時間、修正回数、メモリ、Tool成功率、失敗分類 | 同上 |
+| Benchmarkタスク別結果 | モデル・課題別の成功/失敗、実行/推論時間、修正回数、RSS/モデルメモリ、失敗分類、Tool成功率、テスト結果 | 同上 |
+| 失敗分類 | 最新Benchmarkレポートの失敗分類別件数 | 同上 |
+| Multi-Agent Review A/B比較 | A=Coding Agent単独とB=Multi-Agent Reviewありのテスト成功率、発見バグ、Security指摘、実装/推論時間、トークン、修正回数、Review指摘 | `data/workspace/*-ab-report.json` |
 | 導線 | Approval Center / Audit Dashboard | 既存 `/write`、`/write/audit` |
 
 承認待ちの payload や個人データ本文は表示しない。件数・ID・種別・状態・時刻・所要時間・モデル名に限定する。CLI では `ryotaos agent control [--json]` で同じ集計を確認できる。
@@ -116,3 +121,16 @@ python -m pytest tests/test_agent_control.py tests/test_gui_server.py tests/test
 - 外部公開
 - モバイル PWA 対応（別 Issue）
 - Local Coding Agent の実行・停止操作（本 Issue では実行ログの読み取り分析のみ）
+
+
+### Agent Performance Dashboard（Benchmark・A/B比較）
+
+`/control` に読み取り専用で以下を表示する。
+
+- 最新Benchmarkレポートのカード（タスク成功率、平均実行時間、Auto-fix成功/試行、モデルメモリピーク）
+- Benchmarkレポート履歴（モデル、タスク成功、テスト成功率、平均実行/推論時間、修正回数、Auto-fix、プロセスRSS、モデルメモリ/VRAM、Tool成功率、失敗分類）
+- 最新レポートのモデル・タスク別結果と失敗分類件数
+- 既存A/B評価レポートの履歴（A→Bのテスト成功率、発見バグ、Security指摘、実装時間、トークン、修正回数、BのReview指摘数）
+- 最新A/Bレポートの指標比較（A: Reviewなし / B: Reviewあり / 差分 B-A）
+
+レポートは `data/benchmark/*-report.json` と `data/workspace/*-ab-report.json` を新しい順に最大10件読み取る。ファイルが存在しない場合は「データはありません」を表示し、破損JSONはスキップしてエラー一覧に残す。値の推測補完や書き込みは行わない。

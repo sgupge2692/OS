@@ -223,7 +223,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 19. リリースは `v*` タグ push で GHCR へ公開される。タグ作成前に version / pyproject / Dockerfile の一致とテストを確認する。イメージは linux/amd64 のみで、GHCR の公開範囲は GitHub Packages 設定に依存する。
 20. Exam Generator はノートの定義・箇条書き・強調語と過去問の Q/A のみを材料にする。解答履歴を保存しないため、弱点候補は学習記録・期限・計画不足・出題タグに基づく。正答率分析は未実装。
 21. Smart Notifications はアプリ内の通知候補のみで、OS通知・メール送信・外部API配信・既読/スヌーズ保存は行わない。通知は毎回既存DBから再計算する。
-22. Agent Control Center は Agent 別実行履歴・Skill 呼び出し履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況（トークン・推論時間）・自律開発タスク/レビュー/テスト/再試行/高リスク承認状況を読み取り専用で表示する（`docs/agent_control_center.md`）。停止・再開・承認実行は行わない。
+22. Agent Control Center はBenchmark実測値（モデル・タスク別成功率、平均実行時間、修正回数、メモリ、失敗分類）とMulti-Agent Reviewあり/なしのA/B比較を読み取り専用で表示し、 Agent 別実行履歴・Skill 呼び出し履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況（トークン・推論時間）・自律開発タスク/レビュー/テスト/再試行/高リスク承認状況を読み取り専用で表示する（`docs/agent_control_center.md`）。停止・再開・承認実行は行わない。
 23. Multi-Agent Company は Phase 1（役職レジストリ）、Phase 2（決定論的レビュー、`docs/multi_agent_review.md`）、Phase 4（Coding Agent 連携、`docs/multi_agent_coding.md`）を実装済み。会議・GUI 拡張・LLM による意見生成は未実装。CEO を含むどの役職も安全ルールを無効化できない。設計意見・レビューはルール判定で、LLM の意味理解は行わない。同一実行の8役職意見は独立検証ではないとメタデータで明示し、意見の相違は `disagreements` に記録する。
 24. Local LLM Provider は Ollama の loopback 接続のみ（`docs/local_llm_provider.md` / `docs/model_evaluation.md`）。有料 API への自動フォールバックはない。24GB 環境では `qwen2.5-coder:14b` を主候補とし、32B はメモリ不足のため未評価。
 25. Local Coding Agent は `data/workspace` 配下の小〜中規模タスク向け（`docs/local_coding_agent.md`）。`qwen2.5-coder:14b` で hello.py + pytest の生成・実行・完了を実機確認済み。自然言語からの要件定義、Multi-Agent Review 連携、8役職の設計レビュー連携、PR 提案（未実行・承認必須）、複数モデル比較に対応。Web アプリ全体の生成・GUI 実行・会議連携は未実装。
