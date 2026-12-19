@@ -237,6 +237,16 @@ def test_benchmark_runs_all_cases_in_isolated_workspaces_and_saves_report(tmp_pa
     assert report["summary"]["total_fix_attempts"] == 7
     assert report["summary"]["total_tokens"] == 1050
     assert report["summary"]["memory_peak_mb"] >= 0
+    assert report["summary"]["tool_calls_total"] == 7
+    assert report["summary"]["tool_calls_succeeded"] == 7
+    assert report["summary"]["tool_calling_success_rate"] == 1.0
+    assert report["summary"]["auto_fix_cases_attempted"] == 7
+    assert report["summary"]["auto_fix_cases_succeeded"] == 7
+    assert report["summary"]["auto_fix_cases_failed"] == 0
+    assert report["summary"]["failure_categories"]["none"] == 8
+    assert report["summary"]["average_execution_time_ms"] >= 0
+    assert report["summary"]["model_memory_peak_mb"] is None
+    assert report["conditions"]["ollama_available"] is False
     assert report["conditions"]["model"] == "test-model"
     assert report["conditions"]["isolated_workspaces"] is True
     assert report["conditions"]["execution_order"] == [case.id for case in BENCHMARK_CASES]
@@ -263,6 +273,9 @@ def test_benchmark_runs_all_cases_in_isolated_workspaces_and_saves_report(tmp_pa
         assert "token_usage" in case["metrics"]
         assert "memory_usage_mb" in case["metrics"]
         assert "security_violations" in case["metrics"]
+        assert "tool_calling_success_rate" in case["metrics"]
+        assert "auto_fix_attempted" in case["metrics"]
+        assert "failure_category" in case["metrics"]
         assert case["prompt"]
         assert case["model"]
     generator_case = next(case for case in report["cases"] if case["id"] == "web_app_generation")
@@ -316,6 +329,74 @@ def test_benchmark_reports_failed_tasks_and_verification_rate(tmp_path, monkeypa
     assert case["metrics"]["test_success_rate"] == 0.0
     assert report["summary"]["tasks_succeeded"] == 0
     assert report["summary"]["task_success_rate"] == 0.0
+    assert case["failure_category"] == "other"
+    assert report["summary"]["failure_categories"]["other"] == 1
+
+
+def test_benchmark_probes_ollama_model_metadata_and_memory(tmp_path, monkeypatch):
+    import services.agent_benchmark as mod
+
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(mod, "_run_case_agent", _fake_agent)
+    monkeypatch.setattr(
+        mod,
+        "_ollama_model_metadata",
+        lambda model: (
+            {"available": True, "models": 2},
+            {
+                "name": model,
+                "digest": "abc123",
+                "size_bytes": 9_000_000_000,
+                "details": {"parameter_size": "14.8B", "quantization_level": "Q4_K_M"},
+                "capabilities": ["completion", "tools"],
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ollama_loaded_memory",
+        lambda model: {"size_bytes": 8_000_000_000, "size_vram_bytes": 7_000_000_000},
+    )
+
+    report = run_agent_benchmark(
+        settings,
+        model="qwen-test:14b",
+        workspace_prefix="bench-ollama-meta",
+        case_ids=["python_bug_fix"],
+    )
+    assert report["conditions"]["ollama_available"] is True
+    assert report["conditions"]["ollama_installed_models"] == 2
+    assert report["conditions"]["model_metadata"]["capabilities"] == ["completion", "tools"]
+    metrics = report["cases"][0]["metrics"]
+    assert metrics["model_memory_usage_mb"] == round(8_000_000_000 / (1024 * 1024), 3)
+    assert metrics["model_memory_vram_mb"] == round(7_000_000_000 / (1024 * 1024), 3)
+    assert report["summary"]["model_memory_peak_mb"] == metrics["model_memory_usage_mb"]
+
+
+def test_benchmark_rejects_unavailable_ollama_or_missing_model(tmp_path, monkeypatch):
+    import services.agent_benchmark as mod
+
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(mod, "_ollama_model_metadata", lambda model: (None, None))
+    with pytest.raises(BenchmarkError, match="Ollama"):
+        run_agent_benchmark(
+            settings,
+            model="qwen-test:14b",
+            workspace_prefix="bench-no-ollama",
+            case_ids=["python_bug_fix"],
+        )
+    monkeypatch.setattr(
+        mod,
+        "_ollama_model_metadata",
+        lambda model: ({"available": True, "models": 1}, None),
+    )
+    with pytest.raises(BenchmarkError, match="インストールされていません"):
+        run_agent_benchmark(
+            settings,
+            model="missing-model",
+            workspace_prefix="bench-missing-model",
+            case_ids=["python_bug_fix"],
+        )
 
 
 def test_benchmark_counts_security_violations_without_leaking_content(tmp_path, monkeypatch):

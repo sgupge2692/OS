@@ -40,14 +40,18 @@ python3 -m ryotaos code benchmark --workspace bench-all --model qwen2.5-coder:14
 
 ## 記録する指標
 
-- 課題成功率（`task_success_rate`）とテスト成功率（`test_success_rate`）
-- テスト pass/fail/error 数、修正回数（`fix_attempts`）
-- 実行時間、Agent 実行時間、検証時間、推論時間
+- 課題成功率（`task_success_rate`）と hidden pytest 成功率（`test_success_rate`）
+- Tool Calling の成功/失敗/成功率（`tool_calls_total` / `tool_calls_succeeded` / `tool_calling_success_rate`）
+- テスト pass/fail/error 数、修正回数（`fix_attempts`）、auto-fix 試行/成功/失敗ケース数
+- 実行時間、Agent 実行時間、検証時間、推論時間、平均実行/推論時間
 - トークン使用量（input / output / total）
-- メモリ使用量（検証プロセスの RSS ピーク、増分）
+- メモリ使用量（検証プロセスの RSS ピーク・増分、および Ollama にロードされたモデルの `size` / `size_vram`）
 - セキュリティ違反数（危険な Tool エラー、禁止ファイル、秘密情報パターン、ワークスペース外アクセス）
+- 失敗分類（既存 Failure Learning の分類を再利用。成功時は `none`）
 
-`conditions` にモデル、全プロンプト、上限値、実行順、ワークスペース分離、検証方式、依存プロファイル、Python/プラットフォームを記録する。
+`conditions` にモデル、全プロンプト、上限値、実行順、ワークスペース分離、検証方式、依存プロファイル、Python/プラットフォーム、Ollama 起動状態、インストール済みモデル数、モデル metadata（サイズ・量子化・capabilities）を記録する。
+
+Ollama 接続不可または指定モデル未インストール時は、結果を推測で補完せず明示的にエラー終了する。
 
 `safety` に `isolated_workspaces`、`existing_project_modified=false`、`paid_api=false`、`network_required=false`、`commit_push_pr=false`、`hidden_tests=true` を記録する。
 
