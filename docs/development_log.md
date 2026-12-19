@@ -747,4 +747,13 @@
 - 実機: `ab-eval-live-2` で `qwen2.5-coder:14b` / FizzBuzz タスクを評価。A/B とも 1 passed（成功率 1.0）、fixes 0。B はレビューで非 Security 懸念 1 件を記録（bugs_found 0→1）、security_findings 0。実装時間 A 83620ms / B 74317ms、推論時間 A 83215ms / B 73914ms、トークン合計 A 8837 / B 8809（実行順 A→B のウォームアップ・キャッシュと LLM 非決定性の影響を受けるため時間は参考値）。レポート `data/workspace/ab-eval-live-2-ab-report.json` を保存。
 - 安全: 別々の新規ワークスペースのみを使用し、既存データ・RyotaOS 本体を変更しない。ローカル Ollama のみで有料 API・外部送信なし。commit/push/PR/merge なし。Multi-Agent Review が有利と仮定せず総合判定をしない。
 - テスト: ruff 成功、pytest 601 passed（#190 追加後）。
+- PR: #191 / マージ: Squash `7537c02`
+
+
+### #192 Autonomous Development Loop（安全な自動実行と高リスク承認ゲート）
+
+- 変更: `core/gui_write.py`, `services/autonomous_development.py`, `ryotaos/coding_cli.py`, `tests/test_autonomous_development.py`, `docs/autonomous_development.md`, `docs/current_status.md`, `README.md`
+- 内容: Issue / タスクから要件分析、新規 worktree・ブランチ作成、8役職の設計レビュー、Local Coding Agent 実装、テスト、コードレビュー、PR 提案、high リスク承認依頼までを `code auto` で実行する。承認依頼は `dev.autonomous.deliver`（risk high, 再認証必須）として既存の Approval-first Write 基盤に登録し、`code auto-approve --reauth` 後のワンタイムトークンでのみ commit / push / PR / CI / 条件付き Squash Merge を実行する。
+- 安全: 既存プロジェクトを直接変更せず、専用 worktree と新規ブランチのみを使う。既存ブランチ・worktree・base 不在を拒否。設計・コードレビューが承認を要求した場合、テスト失敗、レビュー要修正、CI 失敗・タイムアウト、merge 不許可では配信・merge しない。トークンは原子的に消費して二重実行を拒否。有料 API・外部送信なし。
+- テスト: ruff 成功、pytest 610 passed（#192 追加後）。
 - PR: 作成予定

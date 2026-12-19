@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-19
-基準コミット: `7328d38`（#186 / #187 Agent Control Center Multi-Agent 可視化 後）
+基準コミット: `7537c02`（#190 / #191 Agent Performance Evaluation 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR は #187 マージ済み（`7328d38`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 601 passed（#190 追加後） |
+| テスト | `pytest` 610 passed（#192 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -57,6 +57,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `services/approval_flow.py` / `services/gui_write_server.py`: プレビュー・承認・拒否・Dry-run実行・監査・通知・一括承認・Undo設計・自然言語案のGUI。ドメインDBへ書き込まない。
 - `services/web_app_generator.py` / `ryotaos/coding_cli.py code webapp`: 自然言語の仕様から TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下にテンプレート生成。筋トレ管理は `/api/workouts` CRUD と `FITNESS_DB_PATH` を持つ。既存ファイルは `--force` なしで拒否し、commit/push は行わない。`/healthz`・frontend Dockerfile・Vitest・loopback 限定 Compose を含み、`scripts/webapp_e2e.py` と `code e2e`（筋トレ管理は設計レビュー・レビュー保存・Docker Compose 検証も含む）で検証済み。
 - `services/agent_ab_evaluation.py` / `ryotaos/coding_cli.py code ab-eval`: Coding Agent 単独（A）と Coding Agent + Multi-Agent Review（B）を同一モデル・プロンプト・テスト条件・別ワークスペースで比較し、テスト成功率・発見バグ数・セキュリティ指摘数・実装/推論時間・トークン使用量・修正回数をレポート JSON に保存する。総合的な勝敗判定はせず、レビューが承認必須の場合は自動修正しない。
+- `services/autonomous_development.py` / `ryotaos/coding_cli.py code auto`: Issue / タスクから要件分析、新規 worktree・ブランチ、設計レビュー、実装、テスト、コードレビュー、PR 提案、high リスク承認依頼までを実行する。commit / push / PR / CI / merge は `dev.autonomous.deliver` の承認（再認証 + 確認フレーズ + ワンタイムトークン）後の `code auto-approve` に限定し、CI 成功と merge 許可が揃う場合のみ Squash Merge する。
 
 ### Agents
 
@@ -244,6 +245,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 37. 自然言語改善連携（`docs/improvement_loop.md`）は読み取り専用 Skill `personal.improvement` と Main Agent ルーティングで改善分析・提案・実験・適応計画を参照する。自然言語の操作案は対象を明示IDまたは一意な候補から特定し、曖昧・対象なし・状態不正なら推測せず確認を返す。操作案作成時はDBを変更せず、スキーマ検証後に既存のプレビュー・承認・実行フローへ渡す。
 
 38. 実利用ガイド（`docs/improvement_real_use.md`）は実データ記録から7日間の検証、GUI承認・実験・計画調整までの手順をまとめる。CLIの改善系 `agent ask` は日本語説明を表示し、Approval Centerは実際の書き込みモードと改善操作の対象・根拠を表示する。実データでの検証はドメインDBが未作成のため未実施であり、架空データで代替しない。
+
+39. Autonomous Development Loop（`docs/autonomous_development.md`）は Issue / タスクから隔離 worktree・設計・実装・テスト・レビュー・PR 提案までを自動化し、commit / push / PR / CI / merge は high リスク承認（再認証 + 確認フレーズ + ワンタイムトークン）後のみ実行する。設計・コードレビューは決定論的ルールで、ローカル Ollama のみを使う。CI 失敗・タイムアウト・merge 不許可では merge しない。実リポジトリへの push / merge を伴う実機検証は行っていない。
 
 ## 8. 更新ルール
 
