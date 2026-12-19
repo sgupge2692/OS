@@ -81,7 +81,27 @@ Security Engineer / UI/UX Designer / DevOps Engineer の 8 役職。
 - `forbidden_actions`
 - `role_notes`（8 役職の意見・リスク・承認要否）
 - `decision`
+- `disagreements`（役職間の意見の相違）
 - `verification_note`
+
+### 意見の相違
+
+役職間で推奨判断またはリスク評価が分かれた場合、`disagreements` に記録する。
+
+```json
+{
+  "topic": "推奨判断",
+  "positions": [
+    {"value": "approve_with_comments", "label": "条件付き承認", "roles": ["..."], "role_names": ["..."]},
+    {"value": "approve", "label": "承認", "roles": ["..."], "role_names": ["..."]}
+  ],
+  "summary": "条件付き承認: ... / 承認: ...",
+  "requires_user_approval": false
+}
+```
+
+CEO の最終判断は `decision` に、意見の相違は `disagreements` に分けて保持し、
+一致していない点を独立検証の根拠として扱わない。
 
 ## 6. CLI
 
@@ -107,14 +127,37 @@ python3 -m ryotaos code pr-plan --workspace demo --review --design
   （`needs_user_approval` > `request_changes` > `approve_with_comments` > `approve`）
 - 設計レビューが承認必須の場合、レビュー全体の `requires_user_approval` も `true` になる
 
-## 7. 制限
+## 7. E2E 検証
+
+「ReactとFastAPIで筋トレ管理Webアプリを作って」という要求で以下を検証する。
+
+1. PM が要件を整理する（`requirements`）
+2. CTO が設計を評価する
+3. Engineer が実装方針を提示する
+4. QA がテスト観点を提示する
+5. Security がリスクを評価する
+6. DevOps が実行・配布方法を確認する
+7. CEO が意見を統合する
+8. Coding Agent が設計コンテキストから実装計画を作成する
+
+- 各役職の出力に根拠・懸念・代替案フィールドを含める
+- 推奨判断・リスク評価の相違を `disagreements` に記録する
+- 認証・本番公開を含む要求では `needs_user_approval` とし、`plan.ready=False` で実行しない
+- 承認が必要な場合は CLI が承認要不要を表示し、ユーザー確認へ回す
+- 実データやワークスペースを変更しない（テストは一時リポジトリを使用）
+
+```bash
+python -m pytest tests/test_multi_agent_design_e2e.py
+```
+
+## 8. 制限
 
 - 設計意見はキーワードと要件構造に基づく決定論的ルールであり、意味理解は行わない
 - 各役職は独立した LLM ではなく、同一実行のルール集合から生成される
 - 会議の進行・意見の統合は Phase 3（#121）、GUI 表示は Phase 5（#123）で扱う
 - 実際のパッチ適用・commit / push / PR 作成は引き続き手動または承認フロー経由のみ
 
-## 8. テスト
+## 9. テスト
 
 ```bash
 python -m pytest tests/test_agent_company.py

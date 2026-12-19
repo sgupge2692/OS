@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR は #179 マージ済み（`449253f`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 574 passed（#161 追加後） |
+| テスト | `pytest` 577 passed（#182 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -112,7 +112,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、Focus 記録・分析・提案、計画・レビュー、フィットネス記録・分析、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、Multi-Agent Review、Multi-Agent 設計レビュー、Web App Generator テンプレート/E2E スクリプト、GUI データ集計・HTTP・CLI
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、Focus 記録・分析・提案、計画・レビュー、フィットネス記録・分析、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、Multi-Agent Review、Multi-Agent 設計レビュー（E2E を含む）、Web App Generator テンプレート/E2E スクリプト、GUI データ集計・HTTP・CLI
 - SQLite 接続の close 回帰テスト
 - Docker: test イメージ内の ruff + pytest、runtime イメージの `--help` / `--version` / uid=10001 / OCI ラベル、compose 設定、GUI の `/healthz` を確認
 - リリース: version / pyproject / Dockerfile の同期、`--version`、タグ限定 workflow、タグ不一致の拒否を確認
@@ -218,7 +218,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 20. Exam Generator はノートの定義・箇条書き・強調語と過去問の Q/A のみを材料にする。解答履歴を保存しないため、弱点候補は学習記録・期限・計画不足・出題タグに基づく。正答率分析は未実装。
 21. Smart Notifications はアプリ内の通知候補のみで、OS通知・メール送信・外部API配信・既読/スヌーズ保存は行わない。通知は毎回既存DBから再計算する。
 22. Agent Control Center は Agent 別実行履歴・Skill 呼び出し履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況を読み取り専用で表示する（`docs/agent_control_center.md`）。停止・再開・承認実行は行わない。
-23. Multi-Agent Company は Phase 1（役職レジストリ）、Phase 2（決定論的レビュー、`docs/multi_agent_review.md`）、Phase 4（Coding Agent 連携、`docs/multi_agent_coding.md`）を実装済み。会議・GUI 拡張・LLM による意見生成は未実装。CEO を含むどの役職も安全ルールを無効化できない。設計意見・レビューはルール判定で、LLM の意味理解は行わない。同一実行の8役職意見は独立検証ではないとメタデータで明示する。
+23. Multi-Agent Company は Phase 1（役職レジストリ）、Phase 2（決定論的レビュー、`docs/multi_agent_review.md`）、Phase 4（Coding Agent 連携、`docs/multi_agent_coding.md`）を実装済み。会議・GUI 拡張・LLM による意見生成は未実装。CEO を含むどの役職も安全ルールを無効化できない。設計意見・レビューはルール判定で、LLM の意味理解は行わない。同一実行の8役職意見は独立検証ではないとメタデータで明示し、意見の相違は `disagreements` に記録する。
 24. Local LLM Provider は Ollama の loopback 接続のみ（`docs/local_llm_provider.md` / `docs/model_evaluation.md`）。有料 API への自動フォールバックはない。24GB 環境では `qwen2.5-coder:14b` を主候補とし、32B はメモリ不足のため未評価。
 25. Local Coding Agent は `data/workspace` 配下の小〜中規模タスク向け（`docs/local_coding_agent.md`）。`qwen2.5-coder:14b` で hello.py + pytest の生成・実行・完了を実機確認済み。自然言語からの要件定義、Multi-Agent Review 連携、8役職の設計レビュー連携、PR 提案（未実行・承認必須）、複数モデル比較に対応。Web アプリ全体の生成・GUI 実行・会議連携は未実装。
 26. Web App Generator は TODO アプリ限定のテンプレート MVP（`docs/web_app_generator.md` / `docs/web_app_generator_e2e.md`）。出力は `data/workspace` 配下に閉じ、秘密情報・`.env` を生成せず、commit/push は行わない。E2E はローカルで backend/frontend/Compose を確認済み。認証・マイグレーション・本番デプロイ・任意アプリ種別・GUI 連携は未実装。生成アプリの `npm audit` は開発依存で脆弱性を報告するため、`npm audit fix --force` は未適用。

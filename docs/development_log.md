@@ -700,3 +700,12 @@
 - 安全: 安全ルールを上書きする役職・引数を拒否し、安全ルール回避要求（承認なし・force push・自動マージ等）は採用せず `needs_user_approval` を返す。対象外（non-goal）の認証は判定信号から除外する。同一実行の8役職意見を独立検証として扱わない旨を `verification` メタデータ・CLI表示・PR提案本文へ明示する。LLM・外部 API・DB書き込みなし。
 - テスト: ruff 成功、pytest 574 passed（#161 追加後）。
 - PR: 作成予定
+
+
+### #182 Multi-Agent Design Review E2E（React + FastAPI 筋トレ管理Webアプリ）
+
+- 変更: `agents/agent_company.py`, `ryotaos/coding_cli.py`, `tests/test_multi_agent_design_e2e.py`, `docs/multi_agent_coding.md`, `docs/current_status.md`
+- 内容: 8役職の設計レビューに `disagreements`（推奨判断・リスク評価の意見の相違）を追加し、Coding Agent の設計コンテキストへ含めた。CLI 表示にも意見の相違を追加。要求「ReactとFastAPIで筋トレ管理Webアプリを作って」で、要件整理・設計評価・実装方針・テスト観点・リスク評価・実行/配布確認・CEO統合・Coding Agent の実装計画作成までを E2E テストで検証した。
+- 安全: 認証・本番公開を含む要求は `needs_user_approval` とし、`plan.ready=False`・警告表示で実行しない。E2E は一時リポジトリのみを使用し、既存データやワークスペースを変更しない。LLM・外部 API・DB書き込みなし。
+- テスト: ruff 成功、pytest 577 passed（#182 追加後）。
+- PR: 作成予定

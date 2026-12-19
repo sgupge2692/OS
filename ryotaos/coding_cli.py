@@ -159,6 +159,8 @@ def _print_design(design: dict) -> None:
     print(f"  独立検証: {independent}")
     if verification.get("note"):
         print(f"  注意: {verification['note']}")
+    for disagreement in design.get("disagreements") or []:
+        print(f"  意見の相違 [{disagreement.get('topic')}]: {disagreement.get('summary')}")
     for opinion in design.get("opinions") or []:
         print(f"\n  [{opinion.get('role_name')}] {opinion.get('evaluation')} ({opinion.get('recommendation')})")
         print(f"    根拠: {opinion.get('rationale')}")
