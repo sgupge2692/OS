@@ -43,6 +43,7 @@ VERIFICATION_NOTE = (
     "8 役職の意見は同一の決定論的ルールから生成しており、独立した検証ではない。"
     "役職間の一致を独立した裏付けとして扱わない。"
 )
+RISK_LABELS = {"high": "高", "medium": "中", "low": "低"}
 
 AUTH_WORDS = ("auth", "認証", "認可", "ログイン", "権限", "password", "パスワード")
 SECRET_WORDS = ("secret", "token", "api_key", "apikey", "credential", "秘密")
@@ -128,6 +129,7 @@ class DesignReview:
     requires_user_approval: bool
     summary: str
     coding_context: dict
+    disagreements: tuple[dict, ...]
     safety_invariants: tuple[str, ...]
     verification: dict
 
@@ -142,6 +144,7 @@ class DesignReview:
             "requires_user_approval": self.requires_user_approval,
             "summary": self.summary,
             "coding_context": self.coding_context,
+            "disagreements": [dict(item) for item in self.disagreements],
             "safety_invariants": list(self.safety_invariants),
             "verification": self.verification,
         }
@@ -548,12 +551,58 @@ ROLE_BUILDERS = {
 }
 
 
+def _disagreements(opinions: list[DesignOpinion], flags: _Flags) -> list[dict]:
+    disagreements: list[dict] = []
+    axes = (
+        (
+            "推奨判断",
+            "recommendation",
+            ("needs_user_approval", "request_changes", "approve_with_comments", "approve"),
+            DECISION_LABELS,
+        ),
+        ("リスク評価", "risk", ("high", "medium", "low"), RISK_LABELS),
+    )
+    for topic, attribute, order, labels in axes:
+        groups: dict[str, list[DesignOpinion]] = {}
+        for opinion in opinions:
+            groups.setdefault(getattr(opinion, attribute), []).append(opinion)
+        if len(groups) <= 1:
+            continue
+        positions = [
+            {
+                "value": key,
+                "label": labels[key],
+                "roles": [item.role for item in groups[key]],
+                "role_names": [item.role_name for item in groups[key]],
+            }
+            for key in order
+            if key in groups
+        ]
+        summary = " / ".join(
+            f"{position['label']}: {', '.join(position['role_names'])}"
+            for position in positions
+        )
+        disagreements.append(
+            {
+                "topic": topic,
+                "positions": positions,
+                "summary": summary,
+                "requires_user_approval": any(
+                    item.requires_user_approval for item in opinions
+                )
+                or flags.bypass,
+            }
+        )
+    return disagreements
+
+
 def _coding_context(
     req: Requirements,
     flags: _Flags,
     opinions: list[DesignOpinion],
     decision: str,
     verification: dict,
+    disagreements: list[dict],
 ) -> dict:
     required_approvals = [
         f"{opinion.role_name}: {concern}"
@@ -584,6 +633,7 @@ def _coding_context(
             for opinion in opinions
         ],
         "decision": decision,
+        "disagreements": disagreements,
         "verification_note": verification["note"],
     }
 
@@ -634,9 +684,11 @@ def build_design_review(
         "execution_id": execution_id or uuid.uuid4().hex[:12],
         "note": VERIFICATION_NOTE,
     }
+    disagreements = _disagreements(opinions, flags)
     summary = (
         f"判定: {DECISION_LABELS[decision]}。参加 {len(opinions)} 役職、"
-        f"承認要否={'必要' if requires_user_approval else '不要'}。"
+        f"承認要否={'必要' if requires_user_approval else '不要'}、"
+        f"意見の相違 {len(disagreements)} 件。"
         f"検証は同一実行の決定論的ルールであり独立検証ではない。"
     )
     return DesignReview(
@@ -648,8 +700,9 @@ def build_design_review(
         requires_user_approval=requires_user_approval,
         summary=summary,
         coding_context=_coding_context(
-            req, flags, opinions, decision, verification
+            req, flags, opinions, decision, verification, disagreements
         ),
+        disagreements=tuple(disagreements),
         safety_invariants=SAFETY_INVARIANTS,
         verification=verification,
     )
