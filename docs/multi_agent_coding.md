@@ -110,6 +110,9 @@ CEO の最終判断は `decision` に、意見の相違は `disagreements` に�
 python3 -m ryotaos code design --task "Todo アプリを作り、pytest テストを追加する"
 python3 -m ryotaos code design --task-file task.md --json
 
+# ローカル LLM の役職別レビューを追加（詳細: docs/local_llm_role_review.md）
+python3 -m ryotaos code design --task "..." --llm --model gemma2:2b --json
+
 # 設計レビューを Coding Agent の計画に含める
 python3 -m ryotaos code plan --task "..." --patch fix.diff --design
 python3 -m ryotaos code plan --task "..." --patch fix.diff --design --json
@@ -153,8 +156,9 @@ python -m pytest tests/test_multi_agent_design_e2e.py
 ## 8. 制限
 
 - 設計意見はキーワードと要件構造に基づく決定論的ルールであり、意味理解は行わない
-- 各役職は独立した LLM ではなく、同一実行のルール集合から生成される
-- 会議の進行・意見の統合は Phase 3（#121）、GUI 表示は Phase 5（#123）で扱う
+- 既定の設計レビューは LLM を使わない。`code design --llm` のローカル LLM 役職レビューは参考情報で、同一モデルを順次実行するため独立検証ではない（`docs/local_llm_role_review.md`）
+- LLM の意見だけで品質ゲートを通過させない。決定論的レビューとテスト結果を独立基準として維持する
+- GUI 表示は別 Phase で扱う
 - 実際のパッチ適用・commit / push / PR 作成は引き続き手動または承認フロー経由のみ
 
 ## 9. テスト
@@ -170,4 +174,4 @@ python -m pytest tests/test_agent_company.py
 - Coding Agent 設計コンテキスト
 - `review_coding_result` / `build_pr_proposal` / `build_plan` との連携
 - CLI `code design` の JSON 出力とエラー
-- LLM・ネットワーク・subprocess の import がないこと
+- 決定論的レビュー本体は LLM・ネットワーク・subprocess の import がないこと（LLM 実行は `agents/llm_role_review.py` へ分離）

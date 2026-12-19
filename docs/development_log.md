@@ -709,3 +709,13 @@
 - 安全: 認証・本番公開を含む要求は `needs_user_approval` とし、`plan.ready=False`・警告表示で実行しない。E2E は一時リポジトリのみを使用し、既存データやワークスペースを変更しない。LLM・外部 API・DB書き込みなし。
 - テスト: ruff 成功、pytest 577 passed（#182 追加後）。
 - PR: 作成予定
+
+
+### #184 ローカル LLM 役職レビュー（JSON Schema・timeout・安全フォールバック）
+
+- 変更: `agents/llm_role_review.py`, `ryotaos/coding_cli.py`, `tests/test_llm_role_review.py`, `docs/local_llm_role_review.md`, `docs/multi_agent_coding.md`, `docs/current_status.md`, `README.md`
+- 内容: 既存の Role Registry と Ollama Provider を再利用し、同一モデルで8役職を順次レビューする `run_llm_role_review` を追加。役職別 JSON Schema を生成してプロンプトへ埋め込み、`validate_opinion` で検証。モデル名・応答モデル名・実行時間・トークン指標を記録し、`code design --llm` で根拠・懸念・代替案を表示する。`--model`、`--max-roles`、`--timeout`、`--max-total-time` を追加。
+- 安全: 有料 API へフォールバックせず、Ollama loopback Provider のみ使用。読み取り専用でファイル・DB・Gitを変更しない。不正 JSON・timeout・スキーマ違反・LLM 無効時は決定論的意見へフォールバックし理由を記録。決定論的承認必須を LLM が覆せず、LLM は承認必要性の追加のみ可能。`quality_gate.llm_used=false` を維持し、LLM の意見だけで品質ゲートを通過させない。
+- モデル方針: M4/24GB では小規模モデル（`gemma2:2b`、`llama3.2:3b`、`qwen2.5-coder:7b`）から検証。既定は設定値で、自動ダウンロードは行わない。
+- テスト: ruff 成功、pytest 587 passed（#184 追加後）。
+- PR: 作成予定

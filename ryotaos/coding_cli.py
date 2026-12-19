@@ -15,6 +15,13 @@ from agents.coding_agent import (
     apply_plan,
     build_plan,
 )
+from agents.llm_role_review import (
+    DEFAULT_MAX_ROLES,
+    DEFAULT_MAX_TOTAL_SEC,
+    DEFAULT_TIMEOUT_SEC,
+    LLMReviewError,
+    run_llm_role_review,
+)
 from agents.local_coding_agent import (
     CodingAgentRunError,
     LocalCodingAgent,
@@ -33,7 +40,7 @@ from core.coding_review import (
     review_coding_result,
 )
 from core.config import Settings
-from core.llm import provider_from_settings
+from core.llm import LLMError, provider_from_settings
 from services.coding_e2e import DEFAULT_TASK as E2E_DEFAULT_TASK
 from services.coding_e2e import DEFAULT_WORKSPACE as E2E_DEFAULT_WORKSPACE
 from services.coding_e2e import (
@@ -72,6 +79,28 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     design_task = design.add_mutually_exclusive_group(required=True)
     design_task.add_argument("--task", help="タスク内容")
     design_task.add_argument("--task-file", help="タスク内容のファイル")
+    design.add_argument(
+        "--llm", action="store_true", help="ローカル Ollama で役職別レビューも実行する"
+    )
+    design.add_argument("--model", help="Ollama モデル（既定: 設定値）")
+    design.add_argument(
+        "--max-roles",
+        type=int,
+        default=DEFAULT_MAX_ROLES,
+        help=f"LLM レビューの最大役職数（既定: {DEFAULT_MAX_ROLES}）",
+    )
+    design.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SEC,
+        help=f"1 役職あたりの LLM タイムアウト秒（既定: {DEFAULT_TIMEOUT_SEC}）",
+    )
+    design.add_argument(
+        "--max-total-time",
+        type=float,
+        default=DEFAULT_MAX_TOTAL_SEC,
+        help=f"LLM レビュー全体の時間上限秒（既定: {DEFAULT_MAX_TOTAL_SEC}）",
+    )
     design.add_argument("--json", action="store_true", help="JSON で出力する")
 
     apply = code_sub.add_parser("apply", help="ブランチ作成・パッチ適用・テストを実行する")
@@ -176,6 +205,56 @@ def _print_design(design: dict) -> None:
             f"    リスク: {opinion.get('risk')} / 確信度: {opinion.get('confidence')} / "
             f"ユーザー承認: {'必要' if opinion.get('requires_user_approval') else '不要'}"
         )
+
+
+def _print_llm_role_review(review: dict) -> None:
+    quality = review.get("quality_gate") or {}
+    print(
+        f"LLM 役職レビュー: モデル={review.get('model') or '-'} / "
+        f"成功={review.get('llm_success_count', 0)} / "
+        f"フォールバック={review.get('fallback_count', 0)} / "
+        f"実行={review.get('llm_attempt_count', 0)}"
+    )
+    print(
+        f"  総合判定: {review.get('decision_label') or review.get('decision')}"
+        f"（品質ゲート: 決定論的={quality.get('deterministic_decision')}, "
+        f"LLM使用={'はい' if quality.get('llm_used') else 'いいえ'}）"
+    )
+    print(f"  承認要不要: {'必要' if review.get('requires_user_approval') else '不要'}")
+    if review.get("llm_escalated"):
+        print("  LLM による承認エスカレーション: あり")
+    if review.get("summary"):
+        print(f"  サマリ: {review['summary']}")
+    for item in review.get("reviews") or []:
+        status = "成功" if item.get("status") == "ok" else "フォールバック"
+        print(
+            f"\n  [{item.get('role_name')}] {status} ({item.get('source')}) / "
+            f"モデル: {item.get('model') or '-'} / 時間: {item.get('duration_ms', 0)}ms"
+        )
+        opinion = item.get("opinion") or {}
+        print(f"    意見: {opinion.get('opinion')}")
+        print(f"    根拠: {opinion.get('rationale')}")
+        if opinion.get("concerns"):
+            print("    懸念:")
+            for concern in opinion["concerns"]:
+                print(f"      - {concern}")
+        if opinion.get("alternatives"):
+            print("    代替案:")
+            for alternative in opinion["alternatives"]:
+                print(f"      - {alternative}")
+        print(
+            f"    リスク: {opinion.get('risk')} / 確信度: {opinion.get('confidence')} / "
+            f"ユーザー承認: {'必要' if opinion.get('requires_user_approval') else '不要'}"
+        )
+        if item.get("approval_overridden_by_deterministic"):
+            print("    安全ルール: 決定論的判定により承認必須を維持")
+        if item.get("error"):
+            print(
+                f"    フォールバック理由: {item.get('error')} ({item.get('error_type')})"
+            )
+    verification = review.get("verification") or {}
+    if verification.get("note"):
+        print(f"\n  注意: {verification['note']}")
 
 
 def _print_plan(plan: CodingPlan) -> None:
@@ -333,17 +412,39 @@ def _run_requirements(args, settings: Settings) -> int:
 
 
 def _run_design(args, settings: Settings) -> int:
-    del settings
     try:
         task = _read_task(args)
-        design = build_design_review(task).to_dict()
-    except (CodingAgentRunError, DesignError) as exc:
+        deterministic = build_design_review(task).to_dict()
+        if getattr(args, "llm", False):
+            provider = None
+            unavailable_reason = None
+            try:
+                provider = provider_from_settings(settings)
+            except LLMError as exc:
+                unavailable_reason = str(exc)
+            model = getattr(args, "model", None) or settings.ollama_model
+            llm_review = run_llm_role_review(
+                task,
+                provider=provider,
+                model=model,
+                max_roles=getattr(args, "max_roles", DEFAULT_MAX_ROLES),
+                timeout_sec=getattr(args, "timeout", DEFAULT_TIMEOUT_SEC),
+                max_total_sec=getattr(args, "max_total_time", DEFAULT_MAX_TOTAL_SEC),
+                unavailable_reason=unavailable_reason,
+            ).to_dict()
+        else:
+            llm_review = None
+    except (CodingAgentRunError, DesignError, LLMReviewError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(design, ensure_ascii=False))
+        payload = llm_review if llm_review is not None else deterministic
+        print(json.dumps(payload, ensure_ascii=False))
     else:
-        _print_design(design)
+        _print_design(deterministic)
+        if llm_review is not None:
+            print()
+            _print_llm_role_review(llm_review)
     return 0
 
 
