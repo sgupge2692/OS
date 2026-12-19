@@ -53,6 +53,8 @@ class CodingAgentResult:
     tokens_in: int = 0
     tokens_out: int = 0
     inference_ms: int = 0
+    failure_category: str | None = None
+    failure_learning_applied: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -72,6 +74,8 @@ class CodingAgentResult:
             "tokens_in": self.tokens_in,
             "tokens_out": self.tokens_out,
             "inference_ms": self.inference_ms,
+            "failure_category": self.failure_category,
+            "failure_learning_applied": self.failure_learning_applied,
         }
 
 
@@ -224,6 +228,7 @@ class LocalCodingAgent:
         max_fixes: int = MAX_FIX_ATTEMPTS,
         timeout_sec: float | None = None,
         python_executable: str | Path | None = None,
+        failure_learning_file: Path | None = None,
     ) -> None:
         if max_steps < 1:
             raise CodingAgentRunError("max_steps は 1 以上です")
@@ -241,6 +246,7 @@ class LocalCodingAgent:
         self.python_executable = (
             str(Path(python_executable).expanduser()) if python_executable else None
         )
+        self.failure_learning_file = failure_learning_file
         self.trace_id = hashlib.sha256(
             f"{self.workspace}:{time.time()}".encode()
         ).hexdigest()[:12]
@@ -272,6 +278,22 @@ class LocalCodingAgent:
             },
             {"role": "user", "content": task.strip()},
         ]
+        if self.failure_learning_file is not None:
+            try:
+                from services.failure_learning import build_failure_guidance
+
+                guidance = build_failure_guidance(self.failure_learning_file, task=task)
+            except Exception:
+                guidance = {"applied": False}
+            if guidance.get("applied") and guidance.get("prompt"):
+                result.failure_learning_applied = True
+                messages.insert(
+                    1,
+                    {
+                        "role": "system",
+                        "content": str(guidance["prompt"]),
+                    },
+                )
         seen: set[str] = set()
         state_version = 0
         tests_run = False
@@ -430,7 +452,7 @@ class LocalCodingAgent:
                         if fixes >= self.max_fixes:
                             result.errors.append("テスト失敗の修正回数が上限に達しました")
                             result.status = "incomplete"
-                            self._finish(result, summary, started)
+                            self._finish(result, summary, started, task=task)
                             return result
                         messages.append(
                             {
@@ -451,7 +473,7 @@ class LocalCodingAgent:
             result.status = "incomplete"
             if not result.errors:
                 result.errors.append("最大ステップ数に達しました")
-        self._finish(result, summary, started)
+        self._finish(result, summary, started, task=task)
         return result
 
     def _safe_arguments(self, arguments: dict) -> dict:
@@ -484,9 +506,30 @@ class LocalCodingAgent:
             )
         return outcome, output
 
-    def _finish(self, result: CodingAgentResult, summary: str, started: float) -> None:
+    def _finish(
+        self,
+        result: CodingAgentResult,
+        summary: str,
+        started: float,
+        *,
+        task: str = "",
+    ) -> None:
         result.summary = result.summary or summary or "完了していません"
         result.duration_ms = int((time.perf_counter() - started) * 1000)
+        if self.failure_learning_file is not None:
+            try:
+                from services.failure_learning import record_failure
+
+                record = record_failure(
+                    self.failure_learning_file,
+                    task=task,
+                    model=self.model,
+                    result=result.to_dict(),
+                )
+                if record is not None:
+                    result.failure_category = str(record["category"])
+            except Exception:
+                result.failure_category = None
         self._write_log(result)
 
     def _write_log(self, result: CodingAgentResult) -> None:
@@ -510,6 +553,8 @@ class LocalCodingAgent:
             "tokens_in": result.tokens_in,
             "tokens_out": result.tokens_out,
             "inference_ms": result.inference_ms,
+            "failure_category": result.failure_category,
+            "failure_learning_applied": result.failure_learning_applied,
             "tool_calls": [
                 {
                     "tool": call.get("tool"),

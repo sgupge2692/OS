@@ -215,6 +215,7 @@ def _run_agent(
         max_fixes=max_fixes,
         timeout_sec=timeout_sec,
         python_executable=sys.executable,
+        failure_learning_file=settings.data_root / "logs" / "failure_learning.jsonl",
     )
     return agent.run(task).to_dict()
 
