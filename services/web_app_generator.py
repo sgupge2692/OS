@@ -1,7 +1,7 @@
 """テンプレートベースの Web App Generator。
 
-自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリを生成する。
-MVP はテンプレートのみで、生成物は呼び出し側が指定したワークスペースに閉じる。
+自然言語の仕様から、ローカルで起動できるフルスタック TODO / 筋トレ管理アプリを生成する。
+生成物は呼び出し側が指定したワークスペースに閉じる。
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TODO_KEYWORDS = ("todo", "to-do", "タスク", "やること", "todoアプリ", "todolist")
+FITNESS_KEYWORDS = ("筋トレ", "fitness", "workout", "トレーニング", "筋力")
 
 
 class WebAppError(Exception):
@@ -221,7 +222,7 @@ class TodoUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     completed: bool | None = None
 """,
-    "backend/app/main.py": """from __future__ import annotations
+    "backend/app/main.py": '''from __future__ import annotations
 
 import os
 from contextlib import asynccontextmanager
@@ -336,7 +337,7 @@ def delete_todo(todo_id: int) -> None:
         if row is None:
             raise HTTPException(status_code=404, detail="todo not found")
         connection.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
-""",
+''',
     "backend/tests/test_api.py": """from __future__ import annotations
 
 import os
@@ -849,17 +850,1062 @@ button:disabled {
 }
 
 
-def _detect_kind(spec: str) -> str:
-    lowered = spec.lower()
-    if any(keyword in lowered for keyword in TODO_KEYWORDS):
-        return "todo"
-    raise WebAppError(
-        "MVP で生成できるのは TODO アプリのみです。仕様に TODO / タスク を含めてください"
+FITNESS_TEMPLATES: dict[str, str] = {
+    ".gitignore": """node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+backend/data/
+.env
+""",
+    "README.md": """# __TITLE__
+
+__DESCRIPTION__
+
+## 構成
+
+- `backend/`: FastAPI + SQLite（stdlib sqlite3）
+- `frontend/`: React + Vite + TypeScript
+- `compose.yaml`: backend / frontend のローカル起動（127.0.0.1 のみ公開）
+
+## 起動（Docker Compose）
+
+```bash
+docker compose up --build
+```
+
+- 画面: http://localhost:5173
+- API: http://localhost:8000/api/health
+- ヘルスチェック: http://localhost:8000/healthz
+- API ドキュメント: http://localhost:8000/docs
+
+## 起動（ローカル）
+
+### backend
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+### frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+画面は http://localhost:5173。Vite が `/api` を `http://127.0.0.1:8000` に転送する。
+
+## テスト
+
+```bash
+cd backend
+.venv/bin/python -m pytest
+
+cd ../frontend
+npm test
+npm run build
+```
+
+## API
+
+| Method | Path | 内容 |
+|---|---|---|
+| GET | `/api/health` | ヘルスチェック |
+| GET | `/healthz` | ヘルスチェック（死活監視用） |
+| GET | `/api/workouts` | 筋トレ記録一覧 |
+| POST | `/api/workouts` | 筋トレ記録の追加 |
+| PATCH | `/api/workouts/{id}` | 筋トレ記録の更新 |
+| DELETE | `/api/workouts/{id}` | 筋トレ記録の削除 |
+
+## データ
+
+SQLite は `backend/data/fitness.db`（Compose では `/data/fitness.db`）。
+`FITNESS_DB_PATH` で変更できる。
+
+## 注意
+
+- 秘密情報は含まない。`.env` は生成しない。
+- 本番向けの認証・権限・マイグレーションは未実装。
+- 生成物は RyotaOS 本体とは独立しており、commit / push は行わない。
+""",
+    "compose.yaml": """services:
+  backend:
+    build: ./backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      FITNESS_DB_PATH: /data/fitness.db
+    volumes:
+      - ./backend/data:/data
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:5173:5173"
+    environment:
+      VITE_API_PROXY_TARGET: http://backend:8000
+    depends_on:
+      - backend
+""",
+    "backend/.dockerignore": """.venv/
+__pycache__/
+data/
+tests/
+""",
+    "frontend/.dockerignore": """node_modules/
+dist/
+""",
+    "backend/requirements.txt": """fastapi>=0.115,<1
+uvicorn[standard]>=0.32,<1
+""",
+    "backend/requirements-dev.txt": """-r requirements.txt
+pytest>=8,<9
+httpx>=0.28,<1
+""",
+    "backend/Dockerfile": """FROM python:3.13-slim
+
+WORKDIR /app
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app ./app
+RUN mkdir -p /data
+ENV FITNESS_DB_PATH=/data/fitness.db
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+""",
+    "backend/app/__init__.py": '"""__TITLE__ backend."""\n',
+    "backend/app/db.py": '''from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / "data" / "fitness.db"
+
+
+def database_path() -> Path:
+    return Path(os.environ.get("FITNESS_DB_PATH", str(DEFAULT_DB_PATH)))
+
+
+def connect() -> sqlite3.Connection:
+    path = database_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def init_db() -> None:
+    with connect() as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS workouts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                exercise TEXT NOT NULL,
+                weight_kg REAL NOT NULL DEFAULT 0,
+                sets INTEGER NOT NULL,
+                reps INTEGER NOT NULL,
+                performed_on TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+''',
+    "backend/app/schemas.py": """from __future__ import annotations
+
+from datetime import date
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class Workout(BaseModel):
+    id: int
+    exercise: str
+    weight_kg: float
+    sets: int
+    reps: int
+    performed_on: str
+    notes: str
+    created_at: str
+    updated_at: str
+
+
+class WorkoutCreate(BaseModel):
+    exercise: str = Field(min_length=1, max_length=100)
+    weight_kg: float = Field(default=0, ge=0, le=1000)
+    sets: int = Field(ge=1, le=100)
+    reps: int = Field(ge=1, le=1000)
+    performed_on: str = Field(default="", max_length=10)
+    notes: str = Field(default="", max_length=2000)
+
+    @field_validator("performed_on")
+    @classmethod
+    def normalize_date(cls, value: str) -> str:
+        raw = value.strip()
+        if not raw:
+            return date.today().isoformat()
+        try:
+            return date.fromisoformat(raw).isoformat()
+        except ValueError as exc:
+            raise ValueError("performed_on must be YYYY-MM-DD") from exc
+
+
+class WorkoutUpdate(BaseModel):
+    exercise: str | None = Field(default=None, min_length=1, max_length=100)
+    weight_kg: float | None = Field(default=None, ge=0, le=1000)
+    sets: int | None = Field(default=None, ge=1, le=100)
+    reps: int | None = Field(default=None, ge=1, le=1000)
+    performed_on: str | None = Field(default=None, max_length=10)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("performed_on")
+    @classmethod
+    def normalize_date(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        raw = value.strip()
+        if not raw:
+            raise ValueError("performed_on must be YYYY-MM-DD")
+        try:
+            return date.fromisoformat(raw).isoformat()
+        except ValueError as exc:
+            raise ValueError("performed_on must be YYYY-MM-DD") from exc
+""",
+    "backend/app/main.py": '''from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+
+from .db import connect, init_db
+from .schemas import Workout, WorkoutCreate, WorkoutUpdate
+
+
+def _cors_origins() -> list[str]:
+    raw = os.environ.get(
+        "FITNESS_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    )
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="__TITLE__ API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type"],
+)
+
+
+def _row_to_workout(row) -> Workout:
+    return Workout(
+        id=int(row["id"]),
+        exercise=str(row["exercise"]),
+        weight_kg=float(row["weight_kg"]),
+        sets=int(row["sets"]),
+        reps=int(row["reps"]),
+        performed_on=str(row["performed_on"]),
+        notes=str(row["notes"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
     )
 
 
-def _safe_title(title: str | None, spec: str) -> str:
-    raw = ("TODO App" if title is None else title).strip()
+def _fetch(connection, workout_id: int):
+    return connection.execute(
+        "SELECT * FROM workouts WHERE id = ?", (workout_id,)
+    ).fetchone()
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"status": "ok", "app": "__SLUG__"}
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"status": "ok"}
+
+
+@app.get("/api/workouts", response_model=list[Workout])
+def list_workouts() -> list[Workout]:
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT * FROM workouts ORDER BY performed_on DESC, id DESC"
+        ).fetchall()
+    return [_row_to_workout(row) for row in rows]
+
+
+@app.post("/api/workouts", response_model=Workout, status_code=status.HTTP_201_CREATED)
+def create_workout(payload: WorkoutCreate) -> Workout:
+    exercise = payload.exercise.strip()
+    if not exercise:
+        raise HTTPException(status_code=400, detail="exercise is required")
+    notes = payload.notes.strip()
+    with connect() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO workouts (exercise, weight_kg, sets, reps, performed_on, notes)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                exercise,
+                payload.weight_kg,
+                payload.sets,
+                payload.reps,
+                payload.performed_on,
+                notes,
+            ),
+        )
+        row = _fetch(connection, int(cursor.lastrowid))
+    return _row_to_workout(row)
+
+
+@app.patch("/api/workouts/{workout_id}", response_model=Workout)
+def update_workout(workout_id: int, payload: WorkoutUpdate) -> Workout:
+    updates: list[str] = []
+    params: list[object] = []
+    if payload.exercise is not None:
+        exercise = payload.exercise.strip()
+        if not exercise:
+            raise HTTPException(status_code=400, detail="exercise is required")
+        updates.append("exercise = ?")
+        params.append(exercise)
+    if payload.weight_kg is not None:
+        updates.append("weight_kg = ?")
+        params.append(payload.weight_kg)
+    if payload.sets is not None:
+        updates.append("sets = ?")
+        params.append(payload.sets)
+    if payload.reps is not None:
+        updates.append("reps = ?")
+        params.append(payload.reps)
+    if payload.performed_on is not None:
+        updates.append("performed_on = ?")
+        params.append(payload.performed_on)
+    if payload.notes is not None:
+        updates.append("notes = ?")
+        params.append(payload.notes.strip())
+    if not updates:
+        raise HTTPException(status_code=400, detail="no fields to update")
+    updates.append("updated_at = datetime('now')")
+    params.append(workout_id)
+    with connect() as connection:
+        existing = _fetch(connection, workout_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="workout not found")
+        connection.execute(
+            f"UPDATE workouts SET {', '.join(updates)} WHERE id = ?", params
+        )
+        row = _fetch(connection, workout_id)
+    return _row_to_workout(row)
+
+
+@app.delete("/api/workouts/{workout_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_workout(workout_id: int) -> None:
+    with connect() as connection:
+        row = _fetch(connection, workout_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="workout not found")
+        connection.execute("DELETE FROM workouts WHERE id = ?", (workout_id,))
+''',
+    "backend/tests/test_api.py": """from __future__ import annotations
+
+import os
+import tempfile
+
+os.environ["FITNESS_DB_PATH"] = str(
+    tempfile.mkdtemp(prefix="fitness-test-") + "/fitness.db"
+)
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+
+def test_healthz():
+    with TestClient(app) as client:
+        response = client.get("/healthz")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+
+
+def test_crud_flow():
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/workouts",
+            json={
+                "exercise": "スクワット",
+                "weight_kg": 60.0,
+                "sets": 3,
+                "reps": 10,
+                "performed_on": "2026-01-02",
+                "notes": "フォーム確認",
+            },
+        )
+        assert created.status_code == 201
+        workout = created.json()
+        assert workout["exercise"] == "スクワット"
+        assert workout["weight_kg"] == 60.0
+        assert workout["sets"] == 3
+        assert workout["reps"] == 10
+
+        listed = client.get("/api/workouts")
+        assert listed.status_code == 200
+        assert [item["id"] for item in listed.json()] == [workout["id"]]
+
+        updated = client.patch(
+            f"/api/workouts/{workout['id']}",
+            json={"weight_kg": 65.0, "reps": 8, "notes": "重量アップ"},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["weight_kg"] == 65.0
+        assert updated.json()["reps"] == 8
+        assert updated.json()["notes"] == "重量アップ"
+
+        deleted = client.delete(f"/api/workouts/{workout['id']}")
+        assert deleted.status_code == 204
+        assert client.get("/api/workouts").json() == []
+
+
+def test_validation_and_not_found():
+    with TestClient(app) as client:
+        assert client.post("/api/workouts", json={"exercise": "ベンチプレス"}).status_code == 422
+        assert (
+            client.post(
+                "/api/workouts",
+                json={"exercise": "   ", "sets": 3, "reps": 10},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/workouts",
+                json={"exercise": "デッドリフト", "sets": 0, "reps": 5},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/workouts",
+                json={
+                    "exercise": "デッドリフト",
+                    "sets": 3,
+                    "reps": 5,
+                    "performed_on": "2026/01/02",
+                },
+            ).status_code
+            == 422
+        )
+        assert client.patch("/api/workouts/9999", json={"reps": 5}).status_code == 404
+        assert client.delete("/api/workouts/9999").status_code == 404
+""",
+    "frontend/package.json": """{
+  "name": "__SLUG__-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "~5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}
+""",
+    "frontend/Dockerfile": """FROM node:22-alpine
+
+WORKDIR /app
+COPY package.json ./
+RUN npm install
+COPY . .
+EXPOSE 5173
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+""",
+    "frontend/tsconfig.json": """{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"]
+}
+""",
+    "frontend/vite.config.ts": """import { defineConfig, loadEnv } from "vite";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, ".", "");
+  return {
+    plugins: [react()],
+    server: {
+      port: 5173,
+      proxy: {
+        "/api": {
+          target: env.VITE_API_PROXY_TARGET || "http://127.0.0.1:8000",
+          changeOrigin: true,
+        },
+      },
+    },
+  };
+});
+""",
+    "frontend/index.html": """<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>__TITLE__</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+""",
+    "frontend/src/main.tsx": """import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+import "./styles.css";
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);
+""",
+    "frontend/src/types.ts": """export type Workout = {
+  id: number;
+  exercise: string;
+  weight_kg: number;
+  sets: number;
+  reps: number;
+  performed_on: string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WorkoutInput = {
+  exercise: string;
+  weight_kg: number;
+  sets: number;
+  reps: number;
+  performed_on: string;
+  notes: string;
+};
+""",
+    "frontend/src/volume.ts": """import type { Workout } from "./types";
+
+export function totalVolume(workouts: Workout[]): number {
+  return workouts.reduce(
+    (total, workout) => total + workout.weight_kg * workout.sets * workout.reps,
+    0
+  );
+}
+""",
+    "frontend/src/volume.test.ts": """import { describe, expect, it } from "vitest";
+import type { Workout } from "./types";
+import { totalVolume } from "./volume";
+
+function workout(id: number, weight: number, sets: number, reps: number): Workout {
+  return {
+    id,
+    exercise: `種目 ${id}`,
+    weight_kg: weight,
+    sets,
+    reps,
+    performed_on: "2026-01-01",
+    notes: "",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+}
+
+describe("totalVolume", () => {
+  it("returns zero for an empty list", () => {
+    expect(totalVolume([])).toBe(0);
+  });
+
+  it("sums weight times sets times reps", () => {
+    expect(totalVolume([workout(1, 60, 3, 10), workout(2, 40, 5, 5)])).toBe(2800);
+  });
+});
+""",
+    "frontend/src/api.ts": """import type { Workout, WorkoutInput } from "./types";
+
+const BASE = "/api";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${BASE}${path}`, {
+    headers: { "Content-Type": "application/json" },
+    ...init,
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `HTTP ${response.status}`);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+export function fetchWorkouts(): Promise<Workout[]> {
+  return request<Workout[]>("/workouts");
+}
+
+export function addWorkout(input: WorkoutInput): Promise<Workout> {
+  return request<Workout>("/workouts", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateWorkout(
+  id: number,
+  patch: Partial<WorkoutInput>
+): Promise<Workout> {
+  return request<Workout>(`/workouts/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteWorkout(id: number): Promise<void> {
+  return request<void>(`/workouts/${id}`, { method: "DELETE" });
+}
+""",
+    "frontend/src/App.tsx": """import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { addWorkout, deleteWorkout, fetchWorkouts, updateWorkout } from "./api";
+import type { Workout, WorkoutInput } from "./types";
+import { totalVolume } from "./volume";
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export default function App() {
+  const [workouts, setWorkouts] = useState<Workout[]>([]);
+  const [exercise, setExercise] = useState("");
+  const [weightKg, setWeightKg] = useState("0");
+  const [sets, setSets] = useState("3");
+  const [reps, setReps] = useState("10");
+  const [performedOn, setPerformedOn] = useState(today());
+  const [notes, setNotes] = useState("");
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    try {
+      setWorkouts(await fetchWorkouts());
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "読み込みに失敗しました");
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const volume = useMemo(() => totalVolume(workouts), [workouts]);
+
+  function resetForm() {
+    setExercise("");
+    setWeightKg("0");
+    setSets("3");
+    setReps("10");
+    setPerformedOn(today());
+    setNotes("");
+    setEditingId(null);
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const name = exercise.trim();
+    if (!name || busy) return;
+    const input: WorkoutInput = {
+      exercise: name,
+      weight_kg: Number(weightKg) || 0,
+      sets: Number(sets) || 0,
+      reps: Number(reps) || 0,
+      performed_on: performedOn,
+      notes: notes.trim(),
+    };
+    setBusy(true);
+    try {
+      if (editingId === null) {
+        const created = await addWorkout(input);
+        setWorkouts((current) => [created, ...current]);
+      } else {
+        const updated = await updateWorkout(editingId, input);
+        setWorkouts((current) =>
+          current.map((item) => (item.id === updated.id ? updated : item))
+        );
+      }
+      resetForm();
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "保存に失敗しました");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEdit(workout: Workout) {
+    setEditingId(workout.id);
+    setExercise(workout.exercise);
+    setWeightKg(String(workout.weight_kg));
+    setSets(String(workout.sets));
+    setReps(String(workout.reps));
+    setPerformedOn(workout.performed_on);
+    setNotes(workout.notes);
+  }
+
+  async function remove(workout: Workout) {
+    try {
+      await deleteWorkout(workout.id);
+      setWorkouts((current) => current.filter((item) => item.id !== workout.id));
+      if (editingId === workout.id) resetForm();
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "削除に失敗しました");
+    }
+  }
+
+  return (
+    <main className="app">
+      <header>
+        <h1>__TITLE__</h1>
+        <p className="subtitle">
+          記録 {workouts.length} 件 / 総ボリューム {Math.round(volume).toLocaleString()} kg
+        </p>
+      </header>
+
+      <form className="workout-form" onSubmit={submit}>
+        <div className="row">
+          <label>
+            種目
+            <input
+              value={exercise}
+              onChange={(event) => setExercise(event.target.value)}
+              placeholder="スクワット"
+              maxLength={100}
+              required
+            />
+          </label>
+          <label>
+            日付
+            <input
+              type="date"
+              value={performedOn}
+              onChange={(event) => setPerformedOn(event.target.value)}
+              required
+            />
+          </label>
+        </div>
+        <div className="row">
+          <label>
+            重量 (kg)
+            <input
+              type="number"
+              min="0"
+              max="1000"
+              step="0.5"
+              value={weightKg}
+              onChange={(event) => setWeightKg(event.target.value)}
+              required
+            />
+          </label>
+          <label>
+            セット
+            <input
+              type="number"
+              min="1"
+              max="100"
+              value={sets}
+              onChange={(event) => setSets(event.target.value)}
+              required
+            />
+          </label>
+          <label>
+            回数
+            <input
+              type="number"
+              min="1"
+              max="1000"
+              value={reps}
+              onChange={(event) => setReps(event.target.value)}
+              required
+            />
+          </label>
+        </div>
+        <label>
+          メモ
+          <input
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            maxLength={2000}
+            placeholder="フォーム・調子など"
+          />
+        </label>
+        <div className="actions">
+          <button type="submit" disabled={busy || !exercise.trim()}>
+            {editingId === null ? "追加" : "更新"}
+          </button>
+          {editingId !== null ? (
+            <button type="button" className="secondary" onClick={resetForm}>
+              キャンセル
+            </button>
+          ) : null}
+        </div>
+      </form>
+
+      {error ? <p className="error" role="alert">{error}</p> : null}
+
+      <ul className="workout-list">
+        {workouts.map((workout) => (
+          <li key={workout.id}>
+            <div>
+              <strong>{workout.exercise}</strong>
+              <p className="meta">
+                {workout.performed_on} / {workout.weight_kg}kg × {workout.sets}セット × {workout.reps}回
+              </p>
+              {workout.notes ? <p className="notes">{workout.notes}</p> : null}
+            </div>
+            <div className="item-actions">
+              <button type="button" className="secondary" onClick={() => startEdit(workout)}>
+                編集
+              </button>
+              <button
+                type="button"
+                className="delete"
+                onClick={() => void remove(workout)}
+                aria-label={`${workout.exercise} を削除`}
+              >
+                削除
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {workouts.length === 0 ? <p className="empty">筋トレ記録はありません。</p> : null}
+    </main>
+  );
+}
+""",
+    "frontend/src/styles.css": """:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: start center;
+  padding: 48px 16px;
+  background: radial-gradient(circle at top, #1e293b, #0f172a 60%);
+}
+
+.app {
+  width: min(720px, 100%);
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid #334155;
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 1.8rem;
+}
+
+.subtitle {
+  margin: 0 0 20px;
+  color: #94a3b8;
+}
+
+.workout-form {
+  display: grid;
+  gap: 12px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+}
+
+label {
+  display: grid;
+  gap: 6px;
+  color: #cbd5e1;
+  font-size: 0.9rem;
+}
+
+input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #475569;
+  background: #020617;
+  color: inherit;
+  font-size: 1rem;
+}
+
+button {
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: #38bdf8;
+  color: #082f49;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.secondary {
+  background: #1e293b;
+  color: #cbd5e1;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.workout-list {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.workout-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #111c33;
+  border: 1px solid #263449;
+}
+
+.meta,
+.notes {
+  margin: 4px 0 0;
+  color: #94a3b8;
+  font-size: 0.9rem;
+}
+
+.item-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.delete {
+  background: transparent;
+  color: #f87171;
+  padding: 6px 8px;
+}
+
+.error {
+  margin: 14px 0 0;
+  color: #fca5a5;
+  background: rgba(127, 29, 29, 0.35);
+  border: 1px solid #7f1d1d;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+
+.empty {
+  color: #94a3b8;
+  text-align: center;
+  padding: 18px 0 4px;
+}
+""",
+}
+
+
+def _detect_kind(spec: str) -> str:
+    lowered = spec.lower()
+    if any(keyword in lowered for keyword in FITNESS_KEYWORDS):
+        return "fitness"
+    if any(keyword in lowered for keyword in TODO_KEYWORDS):
+        return "todo"
+    raise WebAppError(
+        "生成できるのは TODO アプリまたは筋トレ管理アプリのみです。"
+        "仕様に TODO / タスク または 筋トレ / fitness / workout を含めてください"
+    )
+
+
+def detect_web_app_kind(spec: str) -> str:
+    if not spec.strip():
+        raise WebAppError("spec が空です")
+    return _detect_kind(spec)
+
+
+def _safe_title(title: str | None, spec: str, kind: str = "todo") -> str:
+    default = "筋トレ管理" if kind == "fitness" else "TODO App"
+    raw = (default if title is None else title).strip()
     raw = re.sub(r"[\x00-\x1f\x7f]", " ", raw)
     raw = re.sub(r'["\'\\<>{}`]', "", raw)
     raw = re.sub(r"\s+", " ", raw).strip()[:80]
@@ -885,8 +1931,9 @@ def generate_web_app(
         raise WebAppError(
             f"ワークスペースに既存ファイルがあります: {workspace}（--force で上書き）"
         )
-    app_title = _safe_title(title, spec)
-    slug = re.sub(r"[^a-z0-9]+", "-", workspace.name.lower()).strip("-") or "todo-app"
+    app_title = _safe_title(title, spec, kind)
+    fallback_slug = "fitness-app" if kind == "fitness" else "todo-app"
+    slug = re.sub(r"[^a-z0-9]+", "-", workspace.name.lower()).strip("-") or fallback_slug
     description = spec.strip()
     replacements = {
         "__TITLE__": app_title,
@@ -894,8 +1941,9 @@ def generate_web_app(
         "__DESCRIPTION__": description,
     }
     pattern = re.compile("|".join(re.escape(key) for key in replacements))
+    templates = FITNESS_TEMPLATES if kind == "fitness" else TEMPLATES
     files: list[str] = []
-    for relative, template in sorted(TEMPLATES.items()):
+    for relative, template in sorted(templates.items()):
         content = pattern.sub(lambda match: replacements[match.group(0)], template)
         target = workspace / relative
         target.parent.mkdir(parents=True, exist_ok=True)

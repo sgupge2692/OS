@@ -415,6 +415,7 @@ python3 -m ryotaos code design --task "FizzBuzz の CLI と pytest テストを�
 python3 -m ryotaos code pr-plan --workspace demo --review --design
 python3 -m ryotaos code evaluate --task "hello.py を作る" --model gemma2:2b --model qwen2.5-coder:14b
 python3 -m ryotaos code e2e --task "TODO管理Webアプリを作って" --workspace coding-e2e-todo
+python3 -m ryotaos code e2e --task "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って" --workspace fitness-e2e-live
 ```
 - Tool: `list_skills` / `read_file` / `write_file` / `edit_file` / `list_files` / `run_tests` / `inspect_project` / `git_status` / `git_diff`
 - ワークスペース外・秘密情報・任意シェルコマンドは拒否する
@@ -425,21 +426,21 @@ python3 -m ryotaos code e2e --task "TODO管理Webアプリを作って" --worksp
 - `code design --llm` でローカル Ollama の同一モデルを役職ごとに順次実行し、JSON Schema 検証・timeout・最大実行数・決定論的フォールバックを適用する。LLM の意見だけでは品質ゲートを通過させない（根拠・モデル名・実行時間を表示）
 - PR 提案は `code pr-plan` で生成するが、実行は常に未実行・ユーザー承認必須
 - 複数モデルの比較は `code evaluate`（別ワークスペース、ローカル Ollama のみ）
-- 自然言語から TODO Web アプリの生成・テスト・修正・ローカル起動まで検証する `code e2e`
+- 自然言語から TODO / 筋トレ管理 Web アプリの生成・テスト・修正・ローカル起動・Docker Compose・Multi-Agent レビュー保存まで検証する `code e2e`
 - 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
 
 ### Web App Generator (CLI)
-自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。
+自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。
 ```bash
 python3 -m ryotaos code webapp \
   --spec "TODO管理アプリ。タスクを追加・完了・削除できる。" \
   --workspace todo-app \
   --title "My TODO"
 ```
-- MVP で生成できるのは TODO アプリのみ。非対応の仕様はエラー終了する
+- 生成できるのは TODO アプリと筋トレ管理アプリ。非対応の仕様はエラー終了する
 - 既存ファイルがある場合は `--force` なしで拒否する。秘密情報・`.env` は生成しない
 - 生成物は `data/workspace` に閉じ、commit / push は行わない。起動は README の手順で手動実行する
-- E2E 検証: `python scripts/webapp_e2e.py --workspace webapp-e2e-script`
+- E2E 検証: `python scripts/webapp_e2e.py --workspace webapp-e2e-script`（TODO）、`code e2e`（TODO / 筋トレ管理）
 - 詳細: `docs/web_app_generator.md` / `docs/web_app_generator_e2e.md`
 
 ### Multi-Agent Review (CLI)

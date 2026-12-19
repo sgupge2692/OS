@@ -44,10 +44,16 @@ from core.llm import LLMError, provider_from_settings
 from services.coding_e2e import DEFAULT_TASK as E2E_DEFAULT_TASK
 from services.coding_e2e import DEFAULT_WORKSPACE as E2E_DEFAULT_WORKSPACE
 from services.coding_e2e import (
+    FITNESS_DEFAULT_WORKSPACE,
     CodingE2EError,
+    run_fitness_webapp_e2e,
     run_todo_webapp_e2e,
 )
-from services.web_app_generator import WebAppError, generate_web_app
+from services.web_app_generator import (
+    WebAppError,
+    detect_web_app_kind,
+    generate_web_app,
+)
 
 
 def _add_plan_options(parser: argparse.ArgumentParser) -> None:
@@ -159,7 +165,9 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     evaluate.add_argument("--timeout", type=float, default=180.0, help="LLM 応答のタイムアウト秒")
     evaluate.add_argument("--json", action="store_true", help="JSON で出力する")
 
-    e2e = code_sub.add_parser("e2e", help="自然言語から TODO Web アプリ生成・テスト・起動まで検証する")
+    e2e = code_sub.add_parser(
+        "e2e", help="自然言語から Web アプリ生成・テスト・起動まで検証する"
+    )
     e2e_task = e2e.add_mutually_exclusive_group()
     e2e_task.add_argument("--task", help=f"タスク内容（既定: {E2E_DEFAULT_TASK}）")
     e2e_task.add_argument("--task-file", help="タスク内容のファイル")
@@ -169,10 +177,15 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     e2e.add_argument("--skip-frontend", action="store_true", help="frontend テストを省略する")
     e2e.add_argument("--skip-agent", action="store_true", help="Local Coding Agent を省略する")
     e2e.add_argument("--skip-local", action="store_true", help="ローカル起動 smoke test を省略する")
+    e2e.add_argument(
+        "--skip-docker", action="store_true", help="Docker Compose 検証を省略する"
+    )
     e2e.add_argument("--timeout", type=float, default=120.0, help="LLM 応答のタイムアウト秒")
     e2e.add_argument("--json", action="store_true", help="JSON で出力する")
 
-    webapp = code_sub.add_parser("webapp", help="自然言語の仕様から TODO Web アプリを生成する")
+    webapp = code_sub.add_parser(
+        "webapp", help="自然言語の仕様から TODO / 筋トレ管理 Web アプリを生成する"
+    )
     webapp.add_argument("--spec", required=True, help="自然言語の仕様")
     webapp.add_argument("--workspace", help="data/workspace 配下のワークスペース名")
     webapp.add_argument("--title", help="画面に表示するタイトル")
@@ -555,17 +568,35 @@ def _run_code_e2e(args, settings: Settings) -> int:
             task = _read_task(args)
         else:
             task = E2E_DEFAULT_TASK
-        report = run_todo_webapp_e2e(
-            settings,
-            task=task,
-            workspace_name=args.workspace,
-            model=args.model,
-            install=not args.skip_install,
-            run_frontend=not args.skip_frontend,
-            run_agent=not args.skip_agent,
-            run_local=not args.skip_local,
-            timeout_sec=args.timeout,
-        )
+        kind = detect_web_app_kind(task)
+        workspace_name = args.workspace
+        if kind == "fitness":
+            if workspace_name == E2E_DEFAULT_WORKSPACE:
+                workspace_name = FITNESS_DEFAULT_WORKSPACE
+            report = run_fitness_webapp_e2e(
+                settings,
+                task=task,
+                workspace_name=workspace_name,
+                model=args.model,
+                install=not args.skip_install,
+                run_frontend=not args.skip_frontend,
+                run_agent=not args.skip_agent,
+                run_local=not args.skip_local,
+                run_docker=not getattr(args, "skip_docker", False),
+                timeout_sec=args.timeout,
+            )
+        else:
+            report = run_todo_webapp_e2e(
+                settings,
+                task=task,
+                workspace_name=workspace_name,
+                model=args.model,
+                install=not args.skip_install,
+                run_frontend=not args.skip_frontend,
+                run_agent=not args.skip_agent,
+                run_local=not args.skip_local,
+                timeout_sec=args.timeout,
+            )
     except (CodingAgentRunError, CodingE2EError, WebAppError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
@@ -588,6 +619,8 @@ def _run_code_e2e(args, settings: Settings) -> int:
         local = report.get("local")
         if local and local.get("url"):
             print(f"ローカル起動: {local['url']} ({'OK' if local.get('ok') else 'NG'})")
+        if report.get("review_file"):
+            print(f"レビュー保存: {report['review_file']}")
         if report.get("error"):
             print(f"エラー: {report['error']}", file=sys.stderr)
     return 0 if report["status"] == "completed" else 2

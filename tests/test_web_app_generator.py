@@ -244,3 +244,51 @@ def test_cli_rejects_workspace_traversal(tmp_path, capsys):
     assert coding_cli.run_coding(args, settings) == 2
     assert "エラー" in capsys.readouterr().err
     assert not (tmp_path / "escape").exists()
+
+
+def test_generates_fitness_app(tmp_path):
+    from services.web_app_generator import FITNESS_TEMPLATES, detect_web_app_kind
+
+    spec = "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って"
+    assert detect_web_app_kind(spec) == "fitness"
+    workspace = tmp_path / "fitness-app"
+    result = generate_web_app(workspace, spec)
+    assert result.kind == "fitness"
+    assert result.title == "筋トレ管理"
+    assert result.files == sorted(FITNESS_TEMPLATES)
+    assert "backend/app/main.py" in result.files
+    assert "frontend/src/App.tsx" in result.files
+    assert "compose.yaml" in result.files
+    assert (workspace / "backend" / "tests" / "test_api.py").exists()
+    main = (workspace / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+    assert '"/api/workouts"' in main
+    assert "Workout" in main
+    readme = (workspace / "README.md").read_text(encoding="utf-8")
+    assert "筋トレ管理" in readme
+    assert "FITNESS_DB_PATH" in readme
+    compose = (workspace / "compose.yaml").read_text(encoding="utf-8")
+    assert "FITNESS_DB_PATH" in compose
+    assert '"127.0.0.1:8000:8000"' in compose
+    assert '"127.0.0.1:5173:5173"' in compose
+    written = sorted(
+        str(path.relative_to(workspace.resolve()))
+        for path in workspace.rglob("*")
+        if path.is_file()
+    )
+    assert written == sorted(result.files)
+
+
+def test_fitness_templates_have_no_secret_placeholders(tmp_path):
+    workspace = tmp_path / "fitness-app"
+    generate_web_app(
+        workspace,
+        "筋トレ管理Webアプリを作って",
+        title="My Fitness",
+    )
+    for path in workspace.rglob("*"):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            assert "__TITLE__" not in text
+            assert "__SLUG__" not in text
+            assert "__DESCRIPTION__" not in text
+            assert "password" not in text.lower()

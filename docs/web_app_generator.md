@@ -1,11 +1,11 @@
 # Web App Generator（MVP）
 
-最終更新: 2026-12-17
+最終更新: 2026-12-19
 
 ## 1. 目的
 
-自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリを
-決定論的なテンプレートで生成する。
+自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリまたは
+筋トレ管理アプリを決定論的なテンプレートで生成する。
 
 - LLM は使わず、再現性のある生成物を `data/workspace/<name>/` に出力する。
 - RyotaOS 本体のリポジトリは書き換えない。
@@ -19,8 +19,9 @@
 | `services/web_app_generator.py` | 仕様判定・タイトル検証・テンプレート展開 |
 | `ryotaos/coding_cli.py code webapp` | ワークスペース解決と CLI 出力 |
 
-MVP で生成できるのは `TODO` / `タスク` / `やること` などのキーワードを含む
-TODO アプリのみ。それ以外の仕様は `WebAppError` で拒否する。
+生成できるのは、`TODO` / `タスク` / `やること` などを含む TODO アプリと、
+`筋トレ` / `fitness` / `workout` / `トレーニング` などを含む筋トレ管理アプリ。
+それ以外の仕様は `WebAppError` で拒否する。
 
 ## 3. 生成物
 
@@ -51,6 +52,15 @@ TODO アプリのみ。それ以外の仕様は `WebAppError` で拒否する。
 | `frontend/src/styles.css` | スタイル |
 | `.gitignore` | `node_modules/`, `.venv/`, `backend/data/` など |
 
+筋トレ管理アプリ（`kind="fitness"`）は同じ構成で、以下を生成する。
+
+- backend: `FITNESS_DB_PATH`（既定 `backend/data/fitness.db`）の SQLite に
+  `workouts` テーブル（種目・重量・セット数・回数・実施日・メモ）を保存
+- API: `GET /api/health`, `GET /healthz`, `GET/POST /api/workouts`,
+  `PATCH/DELETE /api/workouts/{id}`
+- frontend: 記録の追加・編集・削除、総ボリューム表示、Vitest の `volume.test.ts`
+- `compose.yaml` / Dockerfile: `FITNESS_DB_PATH=/data/fitness.db`、loopback のみ公開
+
 ## 4. CLI
 
 ```bash
@@ -65,7 +75,7 @@ python -m ryotaos code webapp \
 |---|---|
 | `--spec` | 必須。自然言語の仕様 |
 | `--workspace` | `data/workspace` 配下。未指定なら仕様から slug |
-| `--title` | `TODO App`。画面・README・API に反映 |
+| `--title` | TODO は `TODO App`、筋トレ管理は `筋トレ管理`。画面・README・API に反映 |
 | `--force` | 既存ファイルがあっても上書き |
 | `--json` | 結果を JSON で出力 |
 
@@ -83,10 +93,11 @@ python -m ryotaos code webapp \
 
 ## 6. 制限
 
-- 生成できるのは TODO アプリの 1 種類のみ。
+- 生成できるのは TODO アプリと筋トレ管理アプリの 2 種類のみ。
 - 認証・権限・マイグレーション・本番デプロイは未実装。
-- 生成後の実機起動は `scripts/webapp_e2e.py` で検証できる
-  （詳細: `docs/web_app_generator_e2e.md`）。
+- TODO の生成物は `scripts/webapp_e2e.py`、両方の生成物は
+  `code e2e` で検証できる（詳細: `docs/web_app_generator_e2e.md`,
+  `docs/coding_agent_e2e.md`）。
 - GUI からの実行やテンプレート選択は未実装。
 
 ## 7. テスト
@@ -96,6 +107,7 @@ python -m pytest tests/test_web_app_generator.py
 ```
 
 - 生成ファイル・タイトル埋め込み・プレースホルダ残存なし
-- 非 TODO 仕様・空仕様・既存ファイルの拒否と `--force`
+- 非対応仕様・空仕様・既存ファイルの拒否と `--force`
+- 筋トレ管理テンプレートの生成と秘密情報プレースホルダ不在
 - タイトルのサニタイズ
 - CLI 配線とワークスペース内への出力

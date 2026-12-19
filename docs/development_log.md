@@ -728,3 +728,13 @@
 - 安全: 既存の読み取り専用 GUI・loopback 制限・CSP を維持。LLM・外部通信・書き込みなし。`build_design_review` を読み取り専用で呼び出すのみ。未入力時は案内を表示し、エラーにしない。認証・外部公開を含むタスクは「ユーザー承認が必要」と表示し、実行しない。
 - テスト: ruff 成功、pytest 588 passed（#186 追加後）。
 - PR: 作成予定
+
+
+### #188 Multi-Agent Coding E2E（筋トレ管理Webアプリ）
+
+- 変更: `services/web_app_generator.py`, `services/coding_e2e.py`, `ryotaos/coding_cli.py`, `tests/test_web_app_generator.py`, `tests/test_coding_e2e.py`, `docs/web_app_generator.md`, `docs/web_app_generator_e2e.md`, `docs/coding_agent_e2e.md`, `docs/current_status.md`, `README.md`
+- 内容: Web App Generator に筋トレ管理テンプレート（`kind="fitness"`）を追加。React + Vite + TypeScript、FastAPI + SQLite（`/api/workouts` CRUD、`FITNESS_DB_PATH`）、backend/frontend テスト、loopback 限定 Docker Compose を生成する。`code e2e` がタスクから TODO / 筋トレ管理を自動判定し、筋トレ管理では 8 役職の設計レビュー、PM/CTO/Security/Engineer/QA/DevOps/CEO の実行結果、コードレビューを `<workspace>/reviews/multi_agent_workflow.json` に保存する E2E を実行する。`--skip-docker` を追加。
+- 実機: `data/workspace/fitness-e2e-live` で `qwen2.5-coder:14b` / `--skip-docker` により completed。backend pytest 3 passed、frontend Vitest 2 passed、React build 成功、loopback で FastAPI 起動・SQLite CRUD（healthz/create/list/update/delete）成功、Agent completed（2 steps/fixes 0）、設計レビュー `approve_with_comments`（8 役職）、レビュー JSON 保存成功。Docker daemon は実行環境で利用できず skipped、`docker compose config -q` は成功。
+- 安全: 専用の新規ワークスペースのみを使用し、既存 TODO テンプレート・既存ワークスペース・既存データを変更しない。外部公開・commit/push/PR/merge なし。秘密情報・`.env` は生成しない。
+- テスト: ruff 成功、pytest 593 passed（#188 追加後）。
+- PR: 作成予定
