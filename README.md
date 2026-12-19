@@ -415,6 +415,8 @@ python3 -m ryotaos code design --task "FizzBuzz の CLI と pytest テストを�
 python3 -m ryotaos code pr-plan --workspace demo --review --design
 python3 -m ryotaos code evaluate --task "hello.py を作る" --model gemma2:2b --model qwen2.5-coder:14b
 python3 -m ryotaos code ab-eval --task "FizzBuzz の関数と pytest テストを作り、テストを通して" --workspace ab-eval-live --model qwen2.5-coder:14b
+python3 -m ryotaos code auto --task "FizzBuzz の関数と pytest テストを作り、テストを通して" --workspace auto-fizzbuzz
+python3 -m ryotaos code auto-approve --operation-id <operation_id> --confirm-phrase <confirm_phrase> --reauth
 python3 -m ryotaos code e2e --task "TODO管理Webアプリを作って" --workspace coding-e2e-todo
 python3 -m ryotaos code e2e --task "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って" --workspace fitness-e2e-live
 ```
@@ -428,8 +430,9 @@ python3 -m ryotaos code e2e --task "React + FastAPI + SQLiteで筋トレ管理We
 - PR 提案は `code pr-plan` で生成するが、実行は常に未実行・ユーザー承認必須
 - 複数モデルの比較は `code evaluate`（別ワークスペース、ローカル Ollama のみ）
 - Coding Agent 単独と Coding Agent + Multi-Agent Review の A/B 評価は `code ab-eval`（同じモデル・プロンプト・テスト条件、別ワークスペース、レポート JSON 保存）
+- Issue / タスクから worktree・設計・実装・テスト・レビュー・PR 提案までを `code auto` で自律実行し、commit / push / PR / merge は high リスク承認（再認証 + 確認フレーズ + ワンタイムトークン）後の `code auto-approve` に限定する
 - 自然言語から TODO / 筋トレ管理 Web アプリの生成・テスト・修正・ローカル起動・Docker Compose・Multi-Agent レビュー保存まで検証する `code e2e`
-- 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
+- 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
 
 ### Web App Generator (CLI)
 自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。

@@ -43,6 +43,13 @@ from core.coding_review import (
 from core.config import Settings
 from core.llm import LLMError, provider_from_settings
 from services.agent_ab_evaluation import AgentEvaluationError, run_ab_evaluation
+from services.autonomous_development import (
+    ApprovalRequiredError,
+    AutonomousDevelopmentError,
+    approve_delivery_request,
+    execute_high_risk_delivery,
+    run_autonomous_development,
+)
 from services.coding_e2e import DEFAULT_TASK as E2E_DEFAULT_TASK
 from services.coding_e2e import DEFAULT_WORKSPACE as E2E_DEFAULT_WORKSPACE
 from services.coding_e2e import (
@@ -199,6 +206,34 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     )
     e2e.add_argument("--timeout", type=float, default=120.0, help="LLM 応答のタイムアウト秒")
     e2e.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    auto = code_sub.add_parser(
+        "auto", help="Issue→Branch→Design→Implement→Test→Review→PR提案を自律実行し、高リスク操作は承認待ちにする"
+    )
+    auto_task = auto.add_mutually_exclusive_group()
+    auto_task.add_argument("--task", help="タスク内容")
+    auto_task.add_argument("--task-file", help="タスク内容のファイル")
+    auto_task.add_argument("--issue", type=int, help="GitHub Issue 番号（読み取りのみ）")
+    auto.add_argument("--repo", default=".", help="対象 Git リポジトリ")
+    auto.add_argument("--base", default="main", help="base ブランチ")
+    auto.add_argument("--branch", help="作業ブランチ名（未指定なら自動生成）")
+    auto.add_argument("--workspace", help="worktree 名の接頭辞")
+    auto.add_argument("--model", help="Ollama モデル（既定: 設定値）")
+    auto.add_argument("--max-steps", type=int, default=8, help="最大ステップ数")
+    auto.add_argument("--max-fixes", type=int, default=2, help="テスト失敗の最大修正回数")
+    auto.add_argument("--timeout", type=float, default=180.0, help="LLM 応答のタイムアウト秒")
+    auto.add_argument("--test", help="テストコマンド（未指定なら検出）")
+    auto.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    auto_approve = code_sub.add_parser(
+        "auto-approve", help="high リスクの承認依頼を確認フレーズと再認証で承認し、必要なら配信を実行する"
+    )
+    auto_approve.add_argument("--operation-id", required=True, help="承認依頼の操作 ID")
+    auto_approve.add_argument("--confirm-phrase", required=True, help="承認依頼に表示された確認フレーズ")
+    auto_approve.add_argument("--session", default="autonomous-development", help="承認セッション")
+    auto_approve.add_argument("--reauth", action="store_true", help="再認証済みとして承認する")
+    auto_approve.add_argument("--approve-only", action="store_true", help="承認のみ行い配信を実行しない")
+    auto_approve.add_argument("--json", action="store_true", help="JSON で出力する")
 
     webapp = code_sub.add_parser(
         "webapp", help="自然言語の仕様から TODO / 筋トレ管理 Web アプリを生成する"
@@ -701,6 +736,119 @@ def _run_code_e2e(args, settings: Settings) -> int:
     return 0 if report["status"] == "completed" else 2
 
 
+def _run_autonomous_development(args: argparse.Namespace, settings: Settings) -> int:
+    try:
+        test_command = shlex.split(args.test) if args.test else None
+        report = run_autonomous_development(
+            settings,
+            args.repo,
+            task=args.task,
+            task_file=args.task_file,
+            issue_number=args.issue,
+            base=args.base,
+            branch=args.branch,
+            workspace_prefix=args.workspace,
+            model=args.model,
+            max_steps=args.max_steps,
+            max_fixes=args.max_fixes,
+            timeout_sec=args.timeout,
+            test_command=test_command,
+        )
+    except AutonomousDevelopmentError as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        print(f"自律開発ループ: {report['status']} (stage={report.get('stage')})")
+        print(f"タスク: {report['task'].splitlines()[0][:120]}")
+        print(f"リポジトリ: {report['repo']}")
+        print(f"ブランチ: {report['branch']} (base={report['base']})")
+        print(f"worktree: {report['worktree']}")
+        for stage in report.get("stages") or []:
+            print(
+                f"  [{stage['status']}] {stage['name']} "
+                f"({stage.get('duration_ms', 0)}ms)"
+            )
+        design = report.get("design_review") or {}
+        if design:
+            print(
+                f"設計レビュー: {design.get('decision_label') or design.get('decision')} "
+                f"/ 承認要否={'必要' if design.get('requires_user_approval') else '不要'}"
+            )
+        tests = report.get("tests") or {}
+        if tests:
+            print(
+                f"テスト: {'OK' if tests.get('ok') else 'NG'} "
+                f"({tests.get('passed', 0)} passed / {tests.get('failed', 0)} failed / "
+                f"{tests.get('errors', 0)} errors)"
+            )
+        review = report.get("review") or {}
+        if review:
+            print(
+                f"コードレビュー: {review.get('decision_label') or review.get('decision')} "
+                f"/ 承認要否={'必要' if review.get('requires_user_approval') else '不要'}"
+            )
+        decision = report.get("merge_decision") or {}
+        print(f"merge 許可: {'はい' if decision.get('allowed') else 'いいえ'}")
+        for reason in decision.get("reasons") or []:
+            print(f"  - {reason}")
+        approval = report.get("approval_request")
+        if approval:
+            print("高リスク承認待ち:")
+            print(f"  operation_id: {approval['operation_id']}")
+            print(f"  confirm_phrase: {approval['confirm_phrase']}")
+            print(f"  承認画面: {approval.get('approval_center', '/write')} / Control Center")
+            print(
+                "  承認コマンド: python3 -m ryotaos code auto-approve "
+                f"--operation-id {approval['operation_id']} "
+                f"--confirm-phrase {approval['confirm_phrase']} --reauth"
+            )
+        print(f"レポート: {report.get('report_file')}")
+    return 0 if report["status"] in ("completed", "awaiting_approval") else 2
+
+
+def _run_auto_approve(args: argparse.Namespace, settings: Settings) -> int:
+    try:
+        approval = approve_delivery_request(
+            settings,
+            args.operation_id,
+            confirm_phrase_value=args.confirm_phrase,
+            session_hash=args.session,
+            reauthenticated=args.reauth,
+        )
+        delivery = None
+        if not args.approve_only:
+            delivery = execute_high_risk_delivery(
+                settings,
+                args.operation_id,
+                approval["approval_token"],
+                session_hash=args.session,
+            )
+    except (ApprovalRequiredError, AutonomousDevelopmentError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    payload = {
+        "approved": True,
+        "operation": approval["operation"],
+        "delivery": delivery,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print(f"承認しました: {args.operation_id}")
+        if delivery is not None:
+            print(f"配信: {delivery.get('status')}")
+            for step in delivery.get("steps") or []:
+                detail = "skipped" if step.get("skipped") else ("OK" if step.get("ok") else "NG")
+                print(f"  [{detail}] {step.get('step')}")
+            if delivery.get("error"):
+                print(f"エラー: {delivery['error']}")
+    if delivery is None:
+        return 0
+    return 0 if delivery.get("status") in ("merged", "pr_ready") else 2
+
+
 def _run_web_app(args: argparse.Namespace, settings: Settings) -> int:
     try:
         workspace = resolve_workspace(
@@ -742,6 +890,10 @@ def run_coding(args: argparse.Namespace, settings: Settings) -> int:
         return _run_ab_evaluation(args, settings)
     if args.code_command == "e2e":
         return _run_code_e2e(args, settings)
+    if args.code_command == "auto":
+        return _run_autonomous_development(args, settings)
+    if args.code_command == "auto-approve":
+        return _run_auto_approve(args, settings)
     if args.code_command == "webapp":
         return _run_web_app(args, settings)
     if args.code_command == "status":

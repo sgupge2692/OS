@@ -463,12 +463,39 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
 }
 
 
+HIGH_RISK_OPERATIONS: dict[str, OperationSpec] = {
+    "dev.autonomous.deliver": OperationSpec(
+        kind="dev.autonomous.deliver",
+        risk="high",
+        fields={
+            "report_id": FieldSpec("str", required=True, max_length=120),
+            "repo": FieldSpec("str", required=True, max_length=500),
+            "worktree": FieldSpec("str", required=True, max_length=500),
+            "branch": FieldSpec("str", required=True, max_length=200),
+            "base": FieldSpec("str", required=True, max_length=100),
+            "title": FieldSpec("str", required=True, max_length=200),
+            "pr_body": FieldSpec("str", max_length=20000),
+            "files": FieldSpec("str", max_length=8000),
+            "merge_allowed": FieldSpec("bool"),
+            "tests_passed": FieldSpec("int", minimum=0, maximum=100000),
+            "tests_failed": FieldSpec("int", minimum=0, maximum=100000),
+            "review_decision": FieldSpec("str", max_length=40),
+            "model": FieldSpec("str", max_length=100),
+        },
+        store="dev",
+        core_method="autonomous_development.deliver",
+        requires_reauth=True,
+    ),
+}
+STORE_TABLES["dev"] = ()
+
+
 def available_operations() -> dict[str, OperationSpec]:
     return dict(WRITE_OPERATIONS) if WRITES_ENABLED else {}
 
 
 def get_operation(kind: str) -> OperationSpec:
-    spec = WRITE_OPERATIONS.get(kind)
+    spec = WRITE_OPERATIONS.get(kind) or HIGH_RISK_OPERATIONS.get(kind)
     if spec is None:
         raise UnknownOperationError(f"未登録の操作です: {kind}")
     return spec
