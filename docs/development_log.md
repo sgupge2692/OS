@@ -719,3 +719,12 @@
 - モデル方針: M4/24GB では小規模モデル（`gemma2:2b`、`llama3.2:3b`、`qwen2.5-coder:7b`）から検証。既定は設定値で、自動ダウンロードは行わない。
 - テスト: ruff 成功、pytest 587 passed（#184 追加後）。
 - PR: 作成予定
+
+
+### #186 Agent Control Center への Multi-Agent 設計レビュー可視化
+
+- 変更: `services/gui_server.py`, `core/agent_control.py`, `tests/test_gui_server.py`, `tests/test_agent_control.py`, `docs/agent_control_center.md`, `docs/current_status.md`
+- 内容: `/control` に Multi-Agent 設計レビューセクションを追加。タスク入力フォーム（`GET /control?task=...`）から決定論的レビューをオンデマンド表示し、8役職の評価・推奨・リスク・確信度・承認要否・根拠・懸念・代替案、意見の相違、最終判断、独立検証でない旨、承認待ち件数と Approval Center への導線を表示する。`coding_agent.jsonl` の最新テスト結果（コマンド・結果・終了コード）も表示する。
+- 安全: 既存の読み取り専用 GUI・loopback 制限・CSP を維持。LLM・外部通信・書き込みなし。`build_design_review` を読み取り専用で呼び出すのみ。未入力時は案内を表示し、エラーにしない。認証・外部公開を含むタスクは「ユーザー承認が必要」と表示し、実行しない。
+- テスト: ruff 成功、pytest 588 passed（#186 追加後）。
+- PR: 作成予定

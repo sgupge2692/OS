@@ -334,6 +334,20 @@ def _normalize_entry(entry: dict, *, agent: str, default_skill: str | None = Non
                 "error": _short(call.get("error"), 200),
             }
         )
+    tests = []
+    for test in entry.get("tests") or []:
+        if not isinstance(test, dict):
+            continue
+        command = test.get("command")
+        if isinstance(command, (list, tuple)):
+            command = " ".join(str(part) for part in command)
+        tests.append(
+            {
+                "command": _short(command, 200),
+                "outcome": _short(test.get("outcome"), 40),
+                "returncode": _optional_int(test.get("returncode")),
+            }
+        )
     return {
         "timestamp": entry.get("timestamp"),
         "agent": str(entry.get("agent") or agent),
@@ -347,6 +361,7 @@ def _normalize_entry(entry: dict, *, agent: str, default_skill: str | None = Non
         "duration_ms": _optional_int(entry.get("duration_ms")),
         "model": entry.get("model"),
         "tool_calls": tool_calls,
+        "tests": tests,
     }
 
 

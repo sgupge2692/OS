@@ -184,6 +184,13 @@ def test_control_center_agent_skill_tool_and_model_analytics(tmp_path):
             "tool_calls": [
                 {"tool": "edit_file", "ok": False, "duration_ms": 50},
             ],
+            "tests": [
+                {
+                    "command": ["pytest", "-q"],
+                    "outcome": "failed",
+                    "returncode": 1,
+                }
+            ],
         },
     ]
     coding_dir = cfg.data_root / "logs"
@@ -232,6 +239,9 @@ def test_control_center_agent_skill_tool_and_model_analytics(tmp_path):
 
     assert data["coding_history"][0]["agent"] == "Local Coding Agent"
     assert data["coding_history"][0]["message"] == "権限エラー"
+    assert data["coding_history"][0]["tests"] == [
+        {"command": "pytest -q", "outcome": "failed", "returncode": 1}
+    ]
     assert any(item["source"] == "coding" for item in data["errors"])
     assert data["agents"][2]["name"] == "Local Coding Agent"
     assert data["agents"][2]["state"] == "要確認"
