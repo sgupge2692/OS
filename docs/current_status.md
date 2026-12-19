@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-19
-基準コミット: `473ceb1`（#192 / #193 Autonomous Development Loop 後）
+基準コミット: `eac4213`（#194 / #195 Agent Control Center 自律開発可視化 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,7 +16,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR は #193 マージ済み（`473ceb1`） |
+| main | クリーン。最新の機能 PR は #195 マージ済み（`eac4213`） |
 | 未マージ PR | 調査時点でなし |
 | テスト | `pytest` 613 passed（#194 追加後） |
 | Lint | `ruff check .` 成功 |

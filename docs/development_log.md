@@ -765,4 +765,4 @@
 - 内容: `autonomous_development.jsonl` と `gui_operations.db` を読み取り専用で集約し、Control Center に実行中・承認待ちの自律開発タスク、タスク履歴、設計/コードレビュー判定、意見の相違観点、レビュー/Security 指摘、テスト結果、修正・重複回数、工程別時間、トークン使用量、merge 許可、high リスク承認状態を追加。モデル使用状況にトークン input/output/合計と推論平均時間を追加し、承認待ち操作に `risk=high` / 自律開発フラグを表示する。
 - 安全: `/control` は読み取り専用を維持し、存在しないログ・DBを作成しない。loopback 制限・Host 制限・CSP を維持。承認・実行・停止は行わず、既存の Approval Center / `code auto-approve` に委ねる。
 - テスト: ruff 成功、pytest 613 passed（#194 追加後）。
-- PR: 作成予定
+- PR: #195 / マージ: Squash `eac4213`
