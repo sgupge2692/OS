@@ -58,8 +58,12 @@
   `workouts` テーブル（種目・重量・セット数・回数・実施日・メモ）を保存
 - API: `GET /api/health`, `GET /healthz`, `GET/POST /api/workouts`,
   `PATCH/DELETE /api/workouts/{id}`
-- frontend: 記録の追加・編集・削除、総ボリューム表示、Vitest の `volume.test.ts`
+- frontend: 複数ページ（記録 / 履歴 / 分析）、記録の追加・編集・削除、履歴検索、フォーム検証、総ボリューム・最大重量、種目別の成長グラフ（SVG）、Vitest の `volume.test.ts` / `analytics.test.ts`
+- `frontend/src/ProgressChart.tsx`: 最大重量の折れ線とボリュームのバーを表示する依存なし SVG グラフ
+- `frontend/src/analytics.ts`: 種目・日付別の最大重量/ボリューム集計（純粋関数）
+- API: `GET /api/workouts/progress` で種目・日付別の最大重量とボリュームを返す（成長グラフ用）
 - `compose.yaml` / Dockerfile: `FITNESS_DB_PATH=/data/fitness.db`、loopback のみ公開
+- README: 複数ページ、バリデーション、成長グラフ、API、テスト、ローカル起動確認、`code e2e` の自動修正手順を記載
 
 ## 4. CLI
 
@@ -109,5 +113,7 @@ python -m pytest tests/test_web_app_generator.py
 - 生成ファイル・タイトル埋め込み・プレースホルダ残存なし
 - 非対応仕様・空仕様・既存ファイルの拒否と `--force`
 - 筋トレ管理テンプレートの生成と秘密情報プレースホルダ不在
+- 筋トレ管理の複数ページ・フォーム検証・成長グラフ・分析テスト・`/api/workouts/progress`・README の起動確認手順
 - タイトルのサニタイズ
 - CLI 配線とワークスペース内への出力
+- 生成テンプレートの backend pytest 4 passed、frontend Vitest 4 passed、`tsc --noEmit` / `vite build` 成功（2026-12-19、既存 node_modules と backend venv を使用した一時ワークスペース検証）

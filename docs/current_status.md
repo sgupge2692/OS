@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-19
-基準コミット: `51ce7ad`（#199 / #200 Failure Learning 後）
+基準コミット: `b272765`（#201 / #202 Dynamic Team Selection 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,9 +16,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR は #200 マージ済み（`51ce7ad`） |
-| 未マージ PR | #201 Dynamic Team Selection をレビュー中 |
-| テスト | `pytest` 634 passed（#201 追加後） |
+| main | クリーン。最新の機能 PR は #202 マージ済み（`b272765`） |
+| 未マージ PR | #203 Web App Generator 強化をレビュー中 |
+| テスト | `pytest` 636 passed（#203 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -57,7 +57,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `services/failure_learning.py` / `ryotaos/coding_cli.py code failures`: Coding Agent の失敗を9分類し、秘密情報をサニタイズして `data/logs/failure_learning.jsonl` に保存。同一タスク種別の上位2分類の固定ガイダンスだけを次回プロンプトへ適用し、生の過去内容は再利用しない。安全ルール・権限・承認ゲートは変更しない。`code failures` で集計・最近の失敗・適用予定対策を表示する。
 - `services/team_selection.py` / `ryotaos/coding_cli.py code team`: タスク種別・難易度・リスクを決定論的に判定し、既存8役職から必須3役職（PM/Engineer/QA）と条件付き追加役職（CTO/Security/UI-UX/DevOps/CEO）を選択する。選択理由・除外理由・リスク根拠・独立検証でない旨を返し、`build_design_review` / `code design --llm --team` / `code auto` のレポート要約へ連携。高リスク時は承認要否を立てるのみで安全ルールを緩和しない。
 - `services/approval_flow.py` / `services/gui_write_server.py`: プレビュー・承認・拒否・Dry-run実行・監査・通知・一括承認・Undo設計・自然言語案のGUI。ドメインDBへ書き込まない。
-- `services/web_app_generator.py` / `ryotaos/coding_cli.py code webapp`: 自然言語の仕様から TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下にテンプレート生成。筋トレ管理は `/api/workouts` CRUD と `FITNESS_DB_PATH` を持つ。既存ファイルは `--force` なしで拒否し、commit/push は行わない。`/healthz`・frontend Dockerfile・Vitest・loopback 限定 Compose を含み、`scripts/webapp_e2e.py` と `code e2e`（筋トレ管理は設計レビュー・レビュー保存・Docker Compose 検証も含む）で検証済み。
+- `services/web_app_generator.py` / `ryotaos/coding_cli.py code webapp`: 自然言語の仕様から TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下にテンプレート生成。筋トレ管理は複数ページ（記録/履歴/分析）、`/api/workouts` CRUD、`/api/workouts/progress`、フォーム検証、履歴検索、種目別の最大重量/ボリューム成長グラフ（SVG）、`volume.test.ts` / `analytics.test.ts`、起動・テスト・API・自動修正手順を含む README を持つ。`FITNESS_DB_PATH`、`/healthz`、frontend Dockerfile、loopback 限定 Compose を含み、`scripts/webapp_e2e.py` と `code e2e`（筋トレ管理は設計レビュー・レビュー保存・ローカル起動・Docker Compose 検証も含む）で検証済み。既存ファイルは `--force` なしで拒否し、commit/push は行わない。
 - `services/agent_ab_evaluation.py` / `ryotaos/coding_cli.py code ab-eval`: Coding Agent 単独（A）と Coding Agent + Multi-Agent Review（B）を同一モデル・プロンプト・テスト条件・別ワークスペースで比較し、テスト成功率・発見バグ数・セキュリティ指摘数・実装/推論時間・トークン使用量・修正回数をレポート JSON に保存する。総合的な勝敗判定はせず、レビューが承認必須の場合は自動修正しない。
 - `services/agent_benchmark.py` / `ryotaos/coding_cli.py code benchmark`: 8課題（Pythonバグ修正、pytest失敗調査、FastAPI、SQLite CRUD、React、TypeScript、Webアプリ生成、リファクタリング）を独立ワークスペース・独立 hidden pytest で実行し、課題/テスト成功率、修正回数、実行・推論時間、トークン、RSSメモリ、セキュリティ違反、実行条件を `data/benchmark/` のレポート JSON に保存する。依存は stdlib + pytest のみ（FastAPI は shim、React/TS は静的仕様チェック）。既存プロジェクト・有料API・外部送信・commit/push/PR/merge は使わない。
 - `services/autonomous_development.py` / `ryotaos/coding_cli.py code auto`: Issue / タスクから要件分析、新規 worktree・ブランチ、設計レビュー、実装、テスト、コードレビュー、PR 提案、high リスク承認依頼までを実行する。commit / push / PR / CI / merge は `dev.autonomous.deliver` の承認（再認証 + 確認フレーズ + ワンタイムトークン）後の `code auto-approve` に限定し、CI 成功と merge 許可が揃う場合のみ Squash Merge する。
