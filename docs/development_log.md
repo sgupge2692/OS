@@ -803,3 +803,30 @@
 - 安全: 生成物は指定ワークスペース内に閉じ、既存ファイルは `--force` なしで拒否する。秘密情報・`.env` を生成せず、外部公開・有料 API・commit/push なし。Compose は 127.0.0.1 のみ公開する。
 - テスト: ruff 成功、pytest 636 passed（#203 追加後）。
 - PR: 作成予定
+
+
+
+### #205 Failure Learning拡張（追加5分類と安全なガイダンス）
+
+- 変更: `services/failure_learning.py`, `tests/test_failure_learning.py`, `docs/failure_learning.md`
+- 内容: repeated_operation / invalid_code / file_path_error / git_error / context_insufficient を追加し、Tool Calling失敗・同一操作の繰り返し・テスト失敗・不正コード・パス誤り・Git失敗・タイムアウト・コンテキスト不足を明示的に分類できるようにした。Git操作は読み取り中心・承認なしのcommit/push/PR/merge禁止をガイダンス化し、セキュリティ拒否を最優先で維持する。
+- 安全: 固定ガイダンスのみを次回プロンプトへ追加し、生のタスク・エラー・Tool引数は再利用せず、秘密情報は `[REDACTED]` に置換する。安全ルール・権限・承認は緩和しない。
+- テスト: ruff 成功、`tests/test_failure_learning.py` 7 passed、全体637 passedへ。
+- PR: #206（マージ済み `0024576`）
+
+
+### #207 Dynamic Team Selection改善（最小十分な役職例へ整合）
+
+- 変更: `services/team_selection.py`, `tests/test_team_selection.py`, `docs/team_selection.md`
+- 内容: 必須役職を Engineer+QA に整理し、小規模修正は2役職、通常開発は PM+CTO+Engineer+QA、認証・DB・セキュリティは CTO+Security+Engineer+QA+DevOps を基本形とした。CEO は高難易度・Webアプリ案件に限定し、不要な全8役職呼び出しを削減した。選択理由・除外理由・高リスク承認・安全不変条件は維持する。
+- テスト: ruff 成功、team_selection / autonomous_development / agent_company 31 passed、全体637 passedへ。
+- PR: #208（マージ済み `bb2c45d`）
+
+
+### #209 Web App Generator改善（要件から画面構成生成・自動修正レポート）
+
+- 変更: `services/web_app_generator.py`, `services/coding_e2e.py`, `tests/test_web_app_generator.py`, `tests/test_coding_e2e.py`, `docs/web_app_generator.md`, `docs/coding_agent_e2e.md`
+- 内容: 仕様のキーワードからページ・セクション・一致要件・生成機能を決定論的に生成する `build_screen_plan` を追加し、`WebAppResult.screen_plan` と README に記録した。筋トレ管理は記録/履歴/分析の3ページと成長グラフ・SQLite保存等を要件として検出する。`code e2e` レポートに `auto_fix`（有効/無効、最大2回、status、fixes、workspace_only=true、safety_rules_relaxed=false）を追加した。
+- 安全: 生成物は専用ワークスペースに閉じ、既存ファイルは `--force` なしで拒否する。秘密情報・`.env` を生成せず、自動修正はワークスペース内の backend のみ・最大2回で安全ルールを緩和しない。
+- テスト: ruff 成功、pytest 637 passed（#209 追加後）。
+- PR: 作成予定

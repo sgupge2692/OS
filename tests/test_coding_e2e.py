@@ -76,6 +76,16 @@ def test_e2e_happy_path_uses_dedicated_workspace(tmp_path, monkeypatch):
         "local_bind": "127.0.0.1",
     }
     assert called["agent"]["workspace"] == workspace / "backend"
+    assert report["auto_fix"] == {
+        "enabled": True,
+        "max_fixes": 2,
+        "status": "completed",
+        "fixes": 0,
+        "workspace_only": True,
+        "safety_rules_relaxed": False,
+    }
+    assert report["generated"]["screen_plan"]["kind"] == "todo"
+    assert report["generated"]["screen_plan"]["pages"]
     assert all(check["ok"] for check in report["checks"])
 
 
@@ -293,6 +303,21 @@ def test_fitness_e2e_happy_path_saves_workflow_review(tmp_path, monkeypatch):
     }
     assert called["agent"]["app_label"] == "筋トレ管理"
     assert called["docker"]["title"] == "筋トレ管理"
+    assert report["auto_fix"] == {
+        "enabled": True,
+        "max_fixes": 2,
+        "status": "completed",
+        "fixes": 0,
+        "workspace_only": True,
+        "safety_rules_relaxed": False,
+    }
+    plan = report["generated"]["screen_plan"]
+    assert plan["kind"] == "fitness"
+    assert [page["key"] for page in plan["pages"]] == [
+        "record",
+        "history",
+        "analysis",
+    ]
     assert all(check["ok"] for check in report["checks"])
 
 

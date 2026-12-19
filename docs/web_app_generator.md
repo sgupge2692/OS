@@ -117,3 +117,14 @@ python -m pytest tests/test_web_app_generator.py
 - タイトルのサニタイズ
 - CLI 配線とワークスペース内への出力
 - 生成テンプレートの backend pytest 4 passed、frontend Vitest 4 passed、`tsc --noEmit` / `vite build` 成功（2026-12-19、既存 node_modules と backend venv を使用した一時ワークスペース検証）
+
+
+## 要件からの画面構成生成
+
+`generate_web_app` は仕様のキーワードから画面構成を決定論的に生成し、`WebAppResult.screen_plan` と README に記録する。
+
+- `pages`: ページキー・タイトル・目的・セクション・一致キーワード・根拠（`requirements-keywords` / `template-default`）
+- `matched_requirements`: 検出した要件（例: 種目登録、セット・重量・回数記録、トレーニング履歴、成長グラフ、SQLite保存）
+- `features`: 生成する機能（CRUD、フォーム検証、API接続、テスト、エラー自動修正、README、ローカル起動、Docker Compose等）
+
+筋トレ管理テンプレートは記録 / 履歴 / 分析の3ページ、TODOテンプレートはタスク管理ページを返す。`code e2e` のレポートには `auto_fix`（有効/無効、最大修正回数2、実行結果、`workspace_only=true`、`safety_rules_relaxed=false`）を記録する。
