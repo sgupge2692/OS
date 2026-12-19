@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from agents.multi_agent_review import DECISION_LABELS, RECOMMENDATIONS
 from core.agent_roles import ROLES, SAFETY_INVARIANTS, get_role, validate_opinion
 from core.coding_requirements import RequirementError, Requirements, analyze_requirements
+from services.team_selection import select_team
 
 DESIGN_ROLE_KEYS = (
     "ceo",
@@ -132,6 +133,7 @@ class DesignReview:
     disagreements: tuple[dict, ...]
     safety_invariants: tuple[str, ...]
     verification: dict
+    team_selection: dict
 
     def to_dict(self) -> dict:
         return {
@@ -147,6 +149,7 @@ class DesignReview:
             "disagreements": [dict(item) for item in self.disagreements],
             "safety_invariants": list(self.safety_invariants),
             "verification": self.verification,
+            "team_selection": self.team_selection,
         }
 
 
@@ -603,6 +606,7 @@ def _coding_context(
     decision: str,
     verification: dict,
     disagreements: list[dict],
+    team_selection: dict,
 ) -> dict:
     required_approvals = [
         f"{opinion.role_name}: {concern}"
@@ -635,6 +639,7 @@ def _coding_context(
         "decision": decision,
         "disagreements": disagreements,
         "verification_note": verification["note"],
+        "team_selection": team_selection,
     }
 
 
@@ -655,6 +660,7 @@ def build_design_review(
     except RequirementError as exc:
         raise DesignError(str(exc)) from exc
     flags = _flags(req)
+    team_selection = select_team(task)
     opinions_by_role = {
         key: builder(req, flags) for key, builder in ROLE_BUILDERS.items()
     }
@@ -700,11 +706,18 @@ def build_design_review(
         requires_user_approval=requires_user_approval,
         summary=summary,
         coding_context=_coding_context(
-            req, flags, opinions, decision, verification, disagreements
+            req,
+            flags,
+            opinions,
+            decision,
+            verification,
+            disagreements,
+            team_selection,
         ),
         disagreements=tuple(disagreements),
         safety_invariants=SAFETY_INVARIANTS,
         verification=verification,
+        team_selection=team_selection,
     )
 
 

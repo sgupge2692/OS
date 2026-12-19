@@ -385,6 +385,15 @@ def _summary(report: dict) -> dict:
         "design_decision": design.get("decision"),
         "design_requires_approval": bool(design.get("requires_user_approval")),
         "design_disagreements": len(design.get("disagreements") or []),
+        "team_type": (design.get("team_selection") or {}).get("task_type"),
+        "team_difficulty": (
+            (design.get("team_selection") or {}).get("difficulty") or {}
+        ).get("level"),
+        "team_risk": ((design.get("team_selection") or {}).get("risk") or {}).get("level"),
+        "team_selected_roles": list(
+            (design.get("team_selection") or {}).get("selected_role_keys") or []
+        ),
+        "team_size": (design.get("team_selection") or {}).get("team_size", 0),
         "design_disagreement_items": [
             {
                 "topic": str(item.get("topic") or ""),
@@ -590,6 +599,12 @@ def run_autonomous_development(
             "decision": design.get("decision"),
             "requires_user_approval": bool(design.get("requires_user_approval")),
             "disagreements": len(design.get("disagreements") or []),
+            "team_selected_roles": list(
+                (design.get("team_selection") or {}).get("selected_role_keys") or []
+            ),
+            "team_risk": (
+                (design.get("team_selection") or {}).get("risk") or {}
+            ).get("level"),
         },
     )
     if design.get("requires_user_approval"):
