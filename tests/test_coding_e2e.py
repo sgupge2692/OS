@@ -187,3 +187,206 @@ def test_cli_e2e_json(tmp_path, monkeypatch, capsys):
     assert captured["task"] == "TODO管理Webアプリを作って"
     assert captured["install"] is False
     assert captured["run_frontend"] is False
+
+
+def test_fitness_e2e_happy_path_saves_workflow_review(tmp_path, monkeypatch):
+    import services.coding_e2e as mod
+    from services.coding_e2e import run_fitness_webapp_e2e
+
+    settings = _settings(tmp_path)
+    called = {}
+
+    def fake_prepare_backend(workspace, *, install):
+        called["backend"] = workspace / "backend"
+        return Path(sys.executable)
+
+    def fake_prepare_frontend(workspace, *, install):
+        called["frontend"] = workspace / "frontend"
+        return workspace / "frontend"
+
+    def fake_agent(settings, **kwargs):
+        called["agent"] = kwargs
+        return {"status": "completed", "steps": 2, "fixes": 0, "files_changed": []}
+
+    def fake_backend_tests(python, backend):
+        return {"ok": True, "command": ["pytest"], "returncode": 0, "output": "3 passed"}
+
+    def fake_frontend_tests(frontend):
+        return {"ok": True, "command": ["npm", "test"], "returncode": 0, "output": "ok"}
+
+    def fake_frontend_build(frontend):
+        return {
+            "ok": True,
+            "command": ["npm", "run", "build"],
+            "returncode": 0,
+            "output": "built",
+        }
+
+    def fake_local(python, backend):
+        return {
+            "ok": True,
+            "url": "http://127.0.0.1:12345",
+            "checks": [{"name": "create", "ok": True}],
+        }
+
+    def fake_docker(workspace, *, title, timeout):
+        called["docker"] = {"title": title, "timeout": timeout}
+        return {
+            "ok": True,
+            "skipped": False,
+            "checks": [
+                {"name": "docker_healthz", "ok": True},
+                {"name": "docker_frontend", "ok": True},
+            ],
+        }
+
+    monkeypatch.setattr(mod, "_prepare_backend", fake_prepare_backend)
+    monkeypatch.setattr(mod, "_prepare_frontend", fake_prepare_frontend)
+    monkeypatch.setattr(mod, "_run_agent", fake_agent)
+    monkeypatch.setattr(mod, "_run_backend_tests", fake_backend_tests)
+    monkeypatch.setattr(mod, "_run_frontend_tests", fake_frontend_tests)
+    monkeypatch.setattr(mod, "_run_frontend_build", fake_frontend_build)
+    monkeypatch.setattr(mod, "_run_fitness_local_smoke", fake_local)
+    monkeypatch.setattr(mod, "_check_docker_compose", fake_docker)
+
+    report = run_fitness_webapp_e2e(
+        settings,
+        workspace_name="e2e-fitness",
+        install=False,
+    )
+    assert report["status"] == "completed"
+    assert report["kind"] == "fitness"
+    assert report["generated"]["kind"] == "fitness"
+    workspace = Path(report["workspace"])
+    assert workspace == (tmp_path / "data" / "workspace" / "e2e-fitness").resolve()
+    assert report["design_review"]["decision"]
+    assert len(report["design_review"]["opinions"]) == 8
+    assert report["code_review"]["decision"] in (
+        "not_reviewed",
+        "approve_with_comments",
+    )
+    assert report["code_review"]["design_decision"] == report["design_review"]["decision"]
+    stages = report["workflow"]["stages"]
+    assert set(stages) == {
+        "product_manager",
+        "cto",
+        "security_engineer",
+        "software_engineer",
+        "qa_engineer",
+        "devops_engineer",
+        "ceo",
+    }
+    assert stages["ceo"]["decision"] == "approve"
+    assert stages["qa_engineer"]["status"] == "ok"
+    assert stages["devops_engineer"]["status"] == "ok"
+    review_file = workspace / "reviews" / "multi_agent_workflow.json"
+    assert report["review_file"] == str(review_file)
+    saved = json.loads(review_file.read_text(encoding="utf-8"))
+    assert saved["task"] == "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って"
+    assert saved["design_review"]["decision"] == report["design_review"]["decision"]
+    assert saved["stages"]["ceo"]["all_checks_passed"] is True
+    assert report["safety"] == {
+        "workspace_isolated": True,
+        "existing_project_modified": False,
+        "commit_push_pr": False,
+        "local_bind": "127.0.0.1",
+    }
+    assert called["agent"]["app_label"] == "筋トレ管理"
+    assert called["docker"]["title"] == "筋トレ管理"
+    assert all(check["ok"] for check in report["checks"])
+
+
+def test_fitness_e2e_failed_tests_skip_local_and_docker(tmp_path, monkeypatch):
+    import services.coding_e2e as mod
+    from services.coding_e2e import run_fitness_webapp_e2e
+
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(mod, "_prepare_backend", lambda ws, *, install: Path(sys.executable))
+    monkeypatch.setattr(mod, "_prepare_frontend", lambda ws, *, install: ws / "frontend")
+    monkeypatch.setattr(
+        mod,
+        "_run_agent",
+        lambda settings, **kwargs: {"status": "completed", "steps": 1, "fixes": 0},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_run_backend_tests",
+        lambda python, backend: {"ok": False, "returncode": 1, "output": "failed"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_run_frontend_tests",
+        lambda frontend: {"ok": True, "skipped": False, "output": "ok"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_run_frontend_build",
+        lambda frontend: {"ok": True, "skipped": False, "output": "built"},
+    )
+    local_called = []
+    docker_called = []
+    monkeypatch.setattr(
+        mod, "_run_fitness_local_smoke", lambda *a: local_called.append(True)
+    )
+    monkeypatch.setattr(
+        mod,
+        "_check_docker_compose",
+        lambda *a, **kwargs: docker_called.append(True),
+    )
+
+    report = run_fitness_webapp_e2e(
+        settings,
+        workspace_name="e2e-fitness-fail",
+        install=False,
+    )
+    assert report["status"] == "failed"
+    assert report["local"]["skipped"] is True
+    assert report["docker"]["skipped"] is True
+    assert local_called == []
+    assert docker_called == []
+    failed = {check["name"] for check in report["checks"] if not check["ok"]}
+    assert {"backend_tests", "local_start", "docker_compose"} <= failed
+    assert Path(report["review_file"]).is_file()
+    assert report["workflow"]["stages"]["ceo"]["decision"] == "blocked"
+
+
+def test_cli_e2e_dispatches_fitness_task(tmp_path, monkeypatch, capsys):
+    from ryotaos import coding_cli
+
+    fake_report = {
+        "status": "completed",
+        "workspace": str(tmp_path / "ws"),
+        "requirements": {"goal": "筋トレ管理"},
+        "checks": [{"name": "generate", "ok": True}],
+        "agent": None,
+        "local": {"url": "http://127.0.0.1:9999", "ok": True},
+        "review_file": str(tmp_path / "ws" / "reviews" / "multi_agent_workflow.json"),
+    }
+    captured = {}
+    monkeypatch.setattr(
+        coding_cli,
+        "run_fitness_webapp_e2e",
+        lambda settings, **kwargs: captured.update(kwargs) or fake_report,
+    )
+    settings = SimpleNamespace(data_root=tmp_path, ollama_model="test-model")
+    args = SimpleNamespace(
+        code_command="e2e",
+        task="React + FastAPI + SQLiteで筋トレ管理Webアプリを作って",
+        task_file=None,
+        workspace="coding-e2e-todo",
+        model=None,
+        skip_install=True,
+        skip_frontend=False,
+        skip_agent=True,
+        skip_local=False,
+        skip_docker=False,
+        timeout=30.0,
+        json=True,
+    )
+    assert coding_cli.run_coding(args, settings) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "completed"
+    assert captured["task"] == "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って"
+    assert captured["workspace_name"] == "coding-e2e-fitness"
+    assert captured["run_agent"] is False
+    assert captured["run_docker"] is True
