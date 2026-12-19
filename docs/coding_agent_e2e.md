@@ -95,3 +95,9 @@ python3 -m ryotaos code e2e \
 
 `tests/test_coding_e2e.py` で専用ワークスペース、既存ワークスペース拒否、
 エージェント/テスト失敗時の記録、`python_executable` の適用、CLI JSON を確認する。
+
+
+## 自動修正レポートと画面構成（2026-12-19）
+
+- `code e2e` のレポートに `auto_fix` を追加し、Coding Agent による自動修正の有効/無効、最大修正回数（2）、status、fixes、`workspace_only=true`、`safety_rules_relaxed=false` を記録する。
+- Web App Generator の `generated.screen_plan` に、仕様から生成したページ構成・検出要件・生成機能を記録する。

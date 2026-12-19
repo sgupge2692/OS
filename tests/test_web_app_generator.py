@@ -352,6 +352,23 @@ def test_fitness_app_has_progress_api_and_local_startup_guide(tmp_path):
     )
     assert "test_progress_summary" in tests
     assert "/api/workouts/progress" in tests
+    spec = (
+        "React + FastAPI + SQLiteで筋トレ管理Webアプリ。"
+        "種目登録、セット・重量・回数記録、トレーニング履歴、成長グラフ"
+    )
+    result = generate_web_app(tmp_path / "screen-plan-app", spec)
+    plan = result.to_dict()["screen_plan"]
+    assert plan["kind"] == "fitness"
+    assert plan["source"] == "requirements-keywords"
+    assert [page["key"] for page in plan["pages"]] == ["record", "history", "analysis"]
+    assert plan["matched_requirements"] == [
+        "種目登録",
+        "セット・重量・回数記録",
+        "トレーニング履歴",
+        "成長グラフ",
+        "SQLite保存",
+    ]
+    assert "error-auto-fix" in plan["features"]
     readme = (workspace / "README.md").read_text(encoding="utf-8")
     for token in (
         "複数ページ",
@@ -361,6 +378,8 @@ def test_fitness_app_has_progress_api_and_local_startup_guide(tmp_path):
         "ローカル起動確認",
         "docker compose up --build",
         "自動修正",
+        "要件から生成した画面構成",
+        "根拠:",
     ):
         assert token in readme, token
     compose = (workspace / "compose.yaml").read_text(encoding="utf-8")

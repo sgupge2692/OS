@@ -237,6 +237,18 @@ def _run_local_smoke(python: Path, backend: Path, timeout: float = 30.0) -> dict
     }
 
 
+def _auto_fix_summary(agent: dict | None, *, enabled: bool) -> dict:
+    data = agent or {}
+    return {
+        "enabled": bool(enabled),
+        "max_fixes": 2 if enabled else 0,
+        "status": str(data.get("status") or ("skipped" if not enabled else "unknown")),
+        "fixes": int(data.get("fixes") or 0),
+        "workspace_only": True,
+        "safety_rules_relaxed": False,
+    }
+
+
 def _run_agent(
     settings: Settings,
     *,
@@ -320,6 +332,7 @@ def run_todo_webapp_e2e(
         "backend": {},
         "frontend": {},
         "agent": None,
+        "auto_fix": _auto_fix_summary(None, enabled=run_agent),
         "local": None,
         "checks": checks,
         "safety": {
@@ -358,6 +371,7 @@ def run_todo_webapp_e2e(
         )
     else:
         checks.append({"name": "coding_agent", "ok": True, "skipped": True})
+    report["auto_fix"] = _auto_fix_summary(report["agent"], enabled=run_agent)
 
     backend_tests = _run_backend_tests(python, backend)
     report["backend"] = {"tests": backend_tests}
@@ -722,6 +736,7 @@ def run_fitness_webapp_e2e(
         "backend": {},
         "frontend": {},
         "agent": None,
+        "auto_fix": _auto_fix_summary(None, enabled=run_agent),
         "local": None,
         "docker": None,
         "checks": checks,
@@ -764,6 +779,7 @@ def run_fitness_webapp_e2e(
         )
     else:
         checks.append({"name": "coding_agent", "ok": True, "skipped": True})
+    report["auto_fix"] = _auto_fix_summary(report["agent"], enabled=run_agent)
 
     backend_tests = _run_backend_tests(python, backend)
     report["backend"] = {"tests": backend_tests}

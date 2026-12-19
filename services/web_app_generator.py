@@ -25,6 +25,7 @@ class WebAppResult:
     workspace: str
     spec: str
     files: list[str] = field(default_factory=list)
+    screen_plan: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -33,6 +34,7 @@ class WebAppResult:
             "workspace": self.workspace,
             "spec": self.spec,
             "files": list(self.files),
+            "screen_plan": dict(self.screen_plan),
         }
 
 
@@ -48,6 +50,10 @@ backend/data/
     "README.md": """# __TITLE__
 
 __DESCRIPTION__
+
+## 画面構成
+
+__SCREEN_PLAN__
 
 ## 構成
 
@@ -862,6 +868,10 @@ backend/data/
     "README.md": """# __TITLE__
 
 __DESCRIPTION__
+
+## 要件から生成した画面構成
+
+__SCREEN_PLAN__
 
 ## 主な機能
 
@@ -2478,6 +2488,114 @@ button.secondary {
 }
 
 
+FITNESS_PAGE_RULES = (
+    (
+        "record",
+        "記録",
+        "種目・重量・セット・回数・日付・メモを登録・編集する",
+        ("記録", "登録", "追加", "セット", "重量", "回数", "exercise", "workout"),
+    ),
+    (
+        "history",
+        "履歴",
+        "過去のトレーニングを検索・編集・削除する",
+        ("履歴", "一覧", "検索", "編集", "削除", "history"),
+    ),
+    (
+        "analysis",
+        "分析",
+        "種目別の最大重量・ボリュームと成長グラフを確認する",
+        ("成長", "グラフ", "分析", "統計", "progress", "chart"),
+    ),
+)
+TODO_PAGE_RULES = (
+    (
+        "tasks",
+        "タスク管理",
+        "タスクを一覧・追加・完了・削除する",
+        ("todo", "タスク", "一覧", "追加", "完了", "削除", "crud"),
+    ),
+)
+SCREEN_SECTIONS = {
+    "record": ["workout-form", "validation-errors", "stats-grid"],
+    "history": ["history-search", "workout-list", "edit-form"],
+    "analysis": ["analytics-summary", "progress-chart", "exercise-filter"],
+    "tasks": ["task-form", "validation-errors", "task-list"],
+}
+REQUIREMENT_LABELS = {
+    "fitness": (
+        ("種目登録", ("種目", "登録", "exercise")),
+        ("セット・重量・回数記録", ("セット", "重量", "回数", "reps", "weight")),
+        ("トレーニング履歴", ("履歴", "history")),
+        ("成長グラフ", ("成長", "グラフ", "chart", "progress")),
+        ("SQLite保存", ("sqlite", "保存")),
+    ),
+    "todo": (
+        ("タスクCRUD", ("todo", "タスク", "crud")),
+        ("完了状態", ("完了", "completed", "チェック")),
+        ("SQLite保存", ("sqlite", "保存")),
+    ),
+}
+
+
+def build_screen_plan(spec: str, kind: str) -> dict:
+    lowered = spec.lower()
+    rules = FITNESS_PAGE_RULES if kind == "fitness" else TODO_PAGE_RULES
+    pages = []
+    for key, title, purpose, keywords in rules:
+        matched = [word for word in keywords if word in lowered]
+        pages.append(
+            {
+                "key": key,
+                "title": title,
+                "purpose": purpose,
+                "sections": list(SCREEN_SECTIONS[key]),
+                "source": "requirements-keywords" if matched else "template-default",
+                "matched_keywords": matched,
+            }
+        )
+    matched_requirements = [
+        label
+        for label, keywords in REQUIREMENT_LABELS[kind]
+        if any(word in lowered for word in keywords)
+    ]
+    features = [
+        "crud",
+        "form-validation",
+        "api-connection",
+        "generated-tests",
+        "error-auto-fix",
+        "readme",
+        "local-startup",
+        "docker-compose",
+    ]
+    if kind == "fitness":
+        features.extend(["multi-page", "history-search", "progress-chart"])
+    return {
+        "kind": kind,
+        "source": "requirements-keywords",
+        "pages": pages,
+        "features": features,
+        "matched_requirements": matched_requirements or ["基本CRUD"],
+    }
+
+
+def render_screen_plan(plan: dict) -> str:
+    lines = []
+    for page in plan.get("pages", []):
+        sections = " / ".join(page.get("sections", []))
+        matched = ", ".join(page.get("matched_keywords", [])) or "template-default"
+        lines.append(
+            f"- **{page['title']}**: {page['purpose']} "
+            f"（セクション: {sections} / 根拠: {matched}）"
+        )
+    matched_all = ", ".join(plan.get("matched_requirements", []))
+    features = ", ".join(plan.get("features", []))
+    lines.append(f"- 検出した要件: {matched_all}")
+    lines.append(f"- 生成機能: {features}")
+    return "\n".join(lines)
+
+
 def _detect_kind(spec: str) -> str:
     lowered = spec.lower()
     if any(keyword in lowered for keyword in FITNESS_KEYWORDS):
@@ -2528,10 +2646,12 @@ def generate_web_app(
     fallback_slug = "fitness-app" if kind == "fitness" else "todo-app"
     slug = re.sub(r"[^a-z0-9]+", "-", workspace.name.lower()).strip("-") or fallback_slug
     description = spec.strip()
+    screen_plan = build_screen_plan(spec, kind)
     replacements = {
         "__TITLE__": app_title,
         "__SLUG__": slug,
         "__DESCRIPTION__": description,
+        "__SCREEN_PLAN__": render_screen_plan(screen_plan),
     }
     pattern = re.compile("|".join(re.escape(key) for key in replacements))
     templates = FITNESS_TEMPLATES if kind == "fitness" else TEMPLATES
@@ -2548,4 +2668,5 @@ def generate_web_app(
         workspace=str(workspace),
         spec=description,
         files=files,
+        screen_plan=screen_plan,
     )
