@@ -49,6 +49,10 @@ class CodingAgentResult:
     duplicate_calls: int = 0
     errors: list[str] = field(default_factory=list)
     duration_ms: int = 0
+    llm_calls: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    inference_ms: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -64,6 +68,10 @@ class CodingAgentResult:
             "duplicate_calls": self.duplicate_calls,
             "errors": list(self.errors),
             "duration_ms": self.duration_ms,
+            "llm_calls": self.llm_calls,
+            "tokens_in": self.tokens_in,
+            "tokens_out": self.tokens_out,
+            "inference_ms": self.inference_ms,
         }
 
 
@@ -287,6 +295,13 @@ class LocalCodingAgent:
                 result.errors.append(f"LLM: {exc}")
                 break
 
+            metrics = reply.metrics or {}
+            result.llm_calls += 1
+            result.tokens_in += int(metrics.get("prompt_eval_count") or 0)
+            result.tokens_out += int(metrics.get("eval_count") or 0)
+            result.inference_ms += int(
+                metrics.get("wall_ms") or metrics.get("total_duration_ms") or 0
+            )
             messages.append({"role": "assistant", "content": reply.content})
             calls = list(reply.tool_calls)
             if not calls:
@@ -491,6 +506,10 @@ class LocalCodingAgent:
             "duplicate_calls": result.duplicate_calls,
             "errors": list(result.errors),
             "duration_ms": result.duration_ms,
+            "llm_calls": result.llm_calls,
+            "tokens_in": result.tokens_in,
+            "tokens_out": result.tokens_out,
+            "inference_ms": result.inference_ms,
             "tool_calls": [
                 {
                     "tool": call.get("tool"),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -41,6 +42,7 @@ from core.coding_review import (
 )
 from core.config import Settings
 from core.llm import LLMError, provider_from_settings
+from services.agent_ab_evaluation import AgentEvaluationError, run_ab_evaluation
 from services.coding_e2e import DEFAULT_TASK as E2E_DEFAULT_TASK
 from services.coding_e2e import DEFAULT_WORKSPACE as E2E_DEFAULT_WORKSPACE
 from services.coding_e2e import (
@@ -164,6 +166,21 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     evaluate.add_argument("--max-fixes", type=int, default=2, help="テスト失敗の最大修正回数")
     evaluate.add_argument("--timeout", type=float, default=180.0, help="LLM 応答のタイムアウト秒")
     evaluate.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    ab_eval = code_sub.add_parser(
+        "ab-eval", help="Coding Agent単独と Coding Agent + Multi-Agent Review を A/B 評価する"
+    )
+    ab_task = ab_eval.add_mutually_exclusive_group(required=True)
+    ab_task.add_argument("--task", help="評価する同一タスク")
+    ab_task.add_argument("--task-file", help="タスク内容のファイル")
+    ab_eval.add_argument("--model", help="評価に使う Ollama モデル（既定: 設定値）")
+    ab_eval.add_argument("--workspace", help="A/B 評価ワークスペースの接頭辞")
+    ab_eval.add_argument("--max-steps", type=int, default=8, help="最大ステップ数")
+    ab_eval.add_argument("--max-fixes", type=int, default=2, help="テスト失敗の最大修正回数")
+    ab_eval.add_argument("--timeout", type=float, default=180.0, help="LLM 応答のタイムアウト秒")
+    ab_eval.add_argument("--skip-install", action="store_true", help="Web アプリの依存インストールを省略")
+    ab_eval.add_argument("--verify-command", help="共通の検証コマンド（未指定なら pytest -q）")
+    ab_eval.add_argument("--json", action="store_true", help="JSON で出力する")
 
     e2e = code_sub.add_parser(
         "e2e", help="自然言語から Web アプリ生成・テスト・起動まで検証する"
@@ -562,6 +579,64 @@ def _run_evaluate(args, settings: Settings) -> int:
     return 0
 
 
+def _run_ab_evaluation(args, settings: Settings) -> int:
+    try:
+        task = _read_task(args)
+    except CodingAgentRunError as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    try:
+        verify_command = shlex.split(args.verify_command) if args.verify_command else None
+        report = run_ab_evaluation(
+            settings,
+            task=task,
+            model=args.model or settings.ollama_model,
+            workspace_prefix=args.workspace,
+            max_steps=args.max_steps,
+            max_fixes=args.max_fixes,
+            timeout_sec=args.timeout,
+            verify_command=verify_command,
+            install=not args.skip_install,
+        )
+    except (CodingAgentRunError, AgentEvaluationError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+        return 0
+    print("A/B 評価（Coding Agent単独 vs Coding Agent + Multi-Agent Review）")
+    print(f"タスク: {report['task']}")
+    print(f"モデル: {report['model']}")
+    print(f"レポート: {report['report_file']}")
+    for arm in ("A", "B"):
+        row = report["results"][arm]
+        metrics = row["metrics"]
+        rate = round(metrics["test_success_rate"] * 100, 1)
+        print(
+            f"[{arm}] {row['strategy']}: "
+            f"tests={metrics['tests_passed']}pass/{metrics['tests_failed']}fail "
+            f"rate={rate}% bugs={metrics['bugs_found']} "
+            f"security={metrics['security_findings']} "
+            f"impl={metrics['implementation_time_ms']}ms "
+            f"inference={metrics['inference_time_ms']}ms "
+            f"tokens={metrics['token_usage']['total']} "
+            f"fixes={metrics['fixes']}"
+        )
+    deltas = report["deltas"]
+    print(
+        "差分 (B-A): "
+        f"test_rate={deltas['test_success_rate']}, "
+        f"bugs={deltas['bugs_found']}, "
+        f"security={deltas['security_findings']}, "
+        f"impl_ms={deltas['implementation_time_ms']}, "
+        f"inference_ms={deltas['inference_time_ms']}, "
+        f"tokens={deltas['token_usage_total']}, "
+        f"fixes={deltas['fixes']}"
+    )
+    print("注意: 総合的な勝敗判定はせず、指標ごとに確認してください。")
+    return 0
+
+
 def _run_code_e2e(args, settings: Settings) -> int:
     try:
         if getattr(args, "task", None) or getattr(args, "task_file", None):
@@ -663,6 +738,8 @@ def run_coding(args: argparse.Namespace, settings: Settings) -> int:
         return _run_pr_plan(args, settings)
     if args.code_command == "evaluate":
         return _run_evaluate(args, settings)
+    if args.code_command == "ab-eval":
+        return _run_ab_evaluation(args, settings)
     if args.code_command == "e2e":
         return _run_code_e2e(args, settings)
     if args.code_command == "webapp":

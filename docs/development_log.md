@@ -738,3 +738,13 @@
 - 安全: 専用の新規ワークスペースのみを使用し、既存 TODO テンプレート・既存ワークスペース・既存データを変更しない。外部公開・commit/push/PR/merge なし。秘密情報・`.env` は生成しない。
 - テスト: ruff 成功、pytest 593 passed（#188 追加後）。
 - PR: 作成予定
+
+
+### #190 Agent Performance Evaluation（Coding Agent単独 vs Multi-Agent Review）
+
+- 変更: `agents/local_coding_agent.py`, `services/agent_ab_evaluation.py`, `ryotaos/coding_cli.py`, `tests/test_agent_ab_evaluation.py`, `docs/agent_performance_evaluation.md`, `docs/current_status.md`, `README.md`
+- 内容: Coding Agent の結果に `llm_calls` / `tokens_in` / `tokens_out` / `inference_ms` を記録するよう拡張。`run_ab_evaluation` と CLI `code ab-eval` を追加し、A（Coding Agent 単独）と B（Coding Agent + 決定論的 Multi-Agent 設計・コードレビュー）を、同じモデル・初回プロンプト・検証条件・別ワークスペースで評価する。テスト成功率、発見バグ数、セキュリティ指摘数、実装時間、推論時間、トークン使用量、修正回数を `data/workspace/<prefix>-ab-report.json` に保存する。B は `request_changes` かつ承認不要のときのみ指摘を渡した修正を最大1回実行し、承認必須時は自動修正しない。Web アプリ仕様では同じテンプレートを両方式に初期生成する。
+- 実機: `ab-eval-live-2` で `qwen2.5-coder:14b` / FizzBuzz タスクを評価。A/B とも 1 passed（成功率 1.0）、fixes 0。B はレビューで非 Security 懸念 1 件を記録（bugs_found 0→1）、security_findings 0。実装時間 A 83620ms / B 74317ms、推論時間 A 83215ms / B 73914ms、トークン合計 A 8837 / B 8809（実行順 A→B のウォームアップ・キャッシュと LLM 非決定性の影響を受けるため時間は参考値）。レポート `data/workspace/ab-eval-live-2-ab-report.json` を保存。
+- 安全: 別々の新規ワークスペースのみを使用し、既存データ・RyotaOS 本体を変更しない。ローカル Ollama のみで有料 API・外部送信なし。commit/push/PR/merge なし。Multi-Agent Review が有利と仮定せず総合判定をしない。
+- テスト: ruff 成功、pytest 601 passed（#190 追加後）。
+- PR: 作成予定
