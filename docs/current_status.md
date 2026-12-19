@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-19
-基準コミット: `bb2c45d`（#207 / #208 Dynamic Team Selection改善後）
+基準コミット: `44e6be4`（#209 / #210 Web App Generator改善後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,8 +16,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR は #208 マージ済み（`bb2c45d`） |
-| 未マージ PR | #209 Web App Generator 改善をレビュー中 |
+| main | クリーン。最新の機能 PR は #210 マージ済み（`44e6be4`） |
+| 未マージ PR | なし |
 | テスト | `pytest` 637 passed（#205 / #207 / #209 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
