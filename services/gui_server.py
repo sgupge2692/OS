@@ -1720,11 +1720,78 @@ def render_control(settings: Settings, review_task: str = "") -> str:
             item.get("id"),
             item.get("kind"),
             item.get("risk"),
+            "はい" if item.get("autonomous") else "いいえ",
             item.get("status"),
             item.get("created_at"),
             item.get("expires_at"),
         ]
         for item in approvals.get("pending") or []
+    ]
+    autonomous_tasks = data.get("autonomous_tasks") or []
+    current_tasks = data.get("current_tasks") or []
+    reviews = data.get("reviews") or []
+    autonomous_note = (
+        f"{len(current_tasks)} 件が実行中・承認待ち"
+        if current_tasks
+        else "実行中・承認待ちの自律開発タスクはありません"
+    )
+    current_task_rows = [
+        [
+            item.get("report_id"),
+            item.get("task"),
+            _badge(item.get("status")),
+            item.get("stage"),
+            item.get("branch"),
+            item.get("approval_status") or "-",
+        ]
+        for item in current_tasks
+    ]
+    autonomous_rows = [
+        [
+            item.get("timestamp"),
+            item.get("report_id"),
+            _badge(item.get("status")),
+            item.get("stage"),
+            item.get("branch"),
+            item.get("model"),
+            "{ok} {passed}pass/{failed}fail/{errors}err".format(
+                ok="OK" if (item.get("tests") or {}).get("ok") else "NG",
+                passed=(item.get("tests") or {}).get("passed", 0),
+                failed=(item.get("tests") or {}).get("failed", 0),
+                errors=(item.get("tests") or {}).get("errors", 0),
+            ),
+            item.get("review_decision") or "-",
+            "修正 {fixes} / 重複 {dups}".format(
+                fixes=(item.get("retries") or {}).get("fixes", 0),
+                dups=(item.get("retries") or {}).get("duplicate_calls", 0),
+            ),
+            f"{(item.get('timings') or {}).get('total_ms', 0)}ms",
+            (item.get("tokens") or {}).get("total", 0),
+            item.get("approval_id") or "-",
+        ]
+        for item in autonomous_tasks
+    ]
+    review_rows = [
+        [
+            item.get("report_id"),
+            item.get("task"),
+            item.get("design_decision") or "-",
+            "必要" if item.get("design_requires_approval") else "不要",
+            "{count}件 {topics}".format(
+                count=item.get("design_disagreements", 0),
+                topics=" / ".join(
+                    str(disagreement.get("topic") or "")
+                    for disagreement in (item.get("design_disagreement_items") or [])[:2]
+                ),
+            ).strip(),
+            item.get("review_decision") or "-",
+            "必要" if item.get("review_requires_approval") else "不要",
+            item.get("review_findings", 0),
+            item.get("security_findings", 0),
+            "はい" if item.get("merge_allowed") else "いいえ",
+            item.get("approval_status") or "-",
+        ]
+        for item in reviews
     ]
     history_rows = [
         [
@@ -1800,6 +1867,10 @@ def render_control(settings: Settings, review_task: str = "") -> str:
             item.get("runs"),
             item.get("errors"),
             item.get("avg_ms"),
+            item.get("inference_ms"),
+            item.get("tokens_in", 0),
+            item.get("tokens_out", 0),
+            item.get("tokens_total", 0),
             item.get("last_run"),
             item.get("last_status"),
         ]
@@ -1833,13 +1904,57 @@ def render_control(settings: Settings, review_task: str = "") -> str:
   <a class="pill" href="/notifications">通知</a>
 </div>
 <div class="grid">{''.join(cards)}</div>
+<h2>実行中の自律開発タスク</h2>
+<p class="muted">{escape(autonomous_note)}</p>
+<div class="section">{_table(
+  ["レポート", "タスク", "状態", "工程", "ブランチ", "承認"],
+  current_task_rows,
+)}</div>
+<h2>自律開発タスク（テスト・タイミング・再試行）</h2>
+<div class="section">{_table(
+  [
+    "日時",
+    "レポート",
+    "状態",
+    "工程",
+    "ブランチ",
+    "モデル",
+    "テスト",
+    "コードレビュー",
+    "再試行",
+    "時間",
+    "トークン",
+    "承認ID",
+  ],
+  autonomous_rows,
+)}</div>
+<h2>レビュー・意見の相違・Security</h2>
+<div class="section">{_table(
+  [
+    "レポート",
+    "タスク",
+    "設計判定",
+    "設計承認",
+    "意見の相違",
+    "コードレビュー",
+    "コード承認",
+    "指摘",
+    "Security",
+    "merge許可",
+    "承認状態",
+  ],
+  review_rows,
+)}</div>
 {review_html}
 <h2>Agent 状態</h2>
 <div class="section">{_table(["Agent", "役割", "状態", "最終実行", "Skill", "詳細"], agent_rows)}</div>
 <h2>実行中のジョブ</h2>
 <div class="section">{_table(["ID", "状態", "科目", "ファイル", "更新", "試行"], running_rows)}</div>
-<h2>承認待ち操作</h2>
-<div class="section">{_table(["ID", "操作", "リスク", "状態", "作成", "期限"], pending_rows)}</div>
+<h2>承認待ち操作（high リスク・自律開発の承認を含む）</h2>
+<div class="section">{_table(
+  ["ID", "操作", "リスク", "自律開発", "状態", "作成", "期限"],
+  pending_rows,
+)}</div>
 <p class="muted">詳細・承認・監査は承認フローのログイン後に
 <a href="/write">Approval Center</a> と <a href="/write/audit">Audit Dashboard</a> で確認できます。</p>
 <h2>Agent 実行分析</h2>
@@ -1851,8 +1966,22 @@ def render_control(settings: Settings, review_task: str = "") -> str:
 <div class="section">{_table(["Skill", "呼び出し", "エラー", "平均(ms)", "最終実行", "最終状態"], skill_rows)}</div>
 <h2>Tool Calling 成功率</h2>
 <div class="section">{_table(["Tool", "呼び出し", "成功", "失敗", "成功率", "平均(ms)"], tool_rows)}</div>
-<h2>モデル使用状況</h2>
-<div class="section">{_table(["モデル", "実行", "エラー", "平均(ms)", "最終実行", "最終状態"], model_rows)}</div>
+<h2>モデル使用状況（トークン・推論時間）</h2>
+<div class="section">{_table(
+  [
+    "モデル",
+    "実行",
+    "エラー",
+    "平均(ms)",
+    "推論平均(ms)",
+    "トークン(input)",
+    "トークン(output)",
+    "トークン合計",
+    "最終実行",
+    "最終状態",
+  ],
+  model_rows,
+)}</div>
 <h2>エラー分類</h2>
 <div class="section">{_table(["分類", "件数", "例"], category_rows)}</div>
 <h2>Main Agent 実行履歴</h2>

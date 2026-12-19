@@ -22,7 +22,9 @@ from services.downloads_watcher import watcher_status
 
 AGENT_LOG_NAME = "agent_executions.jsonl"
 CODING_LOG_NAME = "coding_agent.jsonl"
+AUTONOMOUS_LOG_NAME = "autonomous_development.jsonl"
 OPERATIONS_DB_NAME = "gui_operations.db"
+AUTONOMOUS_DELIVERY_KIND = "dev.autonomous.deliver"
 PENDING_STATUSES = ("DRAFT", "PREVIEWED", "PREVIEW_STALE", "APPROVED", "EXECUTING")
 ERROR_STATUSES = ("FAILED", "EXECUTION_UNKNOWN")
 HISTORY_LIMIT = 20
@@ -250,6 +252,7 @@ def _approvals(settings: Settings, *, limit: int = HISTORY_LIMIT) -> dict:
                     "status": row["status"],
                     "created_at": row["created_at"],
                     "expires_at": row["expires_at"],
+                    "autonomous": row["kind"] == AUTONOMOUS_DELIVERY_KIND,
                 }
                 for row in _rows(
                     connection,
@@ -269,6 +272,7 @@ def _approvals(settings: Settings, *, limit: int = HISTORY_LIMIT) -> dict:
                     "status": row["status"],
                     "finished_at": row["finished_at"],
                     "error": _short(row["error"], 200),
+                    "autonomous": row["kind"] == AUTONOMOUS_DELIVERY_KIND,
                 }
                 for row in _rows(
                     connection,
@@ -360,6 +364,11 @@ def _normalize_entry(entry: dict, *, agent: str, default_skill: str | None = Non
         "trace_id": entry.get("trace_id") or "",
         "duration_ms": _optional_int(entry.get("duration_ms")),
         "model": entry.get("model"),
+        "fixes": _optional_int(entry.get("fixes")),
+        "llm_calls": _optional_int(entry.get("llm_calls")),
+        "tokens_in": _optional_int(entry.get("tokens_in")),
+        "tokens_out": _optional_int(entry.get("tokens_out")),
+        "inference_ms": _optional_int(entry.get("inference_ms")),
         "tool_calls": tool_calls,
         "tests": tests,
     }
@@ -574,6 +583,13 @@ def _model_usage(entries: list[dict]) -> list[dict]:
     result = []
     for model, items in groups.items():
         items = sorted(items, key=lambda item: str(item.get("timestamp") or ""), reverse=True)
+        tokens_in = sum(_optional_int(item.get("tokens_in")) or 0 for item in items)
+        tokens_out = sum(_optional_int(item.get("tokens_out")) or 0 for item in items)
+        inference_values = [
+            value
+            for value in (_optional_int(item.get("inference_ms")) for item in items)
+            if value is not None
+        ]
         result.append(
             {
                 "model": model,
@@ -581,10 +597,177 @@ def _model_usage(entries: list[dict]) -> list[dict]:
                 "errors": sum(1 for item in items if _is_error(item)),
                 "last_run": items[0].get("timestamp"),
                 "last_status": items[0].get("status"),
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "tokens_total": tokens_in + tokens_out,
+                "inference_ms": (
+                    round(sum(inference_values) / len(inference_values))
+                    if inference_values
+                    else None
+                ),
                 **_duration_stats(items),
             }
         )
     return sorted(result, key=lambda item: (-item["runs"], item["model"]))
+
+
+def _approval_state_map(settings: Settings) -> dict[str, dict]:
+    path = settings.data_root / OPERATIONS_DB_NAME
+    if not path.exists():
+        return {}
+    try:
+        with _readonly(path) as connection:
+            rows = _rows(
+                connection,
+                "SELECT id, kind, risk, status, error FROM gui_operations",
+            )
+    except sqlite3.Error:
+        return {}
+    return {
+        str(row["id"]): {
+            "kind": row["kind"],
+            "risk": row["risk"],
+            "status": row["status"],
+            "error": _short(row["error"], 200),
+        }
+        for row in rows
+    }
+
+
+def _autonomous_tasks(settings: Settings, *, limit: int = HISTORY_LIMIT) -> dict:
+    path = settings.data_root / "logs" / AUTONOMOUS_LOG_NAME
+    result: dict = {
+        "available": path.exists(),
+        "tasks": [],
+        "current": [],
+        "reviews": [],
+    }
+    if not path.exists():
+        return result
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            lines = deque(handle, maxlen=limit)
+    except OSError as exc:
+        result["error"] = str(exc)
+        return result
+    approval_states = _approval_state_map(settings)
+    items: list[dict] = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        approval_id = entry.get("approval_id")
+        approval_state = approval_states.get(str(approval_id)) if approval_id else None
+        status = str(entry.get("status") or "unknown")
+        tests = entry.get("tests") if isinstance(entry.get("tests"), dict) else {}
+        retries = entry.get("retries") if isinstance(entry.get("retries"), dict) else {}
+        timings = entry.get("timings") if isinstance(entry.get("timings"), dict) else {}
+        tokens = entry.get("tokens") if isinstance(entry.get("tokens"), dict) else {}
+        items.append(
+            {
+                "timestamp": entry.get("timestamp"),
+                "report_id": entry.get("report_id"),
+                "task": _short(entry.get("task"), 200),
+                "status": status,
+                "stage": entry.get("stage"),
+                "source": entry.get("source"),
+                "branch": entry.get("branch"),
+                "base": entry.get("base"),
+                "worktree": entry.get("worktree"),
+                "model": entry.get("model"),
+                "tests": {
+                    "ok": bool(tests.get("ok")),
+                    "passed": _optional_int(tests.get("passed")) or 0,
+                    "failed": _optional_int(tests.get("failed")) or 0,
+                    "errors": _optional_int(tests.get("errors")) or 0,
+                },
+                "design_decision": entry.get("design_decision"),
+                "design_requires_approval": bool(entry.get("design_requires_approval")),
+                "design_disagreements": _optional_int(entry.get("design_disagreements")) or 0,
+                "design_disagreement_items": [
+                    {
+                        "topic": _short(item.get("topic"), 80),
+                        "summary": _short(item.get("summary"), 200),
+                        "requires_user_approval": bool(item.get("requires_user_approval")),
+                    }
+                    for item in (entry.get("design_disagreement_items") or [])
+                    if isinstance(item, dict)
+                ],
+                "review_decision": entry.get("review_decision"),
+                "review_requires_approval": bool(entry.get("review_requires_approval")),
+                "review_findings": _optional_int(entry.get("review_findings")) or 0,
+                "review_finding_items": [
+                    _short(item, 200) for item in (entry.get("review_finding_items") or [])
+                ],
+                "security_findings": _optional_int(entry.get("security_findings")) or 0,
+                "merge_allowed": bool(entry.get("merge_allowed")),
+                "merge_reasons": [_short(item, 200) for item in (entry.get("merge_reasons") or [])],
+                "retries": {
+                    "fixes": _optional_int(retries.get("fixes")) or 0,
+                    "duplicate_calls": _optional_int(retries.get("duplicate_calls")) or 0,
+                    "steps": _optional_int(retries.get("steps")) or 0,
+                },
+                "timings": {
+                    "total_ms": _optional_int(timings.get("total_ms")) or 0,
+                    "branch_ms": _optional_int(timings.get("branch_ms")) or 0,
+                    "design_ms": _optional_int(timings.get("design_ms")) or 0,
+                    "implement_ms": _optional_int(timings.get("implement_ms")) or 0,
+                    "test_ms": _optional_int(timings.get("test_ms")) or 0,
+                    "review_ms": _optional_int(timings.get("review_ms")) or 0,
+                },
+                "tokens": {
+                    "input": _optional_int(tokens.get("input")) or 0,
+                    "output": _optional_int(tokens.get("output")) or 0,
+                    "total": _optional_int(tokens.get("total")) or 0,
+                },
+                "approval_id": approval_id,
+                "approval_status": (
+                    approval_state.get("status")
+                    if approval_state
+                    else entry.get("approval_status")
+                ),
+                "approval_risk": (
+                    approval_state.get("risk")
+                    if approval_state
+                    else entry.get("approval_risk")
+                ),
+                "approval_error": approval_state.get("error") if approval_state else None,
+                "report_file": entry.get("report_file"),
+            }
+        )
+    tasks = list(reversed(items))
+    result["tasks"] = tasks
+    result["current"] = [
+        item
+        for item in tasks
+        if item["status"] in ("running", "awaiting_approval", "needs_approval")
+        or item["approval_status"] in ("PREVIEWED", "APPROVED", "EXECUTING")
+    ]
+    result["reviews"] = [
+        {
+            "report_id": item["report_id"],
+            "task": item["task"],
+            "design_decision": item["design_decision"],
+            "design_requires_approval": item["design_requires_approval"],
+            "design_disagreements": item["design_disagreements"],
+            "design_disagreement_items": item["design_disagreement_items"],
+            "review_decision": item["review_decision"],
+            "review_requires_approval": item["review_requires_approval"],
+            "review_findings": item["review_findings"],
+            "review_finding_items": item["review_finding_items"],
+            "security_findings": item["security_findings"],
+            "merge_allowed": item["merge_allowed"],
+            "merge_reasons": item["merge_reasons"],
+            "approval_id": item["approval_id"],
+            "approval_status": item["approval_status"],
+        }
+        for item in tasks
+        if item["design_decision"] or item["review_decision"]
+    ]
+    return result
 
 
 def _agent_state(log: dict, *, now: datetime) -> str:
@@ -607,6 +790,7 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
     watcher = watcher_status(settings)
     coding = _coding(settings)
     coding_log = _coding_log(settings)
+    autonomous = _autonomous_tasks(settings)
     analytics_entries = _analytics_entries(settings)
     agent_analytics = _agent_analytics(analytics_entries)
     main_analytics = next(
@@ -704,6 +888,11 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
         "error_categories": _error_categories(analytics_entries),
         "tool_calling": _tool_calling(analytics_entries),
         "model_usage": _model_usage(analytics_entries),
+        "autonomous": autonomous,
+        "autonomous_tasks": autonomous.get("tasks", []),
+        "current_tasks": autonomous.get("current", []),
+        "reviews": autonomous.get("reviews", []),
+        "pending_approvals": approvals.get("pending", []),
         "errors": errors[:HISTORY_LIMIT],
         "running_jobs": jobs.get("active_jobs", []),
     }
