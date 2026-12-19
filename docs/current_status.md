@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-19
-基準コミット: `bdd5fc3`（#197 / #198 Agent Benchmark 後）
+基準コミット: `51ce7ad`（#199 / #200 Failure Learning 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,9 +16,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR は #198 マージ済み（`bdd5fc3`） |
-| 未マージ PR | #199 Failure Learning をレビュー中（#197 は #198 でマージ済み `bdd5fc3`） |
-| テスト | `pytest` 626 passed（#199 追加後） |
+| main | クリーン。最新の機能 PR は #200 マージ済み（`51ce7ad`） |
+| 未マージ PR | #201 Dynamic Team Selection をレビュー中 |
+| テスト | `pytest` 634 passed（#201 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -55,6 +55,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/tools.py`: Coding Agent 向け Tool Registry。workspace 制限、読み/書き/実行権限、サイズ制限、秘密情報拒否、timeout、実行ログ、重複防止。
 - `agents/local_coding_agent.py` / `ryotaos/coding_cli.py code agent`: ローカル LLM による生成・編集・テスト・最大3回修正。`data/workspace` のみを操作し、commit/push/PR/merge は行わない。任意で Failure Learning を利用し、失敗分類を記録して次回の同種タスクへ安全な固定ガイダンスのみを追加する。
 - `services/failure_learning.py` / `ryotaos/coding_cli.py code failures`: Coding Agent の失敗を9分類し、秘密情報をサニタイズして `data/logs/failure_learning.jsonl` に保存。同一タスク種別の上位2分類の固定ガイダンスだけを次回プロンプトへ適用し、生の過去内容は再利用しない。安全ルール・権限・承認ゲートは変更しない。`code failures` で集計・最近の失敗・適用予定対策を表示する。
+- `services/team_selection.py` / `ryotaos/coding_cli.py code team`: タスク種別・難易度・リスクを決定論的に判定し、既存8役職から必須3役職（PM/Engineer/QA）と条件付き追加役職（CTO/Security/UI-UX/DevOps/CEO）を選択する。選択理由・除外理由・リスク根拠・独立検証でない旨を返し、`build_design_review` / `code design --llm --team` / `code auto` のレポート要約へ連携。高リスク時は承認要否を立てるのみで安全ルールを緩和しない。
 - `services/approval_flow.py` / `services/gui_write_server.py`: プレビュー・承認・拒否・Dry-run実行・監査・通知・一括承認・Undo設計・自然言語案のGUI。ドメインDBへ書き込まない。
 - `services/web_app_generator.py` / `ryotaos/coding_cli.py code webapp`: 自然言語の仕様から TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下にテンプレート生成。筋トレ管理は `/api/workouts` CRUD と `FITNESS_DB_PATH` を持つ。既存ファイルは `--force` なしで拒否し、commit/push は行わない。`/healthz`・frontend Dockerfile・Vitest・loopback 限定 Compose を含み、`scripts/webapp_e2e.py` と `code e2e`（筋トレ管理は設計レビュー・レビュー保存・Docker Compose 検証も含む）で検証済み。
 - `services/agent_ab_evaluation.py` / `ryotaos/coding_cli.py code ab-eval`: Coding Agent 単独（A）と Coding Agent + Multi-Agent Review（B）を同一モデル・プロンプト・テスト条件・別ワークスペースで比較し、テスト成功率・発見バグ数・セキュリティ指摘数・実装/推論時間・トークン使用量・修正回数をレポート JSON に保存する。総合的な勝敗判定はせず、レビューが承認必須の場合は自動修正しない。

@@ -784,3 +784,12 @@
 - 安全: 過去の生のタスク文・エラー文・Tool 引数はプロンプトへ再利用せず、固定ガイダンスのみを渡す（`weakens_rules=false` / `raw_content_excluded=true`）。秘密情報は `[REDACTED]` に置換し、ファイル内容は保存しない。安全ルール・権限・承認ゲート・ワークスペース制限は変更しない。学習ログの読み書き失敗で Agent 実行を壊さない。
 - テスト: ruff 成功、pytest 626 passed（#199 追加後）。
 - PR: 作成予定
+
+
+### #201 Dynamic Team Selection（タスク種別・難易度・リスクに応じた役職選択と理由記録）
+
+- 変更: `services/team_selection.py`, `agents/agent_company.py`, `services/autonomous_development.py`, `ryotaos/coding_cli.py`, `tests/test_team_selection.py`, `docs/team_selection.md`, `docs/current_status.md`, `README.md`
+- 内容: タスク種別（11種）・難易度（low/medium/high）・リスク（low/medium/high）をキーワードと件数・長さ・ファイル数・テスト失敗から決定論的に判定し、既存 Role Registry の8役職からチームを選択する。必須は PM / Software Engineer / QA の3役職で、CTO / Security / UI-UX / DevOps / CEO を条件付きで追加する。選択理由・除外理由・判定シグナル・高リスク承認要否・独立検証でない旨を返し、`build_design_review` と `coding_context`、`code auto` のレポート要約へ記録する。`code team` で単体表示、`code design --llm --team` で選択役職のみの LLM レビューに対応。
+- 安全: 既存 Role Registry の役職のみを選択し、未登録役職・安全ルールを上書きできる役職を拒否する。`safety_rules_relaxed=false` / `can_override_safety=false` を常に記録し、高リスク判定は承認ゲートを追加する方向にのみ働く。LLM・有料 API・外部送信・DB 書き込みなし。既存の8役職設計意見は互換性のため維持する。
+- テスト: ruff 成功、pytest 634 passed（#201 追加後）。
+- PR: 作成予定

@@ -418,6 +418,7 @@ python3 -m ryotaos code ab-eval --task "FizzBuzz の関数と pytest テスト�
 python3 -m ryotaos code benchmark --list
 python3 -m ryotaos code benchmark --workspace bench-all --model qwen2.5-coder:14b
 python3 -m ryotaos code failures --task "pytest の失敗を修正する" --json
+python3 -m ryotaos code team --task "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って"
 python3 -m ryotaos code auto --task "FizzBuzz の関数と pytest テストを作り、テストを通して" --workspace auto-fizzbuzz
 python3 -m ryotaos code auto-approve --operation-id <operation_id> --confirm-phrase <confirm_phrase> --reauth
 python3 -m ryotaos code e2e --task "TODO管理Webアプリを作って" --workspace coding-e2e-todo
@@ -437,7 +438,8 @@ python3 -m ryotaos code e2e --task "React + FastAPI + SQLiteで筋トレ管理We
 - 自然言語から TODO / 筋トレ管理 Web アプリの生成・テスト・修正・ローカル起動・Docker Compose・Multi-Agent レビュー保存まで検証する `code e2e`
 - 8 課題（バグ修正・pytest 調査・FastAPI・SQLite・React・TypeScript・Web アプリ生成・リファクタリング）を独立ワークスペースで実行し、成功率・時間・トークン・メモリ・セキュリティ違反を測る `code benchmark`
 - Coding Agent の失敗を分類・サニタイズ保存し、次回の同種タスクへ安全な固定ガイダンスだけを適用する Failure Learning（`code agent` / `code auto` で自動適用、`code failures` で確認）。安全ルール・承認は緩和しない
-- 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/agent_benchmark.md` / `docs/failure_learning.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
+- タスク種別・難易度・リスクから8役職の動的チームを選択し、選択/除外理由とリスク根拠を記録する `code team` / `code design --llm --team`。安全ルールは緩和せず、高リスク時は承認を追加する
+- 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/agent_benchmark.md` / `docs/failure_learning.md` / `docs/team_selection.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
 
 ### Web App Generator (CLI)
 自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。

@@ -69,6 +69,7 @@ from services.failure_learning import (
     load_failure_records,
     summarize_failures,
 )
+from services.team_selection import TeamSelectionError, select_team
 from services.web_app_generator import (
     WebAppError,
     detect_web_app_kind,
@@ -107,6 +108,11 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     design_task.add_argument("--task-file", help="タスク内容のファイル")
     design.add_argument(
         "--llm", action="store_true", help="ローカル Ollama で役職別レビューも実行する"
+    )
+    design.add_argument(
+        "--team",
+        action="store_true",
+        help="動的チーム選択の役職だけを --llm レビュー対象にする",
     )
     design.add_argument("--model", help="Ollama モデル（既定: 設定値）")
     design.add_argument(
@@ -214,6 +220,16 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     benchmark.add_argument("--list", action="store_true", help="評価課題の一覧を表示する")
     benchmark.add_argument("--json", action="store_true", help="JSON で出力する")
 
+    team = code_sub.add_parser(
+        "team", help="タスク種別・難易度・リスクから実行する役職と理由を表示する"
+    )
+    team_task = team.add_mutually_exclusive_group(required=True)
+    team_task.add_argument("--task", help="タスク内容")
+    team_task.add_argument("--task-file", help="タスク内容のファイル")
+    team.add_argument("--files", help="対象ファイルのカンマ区切り（難易度・リスク判定用）")
+    team.add_argument("--tests-failed", action="store_true", help="テスト失敗ありとして判定する")
+    team.add_argument("--json", action="store_true", help="JSON で出力する")
+
     failures = code_sub.add_parser(
         "failures", help="失敗学習の分類集計と次回適用する安全な対策を表示する"
     )
@@ -285,6 +301,13 @@ def _print_design(design: dict) -> None:
     print(f"  独立検証: {independent}")
     if verification.get("note"):
         print(f"  注意: {verification['note']}")
+    team = design.get("team_selection") or {}
+    if team:
+        print(f"  動的チーム: {team.get('summary')}")
+        print(
+            "  選択役職: "
+            + ", ".join(item.get("key", "") for item in team.get("selected_roles") or [])
+        )
     for disagreement in design.get("disagreements") or []:
         print(f"  意見の相違 [{disagreement.get('topic')}]: {disagreement.get('summary')}")
     for opinion in design.get("opinions") or []:
@@ -525,18 +548,24 @@ def _run_design(args, settings: Settings) -> int:
             except LLMError as exc:
                 unavailable_reason = str(exc)
             model = getattr(args, "model", None) or settings.ollama_model
+            selected_roles = None
+            if getattr(args, "team", False):
+                selected_roles = deterministic["team_selection"]["selected_role_keys"]
             llm_review = run_llm_role_review(
                 task,
                 provider=provider,
                 model=model,
+                role_keys=selected_roles,
                 max_roles=getattr(args, "max_roles", DEFAULT_MAX_ROLES),
                 timeout_sec=getattr(args, "timeout", DEFAULT_TIMEOUT_SEC),
                 max_total_sec=getattr(args, "max_total_time", DEFAULT_MAX_TOTAL_SEC),
                 unavailable_reason=unavailable_reason,
             ).to_dict()
+            if selected_roles is not None:
+                llm_review["team_selection"] = deterministic["team_selection"]
         else:
             llm_review = None
-    except (CodingAgentRunError, DesignError, LLMReviewError) as exc:
+    except (CodingAgentRunError, DesignError, LLMReviewError, TeamSelectionError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
     if args.json:
@@ -774,6 +803,45 @@ def _run_benchmark(args: argparse.Namespace, settings: Settings) -> int:
         f"memory_peak={summary['memory_peak_mb']}MB "
         f"security={summary['security_violations']}"
     )
+    return 0
+
+
+def _run_team(args: argparse.Namespace, settings: Settings) -> int:
+    try:
+        task = _read_task(args)
+        files = (
+            [item.strip() for item in args.files.split(",") if item.strip()]
+            if getattr(args, "files", None)
+            else None
+        )
+        selection = select_team(
+            task,
+            files=files,
+            tests_failed=bool(getattr(args, "tests_failed", False)),
+        )
+    except (CodingAgentRunError, TeamSelectionError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(selection, ensure_ascii=False))
+        return 0
+    print("動的チーム選択（決定論的ルール・独立検証ではない）")
+    print(f"概要: {selection['summary']}")
+    print(
+        f"タスク種別: {selection['task_type']} / "
+        f"難易度: {selection['difficulty']['level']} "
+        f"(score={selection['difficulty']['score']}) / "
+        f"リスク: {selection['risk']['level']}"
+    )
+    if selection["risk"].get("requires_user_approval"):
+        print("注意: 高リスクのためユーザー承認が必要です（安全ルールは緩和しません）")
+    print("選択役職:")
+    for item in selection["selected_roles"]:
+        print(f"  - {item['key']} ({item['name']}): {item['reasons'][0]}")
+    if selection["excluded_roles"]:
+        print("除外役職:")
+        for item in selection["excluded_roles"]:
+            print(f"  - {item['key']}: {item['reason']}")
     return 0
 
 
@@ -1043,6 +1111,8 @@ def run_coding(args: argparse.Namespace, settings: Settings) -> int:
         return _run_ab_evaluation(args, settings)
     if args.code_command == "benchmark":
         return _run_benchmark(args, settings)
+    if args.code_command == "team":
+        return _run_team(args, settings)
     if args.code_command == "failures":
         return _run_failures(args, settings)
     if args.code_command == "e2e":
