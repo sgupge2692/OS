@@ -10,9 +10,22 @@ Coding Agent の失敗実行を分類・保存し、次回の同種タスクへ�
 
 ## 失敗分類
 
-`security_rejected` / `timeout` / `llm_error` / `fix_limit` / `test_failure` / `tool_error` / `max_steps` / `requirement_unclear` / `other`。
+`security_rejected` / `timeout` / `context_insufficient` / `git_error` / `file_path_error` / `invalid_code` / `llm_error` / `fix_limit` / `test_failure` / `repeated_operation` / `tool_error` / `max_steps` / `requirement_unclear` / `other`。
 
-分類は `status != completed` またはテスト失敗の結果に対して行う。
+指定された対象との対応:
+
+| 対象 | 分類 |
+|---|---|
+| Tool Calling 失敗 | `tool_error` |
+| 同一操作の繰り返し | `repeated_operation` |
+| テスト失敗 | `test_failure` |
+| 不正なコード生成 | `invalid_code` |
+| ファイルパスの誤り | `file_path_error` |
+| Git 操作失敗 | `git_error` |
+| タイムアウト | `timeout` |
+| コンテキスト不足 | `context_insufficient` |
+
+分類は `status != completed` またはテスト失敗の結果に対して行う。セキュリティ違反・拒否は常に最優先で `security_rejected` とし、同じ失敗を別手段で回避することを促さない。
 
 ## 記録内容
 
