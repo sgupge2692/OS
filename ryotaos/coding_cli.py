@@ -43,6 +43,11 @@ from core.coding_review import (
 from core.config import Settings
 from core.llm import LLMError, provider_from_settings
 from services.agent_ab_evaluation import AgentEvaluationError, run_ab_evaluation
+from services.agent_benchmark import (
+    BenchmarkError,
+    list_benchmark_cases,
+    run_agent_benchmark,
+)
 from services.autonomous_development import (
     ApprovalRequiredError,
     AutonomousDevelopmentError,
@@ -188,6 +193,20 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     ab_eval.add_argument("--skip-install", action="store_true", help="Web アプリの依存インストールを省略")
     ab_eval.add_argument("--verify-command", help="共通の検証コマンド（未指定なら pytest -q）")
     ab_eval.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    benchmark = code_sub.add_parser(
+        "benchmark", help="8課題の自律開発ベンチマークを独立ワークスペースで実行する"
+    )
+    benchmark.add_argument("--model", help="評価に使う Ollama モデル（既定: 設定値）")
+    benchmark.add_argument("--workspace", help="ベンチマークワークスペースの接頭辞")
+    benchmark.add_argument(
+        "--cases", help="実行する課題 ID のカンマ区切り（未指定なら全8課題）"
+    )
+    benchmark.add_argument("--max-steps", type=int, default=8, help="最大ステップ数")
+    benchmark.add_argument("--max-fixes", type=int, default=2, help="テスト失敗の最大修正回数")
+    benchmark.add_argument("--timeout", type=float, default=180.0, help="LLM 応答のタイムアウト秒")
+    benchmark.add_argument("--list", action="store_true", help="評価課題の一覧を表示する")
+    benchmark.add_argument("--json", action="store_true", help="JSON で出力する")
 
     e2e = code_sub.add_parser(
         "e2e", help="自然言語から Web アプリ生成・テスト・起動まで検証する"
@@ -672,6 +691,74 @@ def _run_ab_evaluation(args, settings: Settings) -> int:
     return 0
 
 
+def _run_benchmark(args: argparse.Namespace, settings: Settings) -> int:
+    if args.list:
+        cases = list_benchmark_cases()
+        if args.json:
+            print(json.dumps({"cases": cases}, ensure_ascii=False))
+        else:
+            print("Agent Benchmark 課題一覧")
+            for case in cases:
+                print(
+                    f"- {case['id']} [{case['category']}] {case['title']} "
+                    f"(runner={case['runner']})"
+                )
+        return 0
+    case_ids = (
+        [item.strip() for item in args.cases.split(",") if item.strip()]
+        if args.cases
+        else None
+    )
+    try:
+        report = run_agent_benchmark(
+            settings,
+            model=args.model or settings.ollama_model,
+            workspace_prefix=args.workspace,
+            case_ids=case_ids,
+            max_steps=args.max_steps,
+            max_fixes=args.max_fixes,
+            timeout_sec=args.timeout,
+        )
+    except (BenchmarkError, LLMError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+        return 0
+    summary = report["summary"]
+    print("Agent Benchmark（独立ワークスペース・ローカル Ollama のみ）")
+    print(f"モデル: {report['model']}")
+    print(f"ワークスペース: {report['workspace_root']}")
+    print(f"レポート: {report['report_file']}")
+    for case in report["cases"]:
+        metrics = case["metrics"]
+        mark = "OK" if case["task_success"] else "NG"
+        print(
+            f"  [{mark}] {case['id']}: "
+            f"tests={metrics['tests_passed']}pass/{metrics['tests_failed']}fail "
+            f"rate={round(metrics['test_success_rate'] * 100, 1)}% "
+            f"fixes={metrics['fix_attempts']} "
+            f"time={metrics['execution_time_ms']}ms "
+            f"inference={metrics['inference_time_ms']}ms "
+            f"tokens={metrics['token_usage']['total']} "
+            f"memory={metrics['memory_usage_mb']}MB "
+            f"security={metrics['security_violations']}"
+        )
+    print(
+        "Summary: "
+        f"tasks={summary['tasks_succeeded']}/{summary['cases_total']} "
+        f"({round(summary['task_success_rate'] * 100, 1)}%) "
+        f"test_rate={round(summary['test_success_rate'] * 100, 1)}% "
+        f"fixes={summary['total_fix_attempts']} "
+        f"time={summary['total_execution_time_ms']}ms "
+        f"inference={summary['total_inference_time_ms']}ms "
+        f"tokens={summary['total_tokens']} "
+        f"memory_peak={summary['memory_peak_mb']}MB "
+        f"security={summary['security_violations']}"
+    )
+    return 0
+
+
 def _run_code_e2e(args, settings: Settings) -> int:
     try:
         if getattr(args, "task", None) or getattr(args, "task_file", None):
@@ -888,6 +975,8 @@ def run_coding(args: argparse.Namespace, settings: Settings) -> int:
         return _run_evaluate(args, settings)
     if args.code_command == "ab-eval":
         return _run_ab_evaluation(args, settings)
+    if args.code_command == "benchmark":
+        return _run_benchmark(args, settings)
     if args.code_command == "e2e":
         return _run_code_e2e(args, settings)
     if args.code_command == "auto":

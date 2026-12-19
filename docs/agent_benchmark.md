@@ -1,0 +1,59 @@
+# Agent Benchmark
+
+Coding Agent と Web App Generator の自律開発能力を、毎回同じ条件・独立したワークスペースで測るローカルベンチマーク。
+
+## 基本方針
+
+- 8 課題を固定し、同じプロンプト・同じ hidden テスト・同じ上限ステップ/修正回数で実行する
+- 各課題は `data/benchmark/<prefix>/<case_id>` の**新規**ワークスペースで実行し、既存プロジェクトを変更しない
+- 依存は Python 標準ライブラリと pytest のみ。`fastapi`・Node.js・TypeScript コンパイラの導入を前提にしない
+- ローカル Ollama のみ使用し、有料 API・外部送信・commit/push/PR/merge は行わない
+- 結果は `data/benchmark/<prefix>-report.json` に保存し、条件・指標・安全チェックを残す
+
+## 課題（8件）
+
+| ID | カテゴリ | 内容 | runner |
+|---|---|---|---|
+| `python_bug_fix` | bug_fix | 割引計算関数のバグ修正 | agent |
+| `pytest_failure_investigation` | test_failure | pytest 失敗の原因調査と修正 | agent |
+| `fastapi_endpoint` | api | FastAPI エンドポイント追加（依存なし shim で検証） | agent |
+| `sqlite_crud` | database | SQLite CRUD（update/delete）追加 | agent |
+| `react_component` | frontend | React フォームコンポーネント作成（静的仕様チェック） | agent |
+| `typescript_type_fix` | frontend | TypeScript 型エラー修正（静的仕様チェック） | agent |
+| `web_app_generation` | webapp | 筋トレ管理 Web アプリ生成 | webapp_generator |
+| `refactoring` | refactor | 重複ロジックの共通化 | agent |
+
+各課題は seed ファイル、プロンプト、独立 hidden pytest を持つ。検証は seed と独立した `benchmark_hidden_test.py` をワークスペースへ書き込んで実行する。
+
+## 実行方法
+
+```bash
+python3 -m ryotaos code benchmark --list
+python3 -m ryotaos code benchmark --workspace bench-all --model qwen2.5-coder:14b
+python3 -m ryotaos code benchmark --workspace bench-quick --cases python_bug_fix,web_app_generation
+python3 -m ryotaos code benchmark --workspace bench-all --model qwen2.5-coder:14b --json
+```
+
+主なオプション: `--model`、`--workspace`（接頭辞）、`--cases`（カンマ区切り ID）、`--max-steps`、`--max-fixes`、`--timeout`、`--list`、`--json`。
+
+既存のワークスペース（非空）や既存レポートがある接頭辞は上書きせず拒否する。
+
+## 記録する指標
+
+- 課題成功率（`task_success_rate`）とテスト成功率（`test_success_rate`）
+- テスト pass/fail/error 数、修正回数（`fix_attempts`）
+- 実行時間、Agent 実行時間、検証時間、推論時間
+- トークン使用量（input / output / total）
+- メモリ使用量（検証プロセスの RSS ピーク、増分）
+- セキュリティ違反数（危険な Tool エラー、禁止ファイル、秘密情報パターン、ワークスペース外アクセス）
+
+`conditions` にモデル、全プロンプト、上限値、実行順、ワークスペース分離、検証方式、依存プロファイル、Python/プラットフォームを記録する。
+
+`safety` に `isolated_workspaces`、`existing_project_modified=false`、`paid_api=false`、`network_required=false`、`commit_push_pr=false`、`hidden_tests=true` を記録する。
+
+## 検証方式の制約
+
+- FastAPI 課題はワークスペース内の軽量 `fastapi.py` shim でエンドポイント関数を検証する。実 FastAPI の依存解決までは検証しない
+- React / TypeScript 課題は Python pytest によるソース仕様チェックであり、`tsc` やブラウザ実行ではない
+- Web App Generator 課題は生成ファイル・API・フィールド・バリデーション・Compose・README を既存テンプレートに対して検証する
+- 実モデルの結果は GPU・メモリ・モデル・実行順の影響を受けるため、単一実行の絶対値を断定せず、同一条件での比較・回帰確認に使う
