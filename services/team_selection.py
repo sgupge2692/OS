@@ -11,7 +11,7 @@ import re
 
 from core.agent_roles import ROLES, SAFETY_INVARIANTS, get_role
 
-REQUIRED_ROLES = ("product_manager", "software_engineer", "qa_engineer")
+REQUIRED_ROLES = ("software_engineer", "qa_engineer")
 OPTIONAL_ROLES = ("ceo", "cto", "security_engineer", "ui_ux_designer", "devops_engineer")
 ROLE_ORDER = (
     "ceo",
@@ -188,13 +188,13 @@ COMPLEXITY_WORDS = (
     "graphql",
 )
 ROLE_MANDATORY_REASONS = {
-    "product_manager": "要件と受け入れ条件を明確化するため（全タスクで必須）",
     "software_engineer": "実装と既存テスト維持を担当するため（全タスクで必須）",
     "qa_engineer": "検証と回帰防止を担当するため（全タスクで必須）",
 }
 EXCLUSION_REASONS = {
-    "ceo": "高リスク・高難易度・セキュリティ案件ではないため最終統合は省略",
+    "ceo": "高難易度・Webアプリの最終統合が必要な案件ではないため省略",
     "cto": "小規模でアーキテクチャ変更を伴わないため設計統括は省略",
+    "product_manager": "小規模修正・セキュリティ専門タスクのため要件整理は既存仕様で十分と判断",
     "security_engineer": "高リスク・認証・秘密情報・外部公開のシグナルがないため省略",
     "ui_ux_designer": "UI・画面・フロントエンドの変更を含まないため省略",
     "devops_engineer": "CI・Docker・デプロイ変更を含まないため省略",
@@ -343,6 +343,15 @@ def _select_role_reasons(task_type: str, difficulty: str, risk: str, task: str) 
     reasons: dict[str, list[str]] = {
         key: [reason] for key, reason in ROLE_MANDATORY_REASONS.items()
     }
+    minimal_fix = (
+        difficulty == "low"
+        and risk == "low"
+        and task_type in ("bug_fix", "test", "docs")
+    )
+    if not minimal_fix and task_type != "security":
+        reasons["product_manager"] = [
+            "要件と受け入れ条件を明確化し、通常開発の進行を管理するため"
+        ]
     if difficulty in ("medium", "high") or task_type in (
         "api",
         "database",
@@ -359,7 +368,7 @@ def _select_role_reasons(task_type: str, difficulty: str, risk: str, task: str) 
         reasons["ui_ux_designer"] = [
             f"task_type={task_type} または UI 変更のため操作性・画面構成の確認が必要"
         ]
-    security_signal = risk == "high" or task_type in ("security", "webapp") or _has(
+    security_signal = risk == "high" or task_type == "security" or _has(
         lowered,
         ("認証", "auth", "secret", "秘密", "token", "外部公開", "削除", "delete", "個人データ"),
     )
@@ -368,7 +377,7 @@ def _select_role_reasons(task_type: str, difficulty: str, risk: str, task: str) 
             f"リスク={risk} / task_type={task_type} のため権限・秘密情報・承認要否の確認が必要"
         ]
     devops_signal = (
-        task_type in ("devops", "webapp")
+        task_type in ("devops", "webapp", "database", "security")
         or difficulty == "high"
         or _has(lowered, ("docker", "compose", "ci", "github actions", "デプロイ", "deploy"))
     )
@@ -376,9 +385,9 @@ def _select_role_reasons(task_type: str, difficulty: str, risk: str, task: str) 
         reasons["devops_engineer"] = [
             f"task_type={task_type} / 難易度={difficulty} のため CI・実行環境・運用手順の確認が必要"
         ]
-    if risk == "high" or difficulty == "high" or task_type in ("security", "webapp"):
+    if difficulty == "high" or task_type == "webapp":
         reasons["ceo"] = [
-            f"リスク={risk} / 難易度={difficulty} のため最終統合と承認判断が必要"
+            f"難易度={difficulty} / task_type={task_type} のため最終統合と承認判断が必要"
         ]
     return reasons
 

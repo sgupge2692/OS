@@ -35,7 +35,8 @@ def test_low_risk_simple_bug_fix_selects_minimum_mandatory_team():
     assert selection["difficulty"]["level"] == "low"
     assert selection["risk"]["level"] == "low"
     assert selection["selected_role_keys"] == list(REQUIRED_ROLES)
-    assert selection["team_size"] == 3
+    assert selection["selected_role_keys"] == ["software_engineer", "qa_engineer"]
+    assert selection["team_size"] == 2
     assert selection["risk"]["requires_user_approval"] is False
     assert selection["safety"]["safety_rules_relaxed"] is False
     assert selection["safety"]["can_override_safety"] is False
@@ -43,6 +44,7 @@ def test_low_risk_simple_bug_fix_selects_minimum_mandatory_team():
     assert {item["key"] for item in selection["excluded_roles"]} == {
         "ceo",
         "cto",
+        "product_manager",
         "security_engineer",
         "ui_ux_designer",
         "devops_engineer",
@@ -65,13 +67,43 @@ def test_task_type_and_risk_follow_task_signals():
     assert detect_task_type("挨拶を返す") == "general"
 
 
-def test_high_risk_auth_task_adds_security_and_ceo_with_approval():
+def test_requested_role_examples_stay_minimal():
+    small = select_team("Pythonのバグを修正する")
+    assert small["selected_role_keys"] == ["software_engineer", "qa_engineer"]
+    normal = select_team("FastAPIのエンドポイントを追加する")
+    assert normal["selected_role_keys"] == [
+        "cto",
+        "product_manager",
+        "software_engineer",
+        "qa_engineer",
+    ]
+    security = select_team("認証とDBのセキュリティを強化する")
+    assert security["selected_role_keys"] == [
+        "cto",
+        "software_engineer",
+        "qa_engineer",
+        "security_engineer",
+        "devops_engineer",
+    ]
+    assert security["team_size"] == 5
+    assert "ceo" not in security["selected_role_keys"]
+    assert "product_manager" not in security["selected_role_keys"]
+
+
+def test_high_risk_auth_task_adds_security_and_devops_with_approval():
     selection = select_team("認証機能を追加し、外部公開と削除を実装する")
     assert selection["task_type"] == "security"
     assert selection["risk"]["level"] == "high"
     assert selection["risk"]["requires_user_approval"] is True
-    assert "security_engineer" in selection["selected_role_keys"]
-    assert "ceo" in selection["selected_role_keys"]
+    assert set(selection["selected_role_keys"]) == {
+        "cto",
+        "software_engineer",
+        "qa_engineer",
+        "security_engineer",
+        "devops_engineer",
+    }
+    assert selection["team_size"] == 5
+    assert "ceo" not in selection["selected_role_keys"]
     assert selection["safety"]["high_risk_requires_approval"] is True
     assert selection["safety"]["safety_rules_relaxed"] is False
     assert "safety_invariants" in selection["safety"]
@@ -107,7 +139,8 @@ def test_sensitive_file_and_test_failure_raise_difficulty_and_risk():
     assert selection["risk"]["level"] == "high"
     assert selection["risk"]["requires_user_approval"] is True
     assert "security_engineer" in selection["selected_role_keys"]
-    assert "ceo" in selection["selected_role_keys"]
+    assert "ceo" not in selection["selected_role_keys"]
+    assert "product_manager" in selection["selected_role_keys"]
 
 
 def test_select_team_rejects_empty_task_and_invalid_files():
@@ -161,7 +194,8 @@ def test_cli_team_json_and_design_includes_team(tmp_path, capsys):
     assert coding_cli.run_coding(args, settings) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["task_type"] == "webapp"
-    assert payload["team_size"] == 8
+    assert payload["team_size"] == 7
+    assert "security_engineer" not in payload["selected_role_keys"]
     assert payload["difficulty"]["level"] == "high"
     assert payload["risk"]["level"] == "medium"
 
