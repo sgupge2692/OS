@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+from agents.agent_company import DesignError, build_design_review
 from agents.daily_assistant import DailyAssistant
 from agents.explain import explain_result
 from agents.main_agent import EXAMPLES, MainAgent
@@ -1559,8 +1560,121 @@ def render_exam(settings: Settings, course: str) -> str:
     return _page("試験問題", "/exam", content)
 
 
-def render_control(settings: Settings) -> str:
+def _render_multi_agent_review(
+    review_task: str, latest_tests: list[dict], pending_count: int
+) -> str:
+    form = f"""
+<form class="search" method="get" action="/control">
+  <label>設計レビューするタスク
+    <input type="search" name="task" value="{escape(review_task, quote=True)}"
+           maxlength="500" autocomplete="off"
+           placeholder="例: ReactとFastAPIでTODO管理アプリを作って">
+  </label>
+  <button type="submit">レビューを表示</button>
+  <a href="/control">クリア</a>
+</form>
+"""
+    header = f"<h2>Multi-Agent 設計レビュー</h2>{form}"
+    if not review_task:
+        return header + (
+            '<p class="empty">タスクを入力すると、8役職の意見・懸念・代替案・'
+            "意見の相違・最終判断を表示します（決定論的レビュー・読み取り専用）。</p>"
+        )
+    try:
+        review = build_design_review(review_task).to_dict()
+    except DesignError as exc:
+        return header + _error_box(f"設計レビューを生成できません: {exc}")
+
+    opinions = review.get("opinions") or []
+    disagreements = review.get("disagreements") or []
+    verification = review.get("verification") or {}
+    latest_outcome = latest_tests[-1].get("outcome") if latest_tests else None
+    cards = [
+        _card("最終判断", review.get("decision_label") or review.get("decision")),
+        _card(
+            "承認要不要",
+            "必要" if review.get("requires_user_approval") else "不要",
+            f"承認待ち {pending_count} 件 / Approval Center",
+        ),
+        _card(
+            "独立検証",
+            "はい" if verification.get("independent_verification") else "いいえ",
+            "同一実行の8役職意見",
+        ),
+        _card(
+            "テスト結果",
+            latest_outcome or "-",
+            "Local Coding Agent 最新実行",
+        ),
+    ]
+    disagreement_rows = [
+        [
+            item.get("topic"),
+            " / ".join(
+                f"{position.get('label')}: {', '.join(position.get('role_names') or [])}"
+                for position in item.get("positions") or []
+            ),
+            item.get("summary"),
+            "必要" if item.get("requires_user_approval") else "不要",
+        ]
+        for item in disagreements
+    ]
+    opinion_rows = [
+        [
+            item.get("role_name"),
+            item.get("evaluation"),
+            item.get("recommendation"),
+            item.get("risk"),
+            item.get("confidence"),
+            "必要" if item.get("requires_user_approval") else "不要",
+            item.get("rationale"),
+            " / ".join(item.get("concerns") or []),
+            " / ".join(item.get("alternatives") or []),
+        ]
+        for item in opinions
+    ]
+    test_rows = [
+        [item.get("command"), item.get("outcome"), item.get("returncode")]
+        for item in latest_tests
+    ]
+    note = verification.get("note") or "8役職の意見は独立検証ではありません。"
+    return (
+        header
+        + f'<div class="grid">{"".join(cards)}</div>'
+        + f'<p class="muted">{escape(note)}</p>'
+        + "<h3>意見の相違</h3>"
+        + '<div class="section">'
+        + _table(["観点", "役職別の立場", "要約", "承認"], disagreement_rows)
+        + "</div>"
+        + "<h3>各エージェントの意見</h3>"
+        + '<div class="section">'
+        + _table(
+            [
+                "エージェント",
+                "評価",
+                "推奨",
+                "リスク",
+                "確信度",
+                "承認",
+                "根拠",
+                "懸念",
+                "代替案",
+            ],
+            opinion_rows,
+        )
+        + "</div>"
+        + "<h3>テスト結果（Local Coding Agent 最新実行）</h3>"
+        + '<div class="section">'
+        + _table(["コマンド", "結果", "終了コード"], test_rows)
+        + "</div>"
+        + f'<p class="muted">承認待ち {pending_count} 件。承認が必要な場合は '
+        + '<a href="/write">Approval Center</a> で詳細を確認してください。</p>'
+    )
+
+
+def render_control(settings: Settings, review_task: str = "") -> str:
     data = control_center(settings)
+    review_task = (review_task or "").strip()[:500]
     approvals = data.get("approvals") or {}
     jobs = data.get("jobs") or {}
     tools = data.get("tool_calling") or {}
@@ -1700,6 +1814,13 @@ def render_control(settings: Settings) -> str:
         ]
         for item in data.get("errors") or []
     ]
+    latest_coding = (data.get("coding_history") or [{}])[0]
+    latest_tests = latest_coding.get("tests") or []
+    review_html = _render_multi_agent_review(
+        review_task,
+        latest_tests,
+        len(approvals.get("pending") or []),
+    )
     content = f"""
 <div class="dash-hero">
   <div>
@@ -1712,6 +1833,7 @@ def render_control(settings: Settings) -> str:
   <a class="pill" href="/notifications">通知</a>
 </div>
 <div class="grid">{''.join(cards)}</div>
+{review_html}
 <h2>Agent 状態</h2>
 <div class="section">{_table(["Agent", "役割", "状態", "最終実行", "Skill", "詳細"], agent_rows)}</div>
 <h2>実行中のジョブ</h2>
@@ -2027,7 +2149,8 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str | bytes]:
     if path == "/":
         return 200, "text/html; charset=utf-8", render_dashboard(dashboard(settings))
     if path == "/control":
-        return 200, "text/html; charset=utf-8", render_control(settings)
+        review_task = (query.get("task") or [""])[0][:500]
+        return 200, "text/html; charset=utf-8", render_control(settings, review_task)
     if path == "/daily":
         return 200, "text/html; charset=utf-8", render_daily(settings)
     if path == "/insights":

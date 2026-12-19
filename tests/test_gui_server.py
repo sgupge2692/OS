@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import http.client
+import json
 import threading
 from urllib.parse import urlencode
 
@@ -8,6 +9,7 @@ import pytest
 
 from core.config import Settings
 from core.focus import FocusStore
+from core.gui_write import GuiWriteStore
 from core.knowledge import KnowledgeStore
 from core.study import StudyStore
 from services.gui_server import create_server
@@ -100,6 +102,8 @@ def test_dashboard_and_pages(server):
     assert "Agent Control Center" in body
     assert "Main Agent" in body
     assert "承認待ち操作" in body
+    assert "Multi-Agent 設計レビュー" in body
+    assert "タスクを入力すると" in body
     assert "読み取り専用" in body
     assert "Agent 実行分析" in body
     assert "Skill 呼び出し履歴" in body
@@ -138,6 +142,65 @@ def test_dashboard_and_pages(server):
     status, _, body = request(gui, "GET", "/focus")
     assert status == 200
     assert "focus.db はまだありません" in body
+
+
+def test_control_center_multi_agent_review_and_latest_tests(tmp_path):
+    cfg = settings(tmp_path)
+    coding_dir = cfg.data_root / "logs"
+    coding_dir.mkdir(parents=True)
+    entry = {
+        "timestamp": "2026-12-19T00:00:00+00:00",
+        "status": "completed",
+        "summary": "実装完了",
+        "model": "qwen2.5-coder:14b",
+        "duration_ms": 1000,
+        "errors": [],
+        "tool_calls": [],
+        "tests": [
+            {
+                "command": ["pytest", "-q"],
+                "outcome": "passed",
+                "returncode": 0,
+            }
+        ],
+    }
+    (coding_dir / "coding_agent.jsonl").write_text(
+        json.dumps(entry, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    GuiWriteStore(cfg.data_root / "gui_operations.db").create_operation(
+        "study.session.add",
+        {"course": "os", "minutes": 30},
+        "session-hash",
+    )
+
+    gui = create_server(cfg, "127.0.0.1", 0)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        task = "ReactとFastAPIで筋トレ管理Webアプリを作って。認証機能を追加し、本番公開する"
+        status, headers, body = request(
+            gui, "GET", f"/control?{urlencode({'task': task})}"
+        )
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
+
+    assert status == 200
+    assert "Multi-Agent 設計レビュー" in body
+    assert "意見の相違" in body
+    assert "各エージェントの意見" in body
+    assert "CEO Agent" in body
+    assert "Security Engineer" in body
+    assert "根拠" in body
+    assert "懸念" in body
+    assert "代替案" in body
+    assert "ユーザー承認が必要" in body
+    assert "承認待ち 1 件" in body
+    assert "pytest -q" in body
+    assert "passed" in body
+    assert "Approval Center" in body
+    assert "default-src 'none'" in headers["Content-Security-Policy"]
 
 
 def test_focus_page_shows_active_goal_analytics_and_history(tmp_path):

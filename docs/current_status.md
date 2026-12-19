@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-19
-基準コミット: `449253f`（#179 実利用検証ガイドと改善承認UI 後）
+基準コミット: `693d3d2`（#184 ローカルLLM役職レビュー 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,15 +10,15 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「日々の情報を判断に変えること」と「安全な書き込みの実装判断」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Multi-Agent × Coding Agent 連携（Phase 4、8役職の設計レビューと設計コンテキスト）・ローカル LLM 役職レビュー（Phase 3、JSON Schema 検証・timeout・安全フォールバック）・Local LLM Provider（Ollama）・Web App Generator（TODO テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・Personal Insights（学習・集中・筋トレ・就活の横断分析）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Focus の GUI/分析連携、Multi-Agent の会議・GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況・Multi-Agent 設計レビュー可視化）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Multi-Agent × Coding Agent 連携（Phase 4、8役職の設計レビューと設計コンテキスト）・ローカル LLM 役職レビュー（Phase 3、JSON Schema 検証・timeout・安全フォールバック）・Local LLM Provider（Ollama）・Web App Generator（TODO テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・Personal Insights（学習・集中・筋トレ・就活の横断分析）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Focus の GUI/分析連携、Multi-Agent の会議・GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
 
 ## 2. Git / CI
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR は #179 マージ済み（`449253f`） |
+| main | クリーン。最新の機能 PR は #185 マージ済み（`693d3d2`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 587 passed（#184 追加後） |
+| テスト | `pytest` 588 passed（#186 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -153,7 +153,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | Web App Generator | 自然言語から TODO アプリを `data/workspace` に生成。`/healthz`、Vitest、frontend Dockerfile、loopback Compose、E2E スクリプト | TODO 以外のアプリ種別、認証、マイグレーション、本番デプロイ、GUI 連携 |
 | Multi-Agent Review | diff とテストログから 4/6 役職の決定論的レビューと判定。8役職の設計レビューを Coding Agent の計画・レビュー・PR 提案へ接続。ローカル LLM の役職別レビュー（同一モデル順次、JSON Schema、timeout、fallback、根拠表示）を追加。SQLite 既存データや有料 API に依存しない | 会議進行、CI 実行連携、GUI、複数 LLM の比較・統合 |
 | Focus System | 目標・集中セッション・中断・振り返り・同意ベースのアプリ使用ログ・期間分析・Soft Focus 提案 | アプリ強制制限（OS 権限/API 確認後）、GUI、通知/計画連携、バックアップ方針 |
-| GUI | 読み取り専用のローカル Web UI に `/control`（Agent Control Center）、`--enable-dry-run` で承認センター、操作プレビュー、監査ダッシュボード、通知センター、実行履歴、一括承認、Undo設計、自然言語操作案を提供 | 本番書き込み実装、Agent 停止/再開の実行、ページネーション、グラフ |
+| GUI | 読み取り専用のローカル Web UI に `/control`（Agent Control Center、Multi-Agent 設計レビューと最新テスト結果の表示）、`--enable-dry-run` で承認センター、操作プレビュー、監査ダッシュボード、通知センター、実行履歴、一括承認、Undo設計、自然言語操作案を提供 | 本番書き込み実装、Agent 停止/再開の実行、ページネーション、グラフ |
 | Exam | ノート・過去問から出典・解答・解説付き問題を生成。CLI/Skill/Main Agent/GUI、弱点候補 | 解答履歴の保存、正答率分析、問題編集、PDF/画像取り込み |
 | Notifications | 期限・試験・面接・ES期限を重大度付き通知候補として横断表示。CLI/Skill/Main Agent/GUI | OS通知・メール送信、既読・スヌーズ保存、重複抑止の永続化 |
 | Docker | CLI/GUI の runtime / test イメージ、compose、CI ビルド、GUI の loopback 公開、OCI ラベル | マルチアーキテクチャ、講義パイプライン対応 |

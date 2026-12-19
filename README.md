@@ -475,7 +475,7 @@ python3 -m ryotaos focus suggest --days 7
 - Adaptive Focus は `focus adaptive show` で時間帯・アプリ切り替え・休憩復帰を根拠付きで提案し、`focus adaptive apply --confirm` または GUI 承認フローでのみローカル設定を変更する（自動変更・強制制限なし）
 - Focus Experiment は `focus experiment create/record/compare` で条件 A/B の集中時間・中断・進捗・主観評価・疲労を比較する（自己記録の傾向であり結論を断定しない）
 - macOS のアプリ強制制限は未実装（調査結果と前提条件は `docs/macos_app_restriction.md`。OS 回避や強制終了は行わない）
-- Agent Control Center は `agent control` と `/control` で Agent 別実行履歴・Skill 履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況を表示する（`docs/agent_control_center.md`）
+- Agent Control Center は `agent control` と `/control` で Agent 別実行履歴・Skill 履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況を表示する。`/control` ではタスクを入力して8役職の設計レビュー（意見・根拠・懸念・代替案・意見の相違・最終判断・承認待ち・最新テスト結果）も読み取り専用で確認できる（`docs/agent_control_center.md`）
 - Focus × Study 連携は `focus study tasks/start/review/finish` で学習タスクから集中を開始し、終了後のユーザー完了確認でのみ学習履歴を更新・未完了分を繰り越す（`docs/focus_study_integration.md`）
 - ローカル GUI は PWA manifest / Service Worker により iPhone のホーム画面に追加できる。`gui --readiness` で接続準備を確認でき、個人データはキャッシュせず、公開設定・認証は変更しない（`docs/pwa_iphone.md`）
 - LLM・有料 API・外部送信なし。全コマンドで `--json` 対応

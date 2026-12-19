@@ -1,7 +1,7 @@
 # Agent Control Center（読み取り専用）
 
-最終更新: 2026-12-17
-Issue: #150
+最終更新: 2026-12-19
+Issue: #150 / #186
 
 ## 1. 目的
 
@@ -22,9 +22,24 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 | エラー分類 | timeout / connection / permission / validation / test_failure / llm など | 両ログのエラーとメッセージ |
 | 実行履歴 | Main Agent / Local Coding Agent の直近実行 | 両ログ |
 | エラー | Agent / Coding / Job / Approval の失敗・要確認 | 各ストアの読み取り |
+| Multi-Agent 設計レビュー | 8役職の意見・根拠・懸念・代替案・リスク・承認要否、意見の相違、最終判断、独立検証でない旨 | `build_design_review`（決定論的・読み取り専用） |
+| テスト結果 | Local Coding Agent 最新実行のテストコマンド・結果・終了コード | `data/logs/coding_agent.jsonl` |
 | 導線 | Approval Center / Audit Dashboard | 既存 `/write`、`/write/audit` |
 
 承認待ちの payload や個人データ本文は表示しない。件数・ID・種別・状態・時刻・所要時間・モデル名に限定する。CLI では `ryotaos agent control [--json]` で同じ集計を確認できる。
+
+### Multi-Agent 設計レビュー表示
+
+`/control` にタスク入力フォームを追加し、`GET /control?task=...` で決定論的レビューをオンデマンド表示する（最大500文字）。
+
+- 各エージェント（8役職）の評価・推奨・リスク・確信度・承認要否・根拠・懸念・代替案
+- 意見の相違（`disagreements`）の観点・役職別の立場・要約
+- 最終判断（`decision_label`）と承認要不要
+- 承認待ち件数と既存 Approval Center（`/write`）への導線
+- Local Coding Agent の最新テスト結果（コマンド・結果・終了コード）
+- 独立検証ではない旨の注意書き
+
+入力がない場合は案内のみ表示する。LLM・外部通信は使わず、既存の `build_design_review` を読み取り専用で呼び出すだけである。
 
 ## 3. 安全設計
 
@@ -64,6 +79,16 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 - 既存の loopback 制限と読み取り専用 API を維持する。
 
 停止・再開の実行、認証変更、外部公開、破壊的データ操作は自動マージ対象外とし、ユーザー承認を必須にする。
+
+## 5.1 テスト
+
+```bash
+python -m pytest tests/test_agent_control.py tests/test_gui_server.py
+```
+
+- `/control` の Multi-Agent セクション・未入力時の案内
+- タスク入力時の意見・根拠・懸念・代替案・意見の相違・最終判断・承認待ち・テスト結果
+- 読み取り専用・CSP・既存 Control Center 集計の維持
 
 ## 6. 非目標
 
