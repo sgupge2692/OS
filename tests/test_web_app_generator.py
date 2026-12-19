@@ -292,3 +292,77 @@ def test_fitness_templates_have_no_secret_placeholders(tmp_path):
             assert "__SLUG__" not in text
             assert "__DESCRIPTION__" not in text
             assert "password" not in text.lower()
+
+
+def test_fitness_app_has_pages_validation_chart_and_tests(tmp_path):
+    workspace = tmp_path / "fitness-app"
+    generate_web_app(
+        workspace,
+        "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って",
+        title="Fitness Pro",
+    )
+    app = (workspace / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
+    for token in (
+        "記録",
+        "履歴",
+        "分析",
+        "page-nav",
+        "validateInput",
+        "validation-errors",
+        'type="number"',
+        "required",
+        "totalVolume",
+        "ProgressChart",
+        "buildProgressPoints",
+        "exerciseNames",
+        "maxWeight",
+        "filteredWorkouts",
+    ):
+        assert token in app, token
+    for relative in (
+        "frontend/src/ProgressChart.tsx",
+        "frontend/src/analytics.ts",
+        "frontend/src/analytics.test.ts",
+    ):
+        assert (workspace / relative).is_file()
+    chart = (workspace / "frontend" / "src" / "ProgressChart.tsx").read_text(
+        encoding="utf-8"
+    )
+    assert "polyline" in chart
+    assert "aria-label" in chart
+    analytics_test = (
+        workspace / "frontend" / "src" / "analytics.test.ts"
+    ).read_text(encoding="utf-8")
+    assert "buildProgressPoints" in analytics_test
+    assert "progressForExercise" in analytics_test
+
+
+def test_fitness_app_has_progress_api_and_local_startup_guide(tmp_path):
+    workspace = tmp_path / "fitness-app"
+    generate_web_app(
+        workspace,
+        "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って",
+    )
+    main = (workspace / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+    assert '"/api/workouts/progress"' in main
+    assert "GROUP BY exercise, performed_on" in main
+    assert "MAX(weight_kg)" in main
+    tests = (workspace / "backend" / "tests" / "test_api.py").read_text(
+        encoding="utf-8"
+    )
+    assert "test_progress_summary" in tests
+    assert "/api/workouts/progress" in tests
+    readme = (workspace / "README.md").read_text(encoding="utf-8")
+    for token in (
+        "複数ページ",
+        "フォームバリデーション",
+        "成長グラフ",
+        "/api/workouts/progress",
+        "ローカル起動確認",
+        "docker compose up --build",
+        "自動修正",
+    ):
+        assert token in readme, token
+    compose = (workspace / "compose.yaml").read_text(encoding="utf-8")
+    assert "FITNESS_DB_PATH" in compose
+    assert "0.0.0.0" not in compose

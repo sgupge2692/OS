@@ -442,7 +442,7 @@ python3 -m ryotaos code e2e --task "React + FastAPI + SQLiteで筋トレ管理We
 - 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/agent_benchmark.md` / `docs/failure_learning.md` / `docs/team_selection.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
 
 ### Web App Generator (CLI)
-自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。
+自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。筋トレ管理は複数ページ（記録 / 履歴 / 分析）、CRUD、フォーム検証、成長グラフ、API 接続、backend/frontend テスト、README、ローカル起動確認まで含む。
 ```bash
 python3 -m ryotaos code webapp \
   --spec "TODO管理アプリ。タスクを追加・完了・削除できる。" \
@@ -452,7 +452,8 @@ python3 -m ryotaos code webapp \
 - 生成できるのは TODO アプリと筋トレ管理アプリ。非対応の仕様はエラー終了する
 - 既存ファイルがある場合は `--force` なしで拒否する。秘密情報・`.env` は生成しない
 - 生成物は `data/workspace` に閉じ、commit / push は行わない。起動は README の手順で手動実行する
-- E2E 検証: `python scripts/webapp_e2e.py --workspace webapp-e2e-script`（TODO）、`code e2e`（TODO / 筋トレ管理）
+- 筋トレ管理アプリは種目・重量・セット・回数・日付・メモの CRUD、履歴検索、種目別の最大重量/ボリューム成長グラフ（SVG）、`/api/workouts/progress` を含む
+- E2E 検証: `python scripts/webapp_e2e.py --workspace webapp-e2e-script`（TODO）、`code e2e`（TODO / 筋トレ管理）。`code e2e` はテスト失敗時に Coding Agent で最大2回まで安全に自動修正する
 - 詳細: `docs/web_app_generator.md` / `docs/web_app_generator_e2e.md`
 
 ### Multi-Agent Review (CLI)

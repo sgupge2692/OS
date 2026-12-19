@@ -61,3 +61,24 @@ python scripts/webapp_e2e.py --workspace webapp-e2e-script --skip-docker
   `npm audit fix --force` を自動適用しない。
 - `/healthz` は死活監視用、`/api/health` はアプリ情報付きのヘルスチェック。
 - 外部公開・認証・本番デプロイは対象外。
+
+
+## 5. 筋トレ管理テンプレート強化後の検証（2026-12-19）
+
+新しい筋トレ管理テンプレートを一時ワークスペースへ生成し、既存の frontend `node_modules` と backend `.venv` を再利用して検証した。
+
+| 項目 | 結果 |
+|---|---|
+| 生成ファイル | 28 |
+| backend pytest | 4 passed（healthz / CRUD / 検証・404 / progress） |
+| frontend Vitest | 4 passed（volume 2 / analytics 2） |
+| TypeScript | `tsc --noEmit` 成功 |
+| React build | `vite build` 成功 |
+| ローカル起動 | `uvicorn` を 127.0.0.1 で起動し `/healthz`・記録作成・`/api/workouts/progress` を確認 |
+| 複数ページ | 記録 / 履歴 / 分析のナビゲーション |
+| CRUD・検証 | 作成・編集・削除、クライアント/サーバー双方のバリデーション |
+| 成長グラフ | 種目別の最大重量ラインとボリュームバー（SVG） |
+| API | `/api/workouts/progress` が種目・日付別の最大重量/ボリュームを返す |
+| README | 起動・テスト・API・ローカル起動確認・自動修正手順 |
+
+`code e2e` は生成後に Coding Agent でバックエンドのテスト失敗を最大2回まで自動修正し、backend/frontend テスト、ビルド、ローカル起動、Docker Compose を順に検証する。既存データ・既存ワークスペースは変更しない。

@@ -793,3 +793,13 @@
 - 安全: 既存 Role Registry の役職のみを選択し、未登録役職・安全ルールを上書きできる役職を拒否する。`safety_rules_relaxed=false` / `can_override_safety=false` を常に記録し、高リスク判定は承認ゲートを追加する方向にのみ働く。LLM・有料 API・外部送信・DB 書き込みなし。既存の8役職設計意見は互換性のため維持する。
 - テスト: ruff 成功、pytest 634 passed（#201 追加後）。
 - PR: 作成予定
+
+
+### #203 Web App Generator 強化（複数ページ・CRUD・検証・成長グラフ・起動確認）
+
+- 変更: `services/web_app_generator.py`, `tests/test_web_app_generator.py`, `docs/web_app_generator.md`, `docs/web_app_generator_e2e.md`, `docs/current_status.md`, `README.md`
+- 内容: 筋トレ管理テンプレートを強化し、記録 / 履歴 / 分析の複数ページ、記録の作成・編集・削除、履歴検索、クライアント/サーバー双方のフォームバリデーション、種目別の最大重量/ボリューム集計、依存なし SVG 成長グラフ、`/api/workouts/progress`、`analytics.test.ts`、README のローカル起動確認手順を追加した。既存の backend pytest / frontend Vitest / TypeScript build / Docker Compose / loopback 制約は維持する。
+- 実機: 一時ワークスペースへ生成し、既存 node_modules と backend venv を再利用して backend pytest 4 passed、frontend Vitest 4 passed、`tsc --noEmit` 成功、`vite build` 成功を確認。`code e2e` の Coding Agent 自動修正（最大2回）とローカル起動/Docker Compose 検証は既存フローを維持。
+- 安全: 生成物は指定ワークスペース内に閉じ、既存ファイルは `--force` なしで拒否する。秘密情報・`.env` を生成せず、外部公開・有料 API・commit/push なし。Compose は 127.0.0.1 のみ公開する。
+- テスト: ruff 成功、pytest 636 passed（#203 追加後）。
+- PR: 作成予定

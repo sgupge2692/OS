@@ -863,11 +863,23 @@ backend/data/
 
 __DESCRIPTION__
 
+## 主な機能
+
+- 複数ページ（記録 / 履歴 / 分析）の画面構成とナビゲーション
+- 種目・重量・セット・回数・日付・メモの登録、編集、削除（CRUD）
+- フロントエンドとバックエンド双方のフォームバリデーション
+- 履歴の検索・編集・削除
+- 種目別の最大重量とボリュームの成長グラフ（SVG）
+- FastAPI + SQLite による永続化（`FITNESS_DB_PATH` で DB パスを変更可能）
+- React + TypeScript + Vite、Docker Compose（127.0.0.1 のみ公開）
+- backend pytest と frontend Vitest のテストを生成
+
 ## 構成
 
 - `backend/`: FastAPI + SQLite（stdlib sqlite3）
-- `frontend/`: React + Vite + TypeScript
+- `frontend/`: React + Vite + TypeScript（複数ページ、SVG 成長グラフ）
 - `compose.yaml`: backend / frontend のローカル起動（127.0.0.1 のみ公開）
+- `reviews/`: `code e2e` 実行時に保存される Multi-Agent レビュー（任意）
 
 ## 起動（Docker Compose）
 
@@ -901,6 +913,12 @@ npm run dev
 
 画面は http://localhost:5173。Vite が `/api` を `http://127.0.0.1:8000` に転送する。
 
+### ローカル起動確認
+
+1. backend を起動し `curl http://127.0.0.1:8000/healthz` が `{"status":"ok"}` を返すことを確認する
+2. frontend を起動し http://127.0.0.1:5173 が表示されることを確認する
+3. 記録ページから種目・重量・セット・回数を登録し、履歴ページで編集・削除、分析ページで成長グラフを確認する
+
 ## テスト
 
 ```bash
@@ -912,21 +930,36 @@ npm test
 npm run build
 ```
 
+`code e2e --task "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って"` は生成後に
+Coding Agent でバックエンドのテスト失敗を最大2回まで安全に自動修正し、
+backend/frontend テスト・ビルド・ローカル起動・Docker Compose を順に検証する。
+
 ## API
 
 | Method | Path | 内容 |
 |---|---|---|
 | GET | `/api/health` | ヘルスチェック |
 | GET | `/healthz` | ヘルスチェック（死活監視用） |
-| GET | `/api/workouts` | 筋トレ記録一覧 |
-| POST | `/api/workouts` | 筋トレ記録の追加 |
-| PATCH | `/api/workouts/{id}` | 筋トレ記録の更新 |
-| DELETE | `/api/workouts/{id}` | 筋トレ記録の削除 |
+| GET | `/api/workouts` | 記録一覧（日付降順） |
+| POST | `/api/workouts` | 記録の追加 |
+| PATCH | `/api/workouts/{id}` | 記録の更新 |
+| DELETE | `/api/workouts/{id}` | 記録の削除 |
+| GET | `/api/workouts/progress` | 種目・日付別の最大重量とボリューム（成長グラフ用） |
+
+### フォームバリデーション
+
+- 種目: 必須、1〜100文字、空白のみ不可
+- 重量: 0〜1000kg
+- セット: 1〜100の整数
+- 回数: 1〜1000の整数
+- 日付: `YYYY-MM-DD`
+- メモ: 2000文字以内
 
 ## データ
 
 SQLite は `backend/data/fitness.db`（Compose では `/data/fitness.db`）。
-`FITNESS_DB_PATH` で変更できる。
+`FITNESS_DB_PATH` で変更できる。JSON API は `exercise` / `weight_kg` / `sets` /
+`reps` / `performed_on` / `notes` を扱う。
 
 ## 注意
 
@@ -1153,6 +1186,26 @@ def list_workouts() -> list[Workout]:
     return [_row_to_workout(row) for row in rows]
 
 
+@app.get("/api/workouts/progress")
+def workout_progress() -> list[dict]:
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT exercise, performed_on, MAX(weight_kg) AS max_weight_kg, "
+            "SUM(weight_kg * sets * reps) AS volume "
+            "FROM workouts GROUP BY exercise, performed_on "
+            "ORDER BY performed_on ASC, exercise ASC"
+        ).fetchall()
+    return [
+        {
+            "exercise": str(row["exercise"]),
+            "performed_on": str(row["performed_on"]),
+            "max_weight_kg": float(row["max_weight_kg"]),
+            "volume": float(row["volume"]),
+        }
+        for row in rows
+    ]
+
+
 @app.post("/api/workouts", response_model=Workout, status_code=status.HTTP_201_CREATED)
 def create_workout(payload: WorkoutCreate) -> Workout:
     exercise = payload.exercise.strip()
@@ -1316,6 +1369,55 @@ def test_validation_and_not_found():
         )
         assert client.patch("/api/workouts/9999", json={"reps": 5}).status_code == 404
         assert client.delete("/api/workouts/9999").status_code == 404
+
+
+def test_progress_summary():
+    with TestClient(app) as client:
+        first = client.post(
+            "/api/workouts",
+            json={
+                "exercise": "デッドリフト",
+                "weight_kg": 100.0,
+                "sets": 3,
+                "reps": 5,
+                "performed_on": "2026-01-03",
+                "notes": "",
+            },
+        )
+        assert first.status_code == 201
+        second = client.post(
+            "/api/workouts",
+            json={
+                "exercise": "デッドリフト",
+                "weight_kg": 110.0,
+                "sets": 2,
+                "reps": 5,
+                "performed_on": "2026-01-04",
+                "notes": "",
+            },
+        )
+        assert second.status_code == 201
+        response = client.get("/api/workouts/progress")
+        assert response.status_code == 200
+        points = [
+            item for item in response.json() if item["exercise"] == "デッドリフト"
+        ]
+        assert points == [
+            {
+                "exercise": "デッドリフト",
+                "performed_on": "2026-01-03",
+                "max_weight_kg": 100.0,
+                "volume": 1500.0,
+            },
+            {
+                "exercise": "デッドリフト",
+                "performed_on": "2026-01-04",
+                "max_weight_kg": 110.0,
+                "volume": 1100.0,
+            },
+        ]
+        for created in (first.json(), second.json()):
+            client.delete(f"/api/workouts/{created['id']}")
 """,
     "frontend/package.json": """{
   "name": "__SLUG__-frontend",
@@ -1435,6 +1537,246 @@ export type WorkoutInput = {
   performed_on: string;
   notes: string;
 };
+
+export type ProgressPoint = {
+  exercise: string;
+  performed_on: string;
+  max_weight_kg: number;
+  volume: number;
+};
+""",
+    "frontend/src/analytics.ts": """import type { ProgressPoint, Workout } from "./types";
+
+export function buildProgressPoints(workouts: Workout[]): ProgressPoint[] {
+  const points = new Map<string, ProgressPoint>();
+  for (const workout of workouts) {
+    const key = `${workout.exercise}\u0000${workout.performed_on}`;
+    const volume = workout.weight_kg * workout.sets * workout.reps;
+    const current = points.get(key);
+    if (current) {
+      current.max_weight_kg = Math.max(current.max_weight_kg, workout.weight_kg);
+      current.volume += volume;
+    } else {
+      points.set(key, {
+        exercise: workout.exercise,
+        performed_on: workout.performed_on,
+        max_weight_kg: workout.weight_kg,
+        volume,
+      });
+    }
+  }
+  return Array.from(points.values()).sort(
+    (left, right) =>
+      left.performed_on.localeCompare(right.performed_on) ||
+      left.exercise.localeCompare(right.exercise, "ja")
+  );
+}
+
+export function exerciseNames(workouts: Workout[]): string[] {
+  return Array.from(new Set(workouts.map((workout) => workout.exercise))).sort(
+    (left, right) => left.localeCompare(right, "ja")
+  );
+}
+
+export function maxWeight(workouts: Workout[]): number {
+  return workouts.reduce((max, workout) => Math.max(max, workout.weight_kg), 0);
+}
+
+export function progressForExercise(
+  points: ProgressPoint[],
+  exercise: string
+): ProgressPoint[] {
+  return points.filter((point) => point.exercise === exercise);
+}
+""",
+    "frontend/src/analytics.test.ts": """import { describe, expect, it } from "vitest";
+import {
+  buildProgressPoints,
+  exerciseNames,
+  maxWeight,
+  progressForExercise,
+} from "./analytics";
+import type { Workout } from "./types";
+
+function workout(
+  id: number,
+  exercise: string,
+  weight: number,
+  sets: number,
+  reps: number,
+  performedOn: string
+): Workout {
+  return {
+    id,
+    exercise,
+    weight_kg: weight,
+    sets,
+    reps,
+    performed_on: performedOn,
+    notes: "",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+}
+
+describe("analytics", () => {
+  it("groups volume and max weight by exercise and date", () => {
+    const points = buildProgressPoints([
+      workout(1, "スクワット", 60, 3, 10, "2026-01-02"),
+      workout(2, "スクワット", 70, 2, 10, "2026-01-02"),
+      workout(3, "スクワット", 80, 3, 5, "2026-01-01"),
+      workout(4, "ベンチプレス", 50, 3, 8, "2026-01-02"),
+    ]);
+    expect(points).toEqual([
+      {
+        exercise: "スクワット",
+        performed_on: "2026-01-01",
+        max_weight_kg: 80,
+        volume: 1200,
+      },
+      {
+        exercise: "スクワット",
+        performed_on: "2026-01-02",
+        max_weight_kg: 70,
+        volume: 3200,
+      },
+      {
+        exercise: "ベンチプレス",
+        performed_on: "2026-01-02",
+        max_weight_kg: 50,
+        volume: 1200,
+      },
+    ]);
+  });
+
+  it("extracts exercise names, max weight, and series", () => {
+    const workouts = [
+      workout(1, "スクワット", 60, 3, 10, "2026-01-01"),
+      workout(2, "ベンチプレス", 50, 3, 8, "2026-01-02"),
+      workout(3, "スクワット", 75, 3, 5, "2026-01-03"),
+    ];
+    expect(exerciseNames(workouts)).toEqual(["スクワット", "ベンチプレス"]);
+    expect(maxWeight(workouts)).toBe(75);
+    expect(maxWeight([])).toBe(0);
+    const points = buildProgressPoints(workouts);
+    expect(progressForExercise(points, "スクワット")).toHaveLength(2);
+    expect(progressForExercise(points, "なし")).toEqual([]);
+  });
+});
+""",
+    "frontend/src/ProgressChart.tsx": """import type { ProgressPoint } from "./types";
+
+type ProgressChartProps = {
+  points: ProgressPoint[];
+};
+
+export default function ProgressChart({ points }: ProgressChartProps) {
+  if (points.length === 0) {
+    return <p className="empty">成長グラフを表示する記録がありません。</p>;
+  }
+  const width = 680;
+  const height = 240;
+  const padding = 36;
+  const innerWidth = width - padding * 2;
+  const innerHeight = height - padding * 2;
+  const maxWeightValue = Math.max(...points.map((point) => point.max_weight_kg), 1);
+  const maxVolumeValue = Math.max(...points.map((point) => point.volume), 1);
+  const step = points.length > 1 ? innerWidth / (points.length - 1) : 0;
+  const xFor = (index: number) =>
+    points.length === 1 ? padding + innerWidth / 2 : padding + index * step;
+  const yForWeight = (value: number) =>
+    height - padding - (value / maxWeightValue) * innerHeight;
+  const linePoints = points
+    .map((point, index) => `${xFor(index)},${yForWeight(point.max_weight_kg)}`)
+    .join(" ");
+  const barWidth = Math.max(
+    10,
+    Math.min(44, innerWidth / Math.max(points.length, 1) - 8)
+  );
+  const latest = points[points.length - 1];
+
+  return (
+    <div className="chart-card">
+      <svg
+        className="progress-chart"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label={`${latest.exercise} の最大重量の成長グラフ`}
+      >
+        <line
+          x1={padding}
+          y1={height - padding}
+          x2={width - padding}
+          y2={height - padding}
+          stroke="#334155"
+        />
+        <line
+          x1={padding}
+          y1={padding}
+          x2={padding}
+          y2={height - padding}
+          stroke="#334155"
+        />
+        {points.map((point, index) => {
+          const barHeight = (point.volume / maxVolumeValue) * innerHeight;
+          return (
+            <g key={`${point.exercise}-${point.performed_on}`}>
+              <rect
+                x={xFor(index) - barWidth / 2}
+                y={height - padding - barHeight}
+                width={barWidth}
+                height={barHeight}
+                rx={4}
+                fill="rgba(56, 189, 248, 0.22)"
+              >
+                <title>
+                  {point.performed_on}: {point.volume} kg ボリューム
+                </title>
+              </rect>
+              <text
+                x={xFor(index)}
+                y={height - 12}
+                textAnchor="middle"
+                fontSize="10"
+                fill="#94a3b8"
+              >
+                {point.performed_on.slice(5)}
+              </text>
+            </g>
+          );
+        })}
+        <polyline
+          points={linePoints}
+          fill="none"
+          stroke="#38bdf8"
+          strokeWidth="3"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+        {points.map((point, index) => (
+          <circle
+            key={`dot-${point.exercise}-${point.performed_on}`}
+            cx={xFor(index)}
+            cy={yForWeight(point.max_weight_kg)}
+            r="4"
+            fill="#38bdf8"
+          >
+            <title>
+              {point.performed_on}: 最大 {point.max_weight_kg} kg
+            </title>
+          </circle>
+        ))}
+        <text x={padding} y={20} fontSize="11" fill="#cbd5e1">
+          最大重量 (kg) / 背景バー: ボリューム
+        </text>
+      </svg>
+      <p className="chart-note">
+        最新: {latest.performed_on} / 最大 {latest.max_weight_kg} kg / ボリューム{" "}
+        {Math.round(latest.volume).toLocaleString()} kg
+      </p>
+    </div>
+  );
+}
 """,
     "frontend/src/volume.ts": """import type { Workout } from "./types";
 
@@ -1518,16 +1860,53 @@ export function deleteWorkout(id: number): Promise<void> {
 }
 """,
     "frontend/src/App.tsx": """import { useEffect, useMemo, useState, type FormEvent } from "react";
+import ProgressChart from "./ProgressChart";
 import { addWorkout, deleteWorkout, fetchWorkouts, updateWorkout } from "./api";
+import {
+  buildProgressPoints,
+  exerciseNames,
+  maxWeight,
+  progressForExercise,
+} from "./analytics";
 import type { Workout, WorkoutInput } from "./types";
 import { totalVolume } from "./volume";
+
+type Page = "record" | "history" | "analysis";
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function validateInput(input: WorkoutInput): string[] {
+  const errors: string[] = [];
+  if (!input.exercise.trim()) {
+    errors.push("種目を入力してください");
+  }
+  if (
+    !Number.isFinite(input.weight_kg) ||
+    input.weight_kg < 0 ||
+    input.weight_kg > 1000
+  ) {
+    errors.push("重量は0〜1000kgで入力してください");
+  }
+  if (!Number.isInteger(input.sets) || input.sets < 1 || input.sets > 100) {
+    errors.push("セットは1〜100の整数で入力してください");
+  }
+  if (!Number.isInteger(input.reps) || input.reps < 1 || input.reps > 1000) {
+    errors.push("回数は1〜1000の整数で入力してください");
+  }
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(input.performed_on)) {
+    errors.push("日付はYYYY-MM-DDで入力してください");
+  }
+  if (input.notes.length > 2000) {
+    errors.push("メモは2000文字以内で入力してください");
+  }
+  return errors;
+}
+
 export default function App() {
   const [workouts, setWorkouts] = useState<Workout[]>([]);
+  const [page, setPage] = useState<Page>("record");
   const [exercise, setExercise] = useState("");
   const [weightKg, setWeightKg] = useState("0");
   const [sets, setSets] = useState("3");
@@ -1536,6 +1915,9 @@ export default function App() {
   const [notes, setNotes] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [selectedExercise, setSelectedExercise] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -1552,6 +1934,22 @@ export default function App() {
   }, []);
 
   const volume = useMemo(() => totalVolume(workouts), [workouts]);
+  const points = useMemo(() => buildProgressPoints(workouts), [workouts]);
+  const exercises = useMemo(() => exerciseNames(workouts), [workouts]);
+  const activeExercise = selectedExercise || exercises[0] || "";
+  const chartPoints = useMemo(
+    () => progressForExercise(points, activeExercise),
+    [points, activeExercise]
+  );
+  const filteredWorkouts = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return workouts;
+    return workouts.filter(
+      (workout) =>
+        workout.exercise.toLowerCase().includes(term) ||
+        workout.performed_on.includes(term)
+    );
+  }, [workouts, query]);
 
   function resetForm() {
     setExercise("");
@@ -1561,20 +1959,26 @@ export default function App() {
     setPerformedOn(today());
     setNotes("");
     setEditingId(null);
+    setValidationErrors([]);
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const name = exercise.trim();
-    if (!name || busy) return;
+    if (busy) return;
     const input: WorkoutInput = {
-      exercise: name,
-      weight_kg: Number(weightKg) || 0,
-      sets: Number(sets) || 0,
-      reps: Number(reps) || 0,
+      exercise: exercise.trim(),
+      weight_kg: Number(weightKg),
+      sets: Number(sets),
+      reps: Number(reps),
       performed_on: performedOn,
       notes: notes.trim(),
     };
+    const errors = validateInput(input);
+    if (errors.length > 0) {
+      setValidationErrors(errors);
+      return;
+    }
+    setValidationErrors([]);
     setBusy(true);
     try {
       if (editingId === null) {
@@ -1588,6 +1992,7 @@ export default function App() {
       }
       resetForm();
       setError("");
+      setPage("history");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "保存に失敗しました");
     } finally {
@@ -1603,6 +2008,8 @@ export default function App() {
     setReps(String(workout.reps));
     setPerformedOn(workout.performed_on);
     setNotes(workout.notes);
+    setValidationErrors([]);
+    setPage("record");
   }
 
   async function remove(workout: Workout) {
@@ -1621,119 +2028,226 @@ export default function App() {
       <header>
         <h1>__TITLE__</h1>
         <p className="subtitle">
-          記録 {workouts.length} 件 / 総ボリューム {Math.round(volume).toLocaleString()} kg
+          記録 {workouts.length} 件 / 総ボリューム{" "}
+          {Math.round(volume).toLocaleString()} kg
         </p>
       </header>
 
-      <form className="workout-form" onSubmit={submit}>
-        <div className="row">
-          <label>
-            種目
-            <input
-              value={exercise}
-              onChange={(event) => setExercise(event.target.value)}
-              placeholder="スクワット"
-              maxLength={100}
-              required
-            />
-          </label>
-          <label>
-            日付
-            <input
-              type="date"
-              value={performedOn}
-              onChange={(event) => setPerformedOn(event.target.value)}
-              required
-            />
-          </label>
-        </div>
-        <div className="row">
-          <label>
-            重量 (kg)
-            <input
-              type="number"
-              min="0"
-              max="1000"
-              step="0.5"
-              value={weightKg}
-              onChange={(event) => setWeightKg(event.target.value)}
-              required
-            />
-          </label>
-          <label>
-            セット
-            <input
-              type="number"
-              min="1"
-              max="100"
-              value={sets}
-              onChange={(event) => setSets(event.target.value)}
-              required
-            />
-          </label>
-          <label>
-            回数
-            <input
-              type="number"
-              min="1"
-              max="1000"
-              value={reps}
-              onChange={(event) => setReps(event.target.value)}
-              required
-            />
-          </label>
-        </div>
-        <label>
-          メモ
+      <nav className="page-nav" aria-label="ページ切り替え">
+        <button
+          type="button"
+          className={page === "record" ? "active" : "secondary"}
+          onClick={() => setPage("record")}
+        >
+          記録
+        </button>
+        <button
+          type="button"
+          className={page === "history" ? "active" : "secondary"}
+          onClick={() => setPage("history")}
+        >
+          履歴 ({workouts.length})
+        </button>
+        <button
+          type="button"
+          className={page === "analysis" ? "active" : "secondary"}
+          onClick={() => setPage("analysis")}
+        >
+          分析
+        </button>
+      </nav>
+
+      {error ? (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      {page === "record" ? (
+        <section className="page">
+          <h2>{editingId === null ? "トレーニングを記録" : "記録を編集"}</h2>
+          <form className="workout-form" onSubmit={submit} noValidate>
+            <div className="row">
+              <label>
+                種目
+                <input
+                  value={exercise}
+                  onChange={(event) => setExercise(event.target.value)}
+                  placeholder="スクワット"
+                  maxLength={100}
+                  required
+                />
+              </label>
+              <label>
+                日付
+                <input
+                  type="date"
+                  value={performedOn}
+                  onChange={(event) => setPerformedOn(event.target.value)}
+                  required
+                />
+              </label>
+            </div>
+            <div className="row">
+              <label>
+                重量 (kg)
+                <input
+                  type="number"
+                  min="0"
+                  max="1000"
+                  step="0.5"
+                  value={weightKg}
+                  onChange={(event) => setWeightKg(event.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                セット
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={sets}
+                  onChange={(event) => setSets(event.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                回数
+                <input
+                  type="number"
+                  min="1"
+                  max="1000"
+                  value={reps}
+                  onChange={(event) => setReps(event.target.value)}
+                  required
+                />
+              </label>
+            </div>
+            <label>
+              メモ
+              <input
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                maxLength={2000}
+                placeholder="フォーム・調子など"
+              />
+            </label>
+            {validationErrors.length > 0 ? (
+              <ul className="validation-errors" role="alert">
+                {validationErrors.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="actions">
+              <button type="submit" disabled={busy}>
+                {editingId === null ? "追加" : "更新"}
+              </button>
+              {editingId !== null ? (
+                <button type="button" className="secondary" onClick={resetForm}>
+                  キャンセル
+                </button>
+              ) : null}
+            </div>
+          </form>
+        </section>
+      ) : null}
+
+      {page === "history" ? (
+        <section className="page">
+          <h2>トレーニング履歴</h2>
           <input
-            value={notes}
-            onChange={(event) => setNotes(event.target.value)}
-            maxLength={2000}
-            placeholder="フォーム・調子など"
+            className="filter-input"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="種目・日付で検索"
+            aria-label="履歴を検索"
           />
-        </label>
-        <div className="actions">
-          <button type="submit" disabled={busy || !exercise.trim()}>
-            {editingId === null ? "追加" : "更新"}
-          </button>
-          {editingId !== null ? (
-            <button type="button" className="secondary" onClick={resetForm}>
-              キャンセル
-            </button>
+          <ul className="workout-list">
+            {filteredWorkouts.map((workout) => (
+              <li key={workout.id}>
+                <div>
+                  <strong>{workout.exercise}</strong>
+                  <p className="meta">
+                    {workout.performed_on} / {workout.weight_kg}kg × {workout.sets}
+                    セット × {workout.reps}回
+                  </p>
+                  {workout.notes ? (
+                    <p className="notes">{workout.notes}</p>
+                  ) : null}
+                </div>
+                <div className="item-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => startEdit(workout)}
+                  >
+                    編集
+                  </button>
+                  <button
+                    type="button"
+                    className="delete"
+                    onClick={() => void remove(workout)}
+                    aria-label={`${workout.exercise} を削除`}
+                  >
+                    削除
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {filteredWorkouts.length === 0 ? (
+            <p className="empty">
+              {workouts.length === 0
+                ? "筋トレ記録はありません。"
+                : "条件に一致する記録がありません。"}
+            </p>
           ) : null}
-        </div>
-      </form>
+        </section>
+      ) : null}
 
-      {error ? <p className="error" role="alert">{error}</p> : null}
-
-      <ul className="workout-list">
-        {workouts.map((workout) => (
-          <li key={workout.id}>
-            <div>
-              <strong>{workout.exercise}</strong>
-              <p className="meta">
-                {workout.performed_on} / {workout.weight_kg}kg × {workout.sets}セット × {workout.reps}回
-              </p>
-              {workout.notes ? <p className="notes">{workout.notes}</p> : null}
+      {page === "analysis" ? (
+        <section className="page">
+          <h2>成長分析</h2>
+          <div className="stats-grid">
+            <div className="stat">
+              <span>記録数</span>
+              <strong>{workouts.length}</strong>
             </div>
-            <div className="item-actions">
-              <button type="button" className="secondary" onClick={() => startEdit(workout)}>
-                編集
-              </button>
-              <button
-                type="button"
-                className="delete"
-                onClick={() => void remove(workout)}
-                aria-label={`${workout.exercise} を削除`}
-              >
-                削除
-              </button>
+            <div className="stat">
+              <span>総ボリューム</span>
+              <strong>{Math.round(volume).toLocaleString()} kg</strong>
             </div>
-          </li>
-        ))}
-      </ul>
-
-      {workouts.length === 0 ? <p className="empty">筋トレ記録はありません。</p> : null}
+            <div className="stat">
+              <span>最大重量</span>
+              <strong>{maxWeight(workouts)} kg</strong>
+            </div>
+          </div>
+          {exercises.length > 0 ? (
+            <>
+              <label className="exercise-select">
+                種目
+                <select
+                  value={activeExercise}
+                  onChange={(event) => setSelectedExercise(event.target.value)}
+                >
+                  {exercises.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <ProgressChart points={chartPoints} />
+            </>
+          ) : (
+            <p className="empty">
+              記録を追加すると、種目別の成長グラフが表示されます。
+            </p>
+          )}
+        </section>
+      ) : null}
     </main>
   );
 }
@@ -1759,7 +2273,7 @@ body {
 }
 
 .app {
-  width: min(720px, 100%);
+  width: min(820px, 100%);
   background: rgba(15, 23, 42, 0.92);
   border: 1px solid #334155;
   border-radius: 16px;
@@ -1772,12 +2286,30 @@ h1 {
   font-size: 1.8rem;
 }
 
+h2 {
+  margin: 18px 0 12px;
+  font-size: 1.2rem;
+}
+
 .subtitle {
   margin: 0 0 20px;
   color: #94a3b8;
 }
 
-.workout-form {
+.page-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.page-nav button.active {
+  background: #38bdf8;
+  color: #082f49;
+}
+
+.workout-form,
+.page {
   display: grid;
   gap: 12px;
 }
@@ -1795,7 +2327,8 @@ label {
   font-size: 0.9rem;
 }
 
-input {
+input,
+select {
   width: 100%;
   padding: 10px 12px;
   border-radius: 10px;
@@ -1830,9 +2363,17 @@ button.secondary {
   gap: 8px;
 }
 
+.filter-input {
+  margin-bottom: 4px;
+}
+
+.exercise-select {
+  max-width: 280px;
+}
+
 .workout-list {
   list-style: none;
-  margin: 20px 0 0;
+  margin: 8px 0 0;
   padding: 0;
   display: grid;
   gap: 8px;
@@ -1876,10 +2417,62 @@ button.secondary {
   border-radius: 10px;
 }
 
+.validation-errors {
+  margin: 0;
+  padding: 10px 12px 10px 28px;
+  color: #fca5a5;
+  background: rgba(127, 29, 29, 0.3);
+  border: 1px solid #7f1d1d;
+  border-radius: 10px;
+}
+
 .empty {
   color: #94a3b8;
   text-align: center;
   padding: 18px 0 4px;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.stat {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #111c33;
+  border: 1px solid #263449;
+}
+
+.stat span {
+  color: #94a3b8;
+  font-size: 0.8rem;
+}
+
+.stat strong {
+  font-size: 1.15rem;
+}
+
+.chart-card {
+  padding: 12px;
+  border-radius: 12px;
+  background: #0b1528;
+  border: 1px solid #263449;
+}
+
+.progress-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.chart-note {
+  margin: 8px 0 0;
+  color: #94a3b8;
+  font-size: 0.85rem;
 }
 """,
 }
