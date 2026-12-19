@@ -665,3 +665,8 @@ python -m ryotaos watcher logs
 ## Agent Performance Dashboard
 
 `/control` は `data/benchmark/*-report.json` の実測Benchmark結果（モデル・タスク別成功率、平均実行時間、修正回数、メモリ、失敗分類、Tool Calling成功率）と、`data/workspace/*-ab-report.json` の Multi-Agent Review あり/なしA/B比較を読み取り専用で表示します。レポート未作成時は補完せず空表示とし、破損JSONはスキップします。
+
+
+## GUI App Builder
+
+`/builder` で自然言語のアプリ要件（TODO管理または筋トレ管理）を入力すると、`data/workspace` 配下の専用ワークスペースへWebアプリを生成します。画面構成、生成ファイル、テスト結果、auto-fix履歴、起動状態、エラー、承認待ちを確認でき、最新結果は `data/builder/*-builder-report.json` に保存されます。GUIビルダーは生成のみを行い、既存ワークスペースは上書きしません。テスト・auto-fix・起動確認は `code e2e` を利用してください。
