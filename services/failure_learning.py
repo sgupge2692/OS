@@ -16,9 +16,14 @@ from typing import Any
 FAILURE_CATEGORIES = (
     "security_rejected",
     "timeout",
+    "context_insufficient",
+    "git_error",
+    "file_path_error",
+    "invalid_code",
     "llm_error",
     "fix_limit",
     "test_failure",
+    "repeated_operation",
     "tool_error",
     "max_steps",
     "requirement_unclear",
@@ -34,6 +39,22 @@ GUIDANCE = {
         "まず inspect_project / list_files で対象を絞り、大きいファイルは分割して"
         "小さく編集し、早めに run_tests で検証する。"
     ),
+    "context_insufficient": (
+        "要件を作業単位に分割し、必要なファイルだけを読んで早めにテストする。"
+        "入力を短く保ち、長い出力は要約・分割して扱う。"
+    ),
+    "git_error": (
+        "git 操作は読み取り中心にし、git_status / git_diff で状態を確認してから"
+        "安全な Tool を使う。commit / push / PR / merge は承認なしに実行しない。"
+    ),
+    "file_path_error": (
+        "編集前に list_files / read_file で存在する相対パスを確認し、"
+        "ワークスペース内の正しいパスだけを使う。"
+    ),
+    "invalid_code": (
+        "変更前に構文・型・インポートを確認し、小さく完全なコードを書く。"
+        "編集後は必ず run_tests で構文と動作を検証する。"
+    ),
     "llm_error": (
         "出力は JSON のみに保ち、Tool 呼び出しは1つずつ小さく行う。"
         "応答が不正なら同じ入力を繰り返さず、簡潔な Tool 呼び出しへ戻す。"
@@ -45,6 +66,10 @@ GUIDANCE = {
     "test_failure": (
         "既存テストと失敗出力を確認し、公開 API を壊さず最小変更で修正する。"
         "編集後は必ず run_tests を再実行し、成功を確認する。"
+    ),
+    "repeated_operation": (
+        "直前と同じ Tool・引数を繰り返さず、結果を読んでから次の操作を変える。"
+        "同じ失敗が続く場合は別の Tool や小さな検証手順へ切り替える。"
     ),
     "tool_error": (
         "Tool 名と引数スキーマを確認し、同一 Tool・同一引数の繰り返しを避ける。"
@@ -143,9 +168,21 @@ def is_failure(result: Any) -> bool:
     return False
 
 
+def _tool_output_text(tool_calls: Any) -> str:
+    parts = []
+    for call in tool_calls or []:
+        if not isinstance(call, dict):
+            continue
+        output = call.get("output")
+        if output:
+            parts.append(str(output))
+    return " ".join(parts).lower()
+
+
 def classify_failure(result: Any, *, task: str = "") -> str:
     data = _as_dict(result)
     errors = " ".join(str(error) for error in data.get("errors") or []).lower()
+    summary = str(data.get("summary") or "").lower()
     tool_calls = data.get("tool_calls") or []
     tool_errors = [
         str(call.get("error") or "")
@@ -153,28 +190,96 @@ def classify_failure(result: Any, *, task: str = "") -> str:
         if isinstance(call, dict) and not call.get("ok", True) and call.get("error")
     ]
     joined_tools = " ".join(tool_errors).lower()
+    tool_outputs = _tool_output_text(tool_calls)
     tests = [test for test in data.get("tests") or [] if isinstance(test, dict)]
     failed_tests = any(test.get("outcome") in ("failed", "error") for test in tests)
+    combined = f"{errors} {summary} {task}".lower()
+    evidence = f"{errors} {joined_tools} {tool_outputs}"
 
     if any(marker in joined_tools or marker in errors for marker in SECURITY_MARKERS):
         return "security_rejected"
     if any(token in errors for token in ("timeout", "timed out", "タイムアウト")):
         return "timeout"
+    if any(
+        token in evidence
+        for token in (
+            "context length",
+            "context window",
+            "context insufficient",
+            "maximum context",
+            "too many tokens",
+            "token limit",
+            "max_tokens",
+            "入力が長すぎ",
+            "コンテキスト",
+            "切り詰め",
+            "truncated",
+        )
+    ):
+        return "context_insufficient"
+    if any(
+        token in evidence
+        for token in (
+            "not a git repository",
+            "git error",
+            "git failed",
+            "merge conflict",
+            "fatal:",
+            "git status",
+            "git diff",
+            "git commit",
+            "git push",
+            "git pull",
+            "git branch",
+            "git操作",
+        )
+    ):
+        return "git_error"
+    if any(
+        token in joined_tools
+        for token in (
+            "no such file",
+            "does not exist",
+            "not a directory",
+            "ファイルが見つかり",
+            "ファイルが存在しません",
+            "パス",
+            "path",
+            "ディレクトリ",
+            "directory",
+        )
+    ):
+        return "file_path_error"
+    if any(
+        token in evidence
+        for token in (
+            "syntaxerror",
+            "indentationerror",
+            "invalid syntax",
+            "nameerror",
+            "unboundlocalerror",
+            "jsondecodeerror",
+            "could not parse",
+            "不正なコード",
+            "構文エラー",
+            "コンパイルエラー",
+        )
+    ):
+        return "invalid_code"
     if errors.startswith("llm:") or "llm:" in errors or "接続できません" in errors:
         return "llm_error"
     if "修正回数が上限" in errors or "fix limit" in errors or "maximum fixes" in errors:
         return "fix_limit"
     if failed_tests or "テストが失敗" in errors or "テストを実行できません" in errors:
         return "test_failure"
+    if int(data.get("duplicate_calls") or 0) > 0 or "同一 tool" in joined_tools or "同一ツール" in joined_tools:
+        return "repeated_operation"
     if tool_errors:
         return "tool_error"
     if "最大ステップ" in errors or "max steps" in errors:
         return "max_steps"
-    combined = f"{errors} {str(data.get('summary') or '')} {task}".lower()
     if "要件" in combined and any(token in combined for token in ("不明", "曖昧", "確認")):
         return "requirement_unclear"
-    if data.get("duplicate_calls"):
-        return "tool_error"
     return "other"
 
 

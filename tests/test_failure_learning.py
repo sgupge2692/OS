@@ -66,6 +66,26 @@ def test_failure_classification_covers_all_categories():
         "test_failure": _result(
             status="completed", tests=[{"outcome": "failed", "ok": False}]
         ),
+        "context_insufficient": _result(
+            status="error", errors=["maximum context length exceeded"]
+        ),
+        "git_error": _result(
+            tool_calls=[{"tool": "shell", "ok": False, "error": "fatal: not a git repository"}]
+        ),
+        "file_path_error": _result(
+            tool_calls=[{"tool": "read_file", "ok": False, "error": "no such file: src/missing.py"}]
+        ),
+        "invalid_code": _result(
+            tool_calls=[
+                {
+                    "tool": "run_tests",
+                    "ok": False,
+                    "error": "failed",
+                    "output": "SyntaxError: invalid syntax",
+                }
+            ]
+        ),
+        "repeated_operation": _result(duplicate_calls=2),
         "tool_error": _result(
             tool_calls=[{"tool": "edit_file", "ok": False, "error": "old text not found"}]
         ),
@@ -77,6 +97,16 @@ def test_failure_classification_covers_all_categories():
     }
     for expected, result in cases.items():
         assert classify_failure(result) == expected
+    assert set(GUIDANCE) == set(cases)
+    for category in (
+        "repeated_operation",
+        "invalid_code",
+        "file_path_error",
+        "git_error",
+        "context_insufficient",
+    ):
+        assert GUIDANCE[category]
+    assert "承認なし" in GUIDANCE["git_error"]
     assert "ワークスペース内" in GUIDANCE["security_rejected"]
     assert is_failure(_result(status="completed", tests=[{"outcome": "passed"}])) is False
     assert is_failure(_result(status="incomplete")) is True
