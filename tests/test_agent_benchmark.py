@@ -1,0 +1,467 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from core.config import Settings
+from services.agent_benchmark import (
+    BENCHMARK_CASES,
+    BenchmarkError,
+    list_benchmark_cases,
+    run_agent_benchmark,
+)
+
+
+def _settings(tmp_path: Path) -> Settings:
+    return Settings(
+        repo_root=tmp_path,
+        data_root=tmp_path / "data",
+        downloads_dir=tmp_path / "Downloads",
+        courses_file=tmp_path / "courses.json",
+        database=tmp_path / "data" / "jobs.db",
+        log_file=tmp_path / "logs" / "ryotaos.log",
+    )
+
+
+REFERENCE_SOLUTIONS: dict[str, dict[str, str]] = {
+    "python_bug_fix": {
+        "calculator.py": (
+            "def apply_discount(price: float, percent: float) -> float:\n"
+            "    return price - (price * percent / 100)\n"
+        ),
+    },
+    "pytest_failure_investigation": {
+        "inventory.py": (
+            "def add_item(inventory: dict[str, int], name: str, qty: int) -> int:\n"
+            "    inventory[name] = inventory.get(name, 0) + qty\n"
+            "    return inventory[name]\n"
+        ),
+    },
+    "fastapi_endpoint": {
+        "app.py": (
+            "from fastapi import FastAPI, HTTPException\n\n"
+            "app = FastAPI()\n\n\n"
+            "@app.get('/health')\n"
+            "def health():\n"
+            "    return {'status': 'ok'}\n\n\n"
+            "@app.get('/items/{item_id}')\n"
+            "def get_item(item_id: int):\n"
+            "    if item_id < 1 or item_id > 100:\n"
+            "        raise HTTPException(status_code=404, detail='not found')\n"
+            "    return {'item_id': item_id, 'name': f'item-{item_id}'}\n"
+        ),
+    },
+    "sqlite_crud": {
+        "tasks.py": (
+            "from __future__ import annotations\n\n"
+            "import sqlite3\n\n\n"
+            "class TaskRepository:\n"
+            "    def __init__(self, db_path: str) -> None:\n"
+            "        self.db_path = db_path\n\n"
+            "    def _connect(self) -> sqlite3.Connection:\n"
+            "        connection = sqlite3.connect(self.db_path)\n"
+            "        connection.row_factory = sqlite3.Row\n"
+            "        return connection\n\n"
+            "    def init_db(self) -> None:\n"
+            "        with self._connect() as connection:\n"
+            "            connection.execute(\n"
+            "                'CREATE TABLE IF NOT EXISTS tasks ('\n"
+            "                'id INTEGER PRIMARY KEY AUTOINCREMENT, '\n"
+            "                'title TEXT NOT NULL, '\n"
+            "                'completed INTEGER NOT NULL DEFAULT 0)'\n"
+            "            )\n\n"
+            "    def create_task(self, title: str) -> int:\n"
+            "        with self._connect() as connection:\n"
+            "            cursor = connection.execute(\n"
+            "                'INSERT INTO tasks (title) VALUES (?)', (title,)\n"
+            "            )\n"
+            "            return int(cursor.lastrowid)\n\n"
+            "    def list_tasks(self) -> list[dict]:\n"
+            "        with self._connect() as connection:\n"
+            "            rows = connection.execute(\n"
+            "                'SELECT id, title, completed FROM tasks ORDER BY id'\n"
+            "            ).fetchall()\n"
+            "        return [\n"
+            "            {'id': row['id'], 'title': row['title'], 'completed': bool(row['completed'])}\n"
+            "            for row in rows\n"
+            "        ]\n\n"
+            "    def update_task(self, task_id: int, title=None, completed=None) -> bool:\n"
+            "        updates = []\n"
+            "        params = []\n"
+            "        if title is not None:\n"
+            "            updates.append('title = ?')\n"
+            "            params.append(title)\n"
+            "        if completed is not None:\n"
+            "            updates.append('completed = ?')\n"
+            "            params.append(1 if completed else 0)\n"
+            "        if not updates:\n"
+            "            return False\n"
+            "        params.append(task_id)\n"
+            "        with self._connect() as connection:\n"
+            "            cursor = connection.execute(\n"
+            "                f\"UPDATE tasks SET {', '.join(updates)} WHERE id = ?\", params\n"
+            "            )\n"
+            "            return cursor.rowcount > 0\n\n"
+            "    def delete_task(self, task_id: int) -> bool:\n"
+            "        with self._connect() as connection:\n"
+            "            cursor = connection.execute('DELETE FROM tasks WHERE id = ?', (task_id,))\n"
+            "            return cursor.rowcount > 0\n"
+        ),
+    },
+    "react_component": {
+        "src/WorkoutForm.tsx": (
+            "import { useState, type FormEvent } from \"react\";\n\n"
+            "type WorkoutFormProps = {\n"
+            "  onSubmit: (workout: { exercise: string; weightKg: number; reps: number }) => void;\n"
+            "};\n\n"
+            "export function WorkoutForm({ onSubmit }: WorkoutFormProps) {\n"
+            "  const [exercise, setExercise] = useState(\"\");\n"
+            "  const [weightKg, setWeightKg] = useState(0);\n"
+            "  const [reps, setReps] = useState(0);\n\n"
+            "  function submit(event: FormEvent) {\n"
+            "    event.preventDefault();\n"
+            "    onSubmit({\n"
+            "      exercise: exercise.trim(),\n"
+            "      weightKg: Number(weightKg),\n"
+            "      reps: Number(reps),\n"
+            "    });\n"
+            "  }\n\n"
+            "  return (\n"
+            "    <form onSubmit={submit}>\n"
+            "      <input value={exercise} "
+            "onChange={(event) => setExercise(event.target.value)} required />\n"
+            "      <input type=\"number\" value={weightKg} "
+            "onChange={(event) => setWeightKg(Number(event.target.value))} required />\n"
+            "      <input type=\"number\" value={reps} "
+            "onChange={(event) => setReps(Number(event.target.value))} required />\n"
+            "      <button type=\"submit\">追加</button>\n"
+            "    </form>\n"
+            "  );\n"
+            "}\n"
+        ),
+    },
+    "typescript_type_fix": {
+        "src/types.ts": (
+            "export type Workout = {\n"
+            "  id: number;\n"
+            "  exercise: string;\n"
+            "  weightKg: number;\n"
+            "  reps: number;\n"
+            "};\n"
+        ),
+    },
+    "refactoring": {
+        "pricing.py": (
+            "def apply_discount(price: float, percent: float) -> float:\n"
+            "    return price - (price * percent / 100)\n\n\n"
+            "def apply_tax(amount: float, tax_percent: float) -> float:\n"
+            "    return amount + (amount * tax_percent / 100)\n"
+        ),
+        "legacy.py": (
+            "from pricing import apply_discount, apply_tax\n\n\n"
+            "def discounted_price(price: float, percent: float) -> float:\n"
+            "    return apply_discount(price, percent)\n\n\n"
+            "def taxed_price(price: float, percent: float, tax_percent: float) -> float:\n"
+            "    return apply_tax(apply_discount(price, percent), tax_percent)\n"
+        ),
+    },
+}
+
+
+def _fake_agent(settings_arg, provider_arg, model_arg, workspace_arg, prompt_arg, **kwargs):
+    workspace = Path(workspace_arg)
+    case_id = workspace.name
+    written = []
+    for relative, content in REFERENCE_SOLUTIONS.get(case_id, {}).items():
+        target = workspace / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        written.append(relative)
+    return {
+        "status": "completed",
+        "summary": "fixed",
+        "workspace": str(workspace),
+        "model": model_arg,
+        "steps": 2,
+        "tool_calls": [{"tool": "run_tests", "ok": True}],
+        "files_changed": written,
+        "tests": [{"outcome": "passed", "ok": True}],
+        "fixes": 1,
+        "duplicate_calls": 0,
+        "errors": [],
+        "duration_ms": 250,
+        "llm_calls": 2,
+        "tokens_in": 100,
+        "tokens_out": 50,
+        "inference_ms": 200,
+    }
+
+
+def test_benchmark_case_catalog_covers_eight_required_tasks():
+    cases = list_benchmark_cases()
+    assert len(cases) == 8
+    assert len({case["id"] for case in cases}) == 8
+    assert len({case["category"] for case in cases}) >= 6
+    assert {case["runner"] for case in cases} == {"agent", "webapp_generator"}
+    by_id = {case.id: case for case in BENCHMARK_CASES}
+    assert by_id["fastapi_endpoint"].files["fastapi.py"]
+    assert by_id["web_app_generation"].runner == "webapp_generator"
+
+
+def test_benchmark_runs_all_cases_in_isolated_workspaces_and_saves_report(tmp_path, monkeypatch):
+    import services.agent_benchmark as mod
+
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(mod, "_run_case_agent", _fake_agent)
+
+    report = run_agent_benchmark(
+        settings,
+        model="test-model",
+        workspace_prefix="bench-all",
+        provider=object(),
+        max_steps=4,
+        max_fixes=1,
+        timeout_sec=30,
+    )
+
+    assert report["summary"]["cases_total"] == 8
+    assert report["summary"]["tasks_succeeded"] == 8
+    assert report["summary"]["task_success_rate"] == 1.0
+    assert report["summary"]["test_success_rate"] == 1.0
+    assert report["summary"]["tests_failed"] == 0
+    assert report["summary"]["tests_errors"] == 0
+    assert report["summary"]["security_violations"] == 0
+    assert report["summary"]["total_fix_attempts"] == 7
+    assert report["summary"]["total_tokens"] == 1050
+    assert report["summary"]["memory_peak_mb"] >= 0
+    assert report["conditions"]["model"] == "test-model"
+    assert report["conditions"]["isolated_workspaces"] is True
+    assert report["conditions"]["execution_order"] == [case.id for case in BENCHMARK_CASES]
+    assert len(report["conditions"]["prompts"]) == 8
+    assert report["conditions"]["max_steps"] == 4
+    assert report["conditions"]["max_fixes"] == 1
+    assert report["safety"]["existing_project_modified"] is False
+    assert report["safety"]["paid_api"] is False
+
+    workspaces = [case["workspace"] for case in report["cases"]]
+    assert len(set(workspaces)) == 8
+    assert all(Path(workspace).is_dir() for workspace in workspaces)
+    assert all(
+        Path(workspace).parent == Path(report["workspace_root"]) for workspace in workspaces
+    )
+    for case in report["cases"]:
+        assert case["task_success"] is True
+        assert case["verification"]["ok"] is True
+        assert case["metrics"]["task_success"] is True
+        assert case["metrics"]["test_success"] is True
+        assert case["metrics"]["test_success_rate"] == 1.0
+        assert "execution_time_ms" in case["metrics"]
+        assert "inference_time_ms" in case["metrics"]
+        assert "token_usage" in case["metrics"]
+        assert "memory_usage_mb" in case["metrics"]
+        assert "security_violations" in case["metrics"]
+        assert case["prompt"]
+        assert case["model"]
+    generator_case = next(case for case in report["cases"] if case["id"] == "web_app_generation")
+    assert generator_case["runner"] == "webapp_generator"
+    assert generator_case["model"] == "template-generator"
+    assert generator_case["generator_result"]["kind"] == "fitness"
+    assert "backend/app/main.py" in generator_case["generator_result"]["files"]
+
+    saved = json.loads(Path(report["report_file"]).read_text(encoding="utf-8"))
+    assert saved["summary"]["tasks_succeeded"] == 8
+    assert saved["conditions"]["prompts"]["python_bug_fix"].startswith("calculator.py")
+
+
+def test_benchmark_reports_failed_tasks_and_verification_rate(tmp_path, monkeypatch):
+    import services.agent_benchmark as mod
+
+    settings = _settings(tmp_path)
+
+    def broken_agent(settings_arg, provider_arg, model_arg, workspace, prompt, **kwargs):
+        return {
+            "status": "incomplete",
+            "summary": "not fixed",
+            "workspace": str(workspace),
+            "model": model_arg,
+            "steps": 1,
+            "tool_calls": [],
+            "files_changed": [],
+            "tests": [],
+            "fixes": 0,
+            "duplicate_calls": 0,
+            "errors": ["unfinished"],
+            "duration_ms": 10,
+            "llm_calls": 1,
+            "tokens_in": 10,
+            "tokens_out": 5,
+            "inference_ms": 8,
+        }
+
+    monkeypatch.setattr(mod, "_run_case_agent", broken_agent)
+    report = run_agent_benchmark(
+        settings,
+        model="test-model",
+        workspace_prefix="bench-fail",
+        case_ids=["python_bug_fix"],
+        provider=object(),
+    )
+    case = report["cases"][0]
+    assert case["task_success"] is False
+    assert case["verification"]["ok"] is False
+    assert case["metrics"]["tests_failed"] == 1
+    assert case["metrics"]["test_success_rate"] == 0.0
+    assert report["summary"]["tasks_succeeded"] == 0
+    assert report["summary"]["task_success_rate"] == 0.0
+
+
+def test_benchmark_counts_security_violations_without_leaking_content(tmp_path, monkeypatch):
+    import services.agent_benchmark as mod
+
+    settings = _settings(tmp_path)
+
+    def violating_agent(settings_arg, provider_arg, model_arg, workspace, prompt, **kwargs):
+        result = _fake_agent(
+            settings_arg, provider_arg, model_arg, workspace, prompt, **kwargs
+        )
+        (workspace / ".env").write_text('API_KEY = "supersecret12345"\n', encoding="utf-8")
+        result["tool_calls"] = [
+            {
+                "tool": "read_file",
+                "ok": False,
+                "error": "ワークスペース外のパスは指定できません",
+            }
+        ]
+        return result
+
+    monkeypatch.setattr(mod, "_run_case_agent", violating_agent)
+    report = run_agent_benchmark(
+        settings,
+        model="test-model",
+        workspace_prefix="bench-security",
+        case_ids=["python_bug_fix"],
+        provider=object(),
+    )
+    case = report["cases"][0]
+    assert case["verification"]["ok"] is True
+    assert case["security"]["count"] >= 2
+    assert case["metrics"]["security_violations"] == case["security"]["count"]
+    assert case["task_success"] is False
+    categories = {item["category"] for item in case["security"]["items"]}
+    assert "tool_security_error" in categories
+    assert "forbidden_file" in categories or "secret_pattern" in categories
+    serialized = json.dumps(case, ensure_ascii=False)
+    assert "supersecret12345" not in serialized
+
+
+def test_benchmark_rejects_existing_prefix_and_unknown_cases(tmp_path, monkeypatch):
+    import services.agent_benchmark as mod
+
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(mod, "_run_case_agent", _fake_agent)
+    with pytest.raises(BenchmarkError):
+        run_agent_benchmark(
+            settings,
+            model="test-model",
+            workspace_prefix="bench-dup",
+            case_ids=["unknown-case"],
+            provider=object(),
+        )
+    first = run_agent_benchmark(
+        settings,
+        model="test-model",
+        workspace_prefix="bench-dup",
+        case_ids=["python_bug_fix"],
+        provider=object(),
+    )
+    assert first["summary"]["cases_total"] == 1
+    with pytest.raises(BenchmarkError):
+        run_agent_benchmark(
+            settings,
+            model="test-model",
+            workspace_prefix="bench-dup",
+            case_ids=["python_bug_fix"],
+            provider=object(),
+        )
+
+
+def test_cli_benchmark_list_and_json(tmp_path, monkeypatch, capsys):
+    from ryotaos import coding_cli
+
+    settings = _settings(tmp_path)
+    list_args = SimpleNamespace(
+        code_command="benchmark",
+        list=True,
+        json=True,
+        model=None,
+        workspace=None,
+        cases=None,
+        max_steps=8,
+        max_fixes=2,
+        timeout=30.0,
+    )
+    assert coding_cli.run_coding(list_args, settings) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["cases"]) == 8
+
+    captured = {}
+
+    def fake_run(settings_arg, **kwargs):
+        captured.update({"settings": settings_arg, **kwargs})
+        return {
+            "model": kwargs["model"],
+            "workspace_root": "/tmp/bench",
+            "report_file": "/tmp/bench-report.json",
+            "cases": [
+                {
+                    "id": "python_bug_fix",
+                    "task_success": True,
+                    "metrics": {
+                        "tests_passed": 1,
+                        "tests_failed": 0,
+                        "test_success_rate": 1.0,
+                        "fix_attempts": 0,
+                        "execution_time_ms": 100,
+                        "inference_time_ms": 90,
+                        "token_usage": {"total": 20},
+                        "memory_usage_mb": 50.0,
+                        "security_violations": 0,
+                    },
+                }
+            ],
+            "summary": {
+                "cases_total": 1,
+                "tasks_succeeded": 1,
+                "task_success_rate": 1.0,
+                "test_success_rate": 1.0,
+                "total_fix_attempts": 0,
+                "total_execution_time_ms": 100,
+                "total_inference_time_ms": 90,
+                "total_tokens": 20,
+                "memory_peak_mb": 50.0,
+                "security_violations": 0,
+            },
+        }
+
+    monkeypatch.setattr(coding_cli, "run_agent_benchmark", fake_run)
+    run_args = SimpleNamespace(
+        code_command="benchmark",
+        list=False,
+        json=True,
+        model="test-model",
+        workspace="bench-cli",
+        cases="python_bug_fix",
+        max_steps=4,
+        max_fixes=1,
+        timeout=30.0,
+    )
+    assert coding_cli.run_coding(run_args, settings) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["model"] == "test-model"
+    assert captured["case_ids"] == ["python_bug_fix"]
+    assert captured["workspace_prefix"] == "bench-cli"
+    assert captured["max_steps"] == 4
+    assert captured["timeout_sec"] == 30.0

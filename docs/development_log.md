@@ -766,3 +766,12 @@
 - 安全: `/control` は読み取り専用を維持し、存在しないログ・DBを作成しない。loopback 制限・Host 制限・CSP を維持。承認・実行・停止は行わず、既存の Approval Center / `code auto-approve` に委ねる。
 - テスト: ruff 成功、pytest 613 passed（#194 追加後）。
 - PR: #195 / マージ: Squash `eac4213`
+
+
+### #197 Agent Benchmark（8課題・独立ワークスペース・再現可能な指標）
+
+- 変更: `services/agent_benchmark.py`, `ryotaos/coding_cli.py`, `tests/test_agent_benchmark.py`, `docs/agent_benchmark.md`, `docs/current_status.md`, `README.md`
+- 内容: `code benchmark` を追加し、8課題（Pythonバグ修正、pytest失敗調査、FastAPIエンドポイント、SQLite CRUD、Reactコンポーネント、TypeScript型修正、筋トレ管理Webアプリ生成、リファクタリング）を固定プロンプト・上限値・独立ワークスペース・独立 hidden pytest で実行する。条件（モデル、全プロンプト、実行順、依存プロファイル、Python/プラットフォーム）、各課題と全体の成功率、テスト pass/fail/error、修正回数、実行/推論/検証時間、トークン、RSSメモリ、セキュリティ違反を `data/benchmark/<prefix>-report.json` に保存する。`--list` / `--cases` / `--json` / `--max-steps` / `--max-fixes` / `--timeout` に対応。
+- 安全: 既存の非空ワークスペースと既存レポートを拒否し、既存プロジェクトを変更しない。ローカル Ollama と Web App Generator のみ使用し、有料 API・外部送信・commit/push/PR/merge なし。検証は stdlib + pytest のみで、FastAPI は依存なし shim、React/TypeScript は静的仕様チェック、Web アプリは生成物検証とする。検出した秘密情報値はレポートに含めない。
+- テスト: ruff 成功、pytest 619 passed（#197 追加後）。
+- PR: 作成予定

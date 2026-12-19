@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-19
-基準コミット: `eac4213`（#194 / #195 Agent Control Center 自律開発可視化 後）
+基準コミット: `3179ba8`（#196 ドキュメント同期 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,9 +16,9 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR は #195 マージ済み（`eac4213`） |
-| 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 613 passed（#194 追加後） |
+| main | クリーン。最新の機能 PR は #197 マージ予定（ベース `3179ba8`） |
+| 未マージ PR | #197 Agent Benchmark をレビュー中 |
+| テスト | `pytest` 619 passed（#197 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -57,6 +57,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `services/approval_flow.py` / `services/gui_write_server.py`: プレビュー・承認・拒否・Dry-run実行・監査・通知・一括承認・Undo設計・自然言語案のGUI。ドメインDBへ書き込まない。
 - `services/web_app_generator.py` / `ryotaos/coding_cli.py code webapp`: 自然言語の仕様から TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下にテンプレート生成。筋トレ管理は `/api/workouts` CRUD と `FITNESS_DB_PATH` を持つ。既存ファイルは `--force` なしで拒否し、commit/push は行わない。`/healthz`・frontend Dockerfile・Vitest・loopback 限定 Compose を含み、`scripts/webapp_e2e.py` と `code e2e`（筋トレ管理は設計レビュー・レビュー保存・Docker Compose 検証も含む）で検証済み。
 - `services/agent_ab_evaluation.py` / `ryotaos/coding_cli.py code ab-eval`: Coding Agent 単独（A）と Coding Agent + Multi-Agent Review（B）を同一モデル・プロンプト・テスト条件・別ワークスペースで比較し、テスト成功率・発見バグ数・セキュリティ指摘数・実装/推論時間・トークン使用量・修正回数をレポート JSON に保存する。総合的な勝敗判定はせず、レビューが承認必須の場合は自動修正しない。
+- `services/agent_benchmark.py` / `ryotaos/coding_cli.py code benchmark`: 8課題（Pythonバグ修正、pytest失敗調査、FastAPI、SQLite CRUD、React、TypeScript、Webアプリ生成、リファクタリング）を独立ワークスペース・独立 hidden pytest で実行し、課題/テスト成功率、修正回数、実行・推論時間、トークン、RSSメモリ、セキュリティ違反、実行条件を `data/benchmark/` のレポート JSON に保存する。依存は stdlib + pytest のみ（FastAPI は shim、React/TS は静的仕様チェック）。既存プロジェクト・有料API・外部送信・commit/push/PR/merge は使わない。
 - `services/autonomous_development.py` / `ryotaos/coding_cli.py code auto`: Issue / タスクから要件分析、新規 worktree・ブランチ、設計レビュー、実装、テスト、コードレビュー、PR 提案、high リスク承認依頼までを実行する。commit / push / PR / CI / merge は `dev.autonomous.deliver` の承認（再認証 + 確認フレーズ + ワンタイムトークン）後の `code auto-approve` に限定し、CI 成功と merge 許可が揃う場合のみ Squash Merge する。
 
 ### Agents
