@@ -42,7 +42,7 @@ python3 -m ryotaos code e2e \
 
 1. **要件定義**: `core/coding_requirements.py` で目的・タスク・受け入れ条件・制約・リスクを抽出
 2. **生成**: `services/web_app_generator.py` で FastAPI + SQLite + React/Vite + Compose の TODO アプリを生成
-3. **Local Coding Agent**: backend で pytest を実行し、失敗時は最大2回修正。`python_executable` で専用 venv を使う
+3. **Local Coding Agent**: backend で pytest を実行し、失敗時は最大3回修正。`python_executable` で専用 venv を使う
 4. **テスト**: backend pytest、frontend Vitest
 5. **ローカル起動**: `127.0.0.1` の空きポートで uvicorn を起動し、`/healthz`、作成・一覧・更新・削除を smoke test
 6. **結果**: 各チェックと安全性メタデータを JSON / テキストで出力
@@ -99,5 +99,5 @@ python3 -m ryotaos code e2e \
 
 ## 自動修正レポートと画面構成（2026-12-19）
 
-- `code e2e` のレポートに `auto_fix` を追加し、Coding Agent による自動修正の有効/無効、最大修正回数（2）、status、fixes、`workspace_only=true`、`safety_rules_relaxed=false` を記録する。
+- `code e2e` のレポートに `auto_fix` を追加し、Coding Agent による自動修正の有効/無効、最大修正回数（3）、status、fixes、失敗検出、エラー取得、修正適用、再テスト回数、修正成功/未修正件数、重複Tool呼び出し防止数、`workspace_only=true`、`safety_rules_relaxed=false` を記録する。
 - Web App Generator の `generated.screen_plan` に、仕様から生成したページ構成・検出要件・生成機能を記録する。

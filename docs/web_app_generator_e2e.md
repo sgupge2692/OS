@@ -81,4 +81,4 @@ python scripts/webapp_e2e.py --workspace webapp-e2e-script --skip-docker
 | API | `/api/workouts/progress` が種目・日付別の最大重量/ボリュームを返す |
 | README | 起動・テスト・API・ローカル起動確認・自動修正手順 |
 
-`code e2e` は生成後に Coding Agent でバックエンドのテスト失敗を最大2回まで自動修正し、backend/frontend テスト、ビルド、ローカル起動、Docker Compose を順に検証する。既存データ・既存ワークスペースは変更しない。
+`code e2e` は生成後に Coding Agent でバックエンドのテスト失敗を最大3回まで自動修正し、backend/frontend テスト、ビルド、ローカル起動、Docker Compose を順に検証する。既存データ・既存ワークスペースは変更しない。

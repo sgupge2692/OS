@@ -237,13 +237,47 @@ def _run_local_smoke(python: Path, backend: Path, timeout: float = 30.0) -> dict
     }
 
 
-def _auto_fix_summary(agent: dict | None, *, enabled: bool) -> dict:
+def _auto_fix_summary(
+    agent: dict | None, *, enabled: bool, max_fixes: int = 3
+) -> dict:
     data = agent or {}
+    tests = [item for item in data.get("tests") or [] if isinstance(item, dict)]
+    outcomes = [str(item.get("outcome") or "") for item in tests]
+    failure_indices = [
+        index for index, outcome in enumerate(outcomes) if outcome in ("failed", "error")
+    ]
+    failure_detected = bool(failure_indices or int(data.get("fixes") or 0) > 0)
+    retests = len(outcomes[failure_indices[0] + 1 :]) if failure_indices else 0
+    tool_calls = [item for item in data.get("tool_calls") or [] if isinstance(item, dict)]
+    error_retrieved = any(
+        str((call.get("output") or {}).get("output") or "").strip()
+        for call in tool_calls
+        if call.get("tool") == "run_tests" and isinstance(call.get("output"), dict)
+        and call.get("output", {}).get("returncode") not in (0, None)
+    ) or any(
+        item.get("returncode") not in (None, 0)
+        for item in tests
+        if item.get("outcome") in ("failed", "error")
+    )
+    fixed = int(
+        failure_detected
+        and bool(outcomes)
+        and outcomes[-1] == "passed"
+        and str(data.get("status") or "") == "completed"
+    )
+    unfixed = int(failure_detected and not fixed)
     return {
         "enabled": bool(enabled),
-        "max_fixes": 2 if enabled else 0,
+        "max_fixes": max_fixes if enabled else 0,
         "status": str(data.get("status") or ("skipped" if not enabled else "unknown")),
         "fixes": int(data.get("fixes") or 0),
+        "failure_detected": bool(enabled and failure_detected),
+        "error_retrieved": bool(enabled and failure_detected and error_retrieved),
+        "fix_applied": bool(enabled and data.get("files_changed")),
+        "retest_count": int(retests if enabled else 0),
+        "fixed_count": int(fixed if enabled else 0),
+        "unfixed_count": int(unfixed if enabled else 0),
+        "duplicate_calls_prevented": int(data.get("duplicate_calls") or 0),
         "workspace_only": True,
         "safety_rules_relaxed": False,
     }
@@ -268,7 +302,7 @@ def _run_agent(
         workspace=workspace,
         log_file=settings.data_root / "logs" / "coding_agent.jsonl",
         max_steps=8,
-        max_fixes=2,
+        max_fixes=3,
         timeout_sec=timeout_sec,
         python_executable=python,
     )

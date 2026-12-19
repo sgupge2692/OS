@@ -830,3 +830,11 @@
 - 安全: 生成物は専用ワークスペースに閉じ、既存ファイルは `--force` なしで拒否する。秘密情報・`.env` を生成せず、自動修正はワークスペース内の backend のみ・最大2回で安全ルールを緩和しない。
 - テスト: ruff 成功、pytest 637 passed（#209 追加後）。
 - PR: #210（Squashマージ済み `44e6be4`）
+
+
+### #214 Coding Agent Auto-fix検証（最大3回・実測カウンタ）
+
+- 変更: `services/coding_e2e.py`, `tests/test_coding_e2e.py`, `docs/coding_agent_e2e.md`, `docs/web_app_generator.md`, `docs/web_app_generator_e2e.md`, `README.md`
+- 内容: e2e の自動修正上限を最大3回へ統一し、`auto_fix` に失敗検出（`failure_detected`）、エラー内容取得（`error_retrieved`）、修正適用（`fix_applied`）、再テスト回数（`retest_count`）、修正成功/未修正件数（`fixed_count` / `unfixed_count`）、重複Tool呼び出し防止数（`duplicate_calls_prevented`）を追加した。既存 LocalCodingAgent の最大3回停止・重複呼び出し防止テストを維持する。
+- 安全: 自動修正はワークスペース内のみ、安全ルール緩和なし。`workspace_only=true` / `safety_rules_relaxed=false` を維持。
+- テスト: ruff 成功、`tests/test_coding_e2e.py` / `tests/test_local_coding_agent.py` 19 passed。
