@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-19
-基準コミット: `7537c02`（#190 / #191 Agent Performance Evaluation 後）
+基準コミット: `473ceb1`（#192 / #193 Autonomous Development Loop 後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,15 +10,15 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「日々の情報を判断に変えること」と「安全な書き込みの実装判断」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行・A/B 評価）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況・Multi-Agent 設計レビュー可視化）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Multi-Agent × Coding Agent 連携（Phase 4、8役職の設計レビューと設計コンテキスト）・ローカル LLM 役職レビュー（Phase 3、JSON Schema 検証・timeout・安全フォールバック）・Local LLM Provider（Ollama）・Web App Generator（TODO / 筋トレ管理テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・Personal Insights（学習・集中・筋トレ・就活の横断分析）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Focus の GUI/分析連携、Multi-Agent の会議・GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行・A/B 評価）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況・Multi-Agent 設計レビュー可視化・自律開発タスク/レビュー/承認可視化）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Multi-Agent × Coding Agent 連携（Phase 4、8役職の設計レビューと設計コンテキスト）・ローカル LLM 役職レビュー（Phase 3、JSON Schema 検証・timeout・安全フォールバック）・Local LLM Provider（Ollama）・Web App Generator（TODO / 筋トレ管理テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・Personal Insights（学習・集中・筋トレ・就活の横断分析）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Focus の GUI/分析連携、Multi-Agent の会議・GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
 
 ## 2. Git / CI
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR は #187 マージ済み（`7328d38`） |
+| main | クリーン。最新の機能 PR は #193 マージ済み（`473ceb1`） |
 | 未マージ PR | 調査時点でなし |
-| テスト | `pytest` 610 passed（#192 追加後） |
+| テスト | `pytest` 613 passed（#194 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -48,7 +48,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/knowledge.py` / `ryotaos/knowledge_cli.py`: 知識ソースの登録・抽出的要約・タグ・全文検索・出典付き抜粋回答・取り込み・Obsidian向け書き出し。`KnowledgeStore(readonly=True)` で検索・回答時にDBを作成・更新しない。
 - `core/gui_data.py` / `ryotaos/gui_cli.py`: 既存 SQLite を `mode=ro` で読み取り、GUI 用の集計・一覧・検索を返す。DB が無い場合は作成しない。
 - `core/gui_write.py`: 承認フローの基盤。操作DB、状態機械、原子的トークン消費、TOCTOU、監査ハッシュチェーン、Idempotency Key、セッション/CSRF。
-- `core/agent_control.py`: Agent 実行ログ、講義ジョブ、承認操作、Watcher、Coding Agent の状態を `mode=ro` で集約。DB・ログ・外部サービスを変更しない。
+- `core/agent_control.py`: Agent 実行ログ、講義ジョブ、承認操作、Watcher、Coding Agent、自律開発タスク（`autonomous_development.jsonl`）の状態・レビュー・テスト・再試行・時間・トークン・承認状態を `mode=ro` で集約。DB・ログ・外部サービスを変更しない。
 - `core/agent_roles.py`: Multi-Agent Company の8役職（責務・判断基準・Skill・権限・出力スキーマ・レビュー観点）とスキーマ検証。安全ルールを無効化できる役職を持たない。LLM・DB書き込みなし。
 - `core/llm.py` / `ryotaos/llm_cli.py`: Ollama 接続、モデル一覧・詳細・ライセンス、推論、Tool Calling、JSON、タイムアウト、推論時間・メモリ計測。loopback のみ、有料 API への自動フォールバックなし。
 - `core/focus.py` / `ryotaos/focus_cli.py`: 学習目標、集中セッション、中断、振り返り、同意ベースのアプリ使用ログを `data/focus.db` に保存し、期間分析とルールベースの Soft Focus 提案を生成。アプリ強制制限・外部送信・LLM は使わない。
@@ -220,7 +220,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 19. リリースは `v*` タグ push で GHCR へ公開される。タグ作成前に version / pyproject / Dockerfile の一致とテストを確認する。イメージは linux/amd64 のみで、GHCR の公開範囲は GitHub Packages 設定に依存する。
 20. Exam Generator はノートの定義・箇条書き・強調語と過去問の Q/A のみを材料にする。解答履歴を保存しないため、弱点候補は学習記録・期限・計画不足・出題タグに基づく。正答率分析は未実装。
 21. Smart Notifications はアプリ内の通知候補のみで、OS通知・メール送信・外部API配信・既読/スヌーズ保存は行わない。通知は毎回既存DBから再計算する。
-22. Agent Control Center は Agent 別実行履歴・Skill 呼び出し履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況を読み取り専用で表示する（`docs/agent_control_center.md`）。停止・再開・承認実行は行わない。
+22. Agent Control Center は Agent 別実行履歴・Skill 呼び出し履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況（トークン・推論時間）・自律開発タスク/レビュー/テスト/再試行/高リスク承認状況を読み取り専用で表示する（`docs/agent_control_center.md`）。停止・再開・承認実行は行わない。
 23. Multi-Agent Company は Phase 1（役職レジストリ）、Phase 2（決定論的レビュー、`docs/multi_agent_review.md`）、Phase 4（Coding Agent 連携、`docs/multi_agent_coding.md`）を実装済み。会議・GUI 拡張・LLM による意見生成は未実装。CEO を含むどの役職も安全ルールを無効化できない。設計意見・レビューはルール判定で、LLM の意味理解は行わない。同一実行の8役職意見は独立検証ではないとメタデータで明示し、意見の相違は `disagreements` に記録する。
 24. Local LLM Provider は Ollama の loopback 接続のみ（`docs/local_llm_provider.md` / `docs/model_evaluation.md`）。有料 API への自動フォールバックはない。24GB 環境では `qwen2.5-coder:14b` を主候補とし、32B はメモリ不足のため未評価。
 25. Local Coding Agent は `data/workspace` 配下の小〜中規模タスク向け（`docs/local_coding_agent.md`）。`qwen2.5-coder:14b` で hello.py + pytest の生成・実行・完了を実機確認済み。自然言語からの要件定義、Multi-Agent Review 連携、8役職の設計レビュー連携、PR 提案（未実行・承認必須）、複数モデル比較に対応。Web アプリ全体の生成・GUI 実行・会議連携は未実装。
@@ -246,7 +246,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 38. 実利用ガイド（`docs/improvement_real_use.md`）は実データ記録から7日間の検証、GUI承認・実験・計画調整までの手順をまとめる。CLIの改善系 `agent ask` は日本語説明を表示し、Approval Centerは実際の書き込みモードと改善操作の対象・根拠を表示する。実データでの検証はドメインDBが未作成のため未実施であり、架空データで代替しない。
 
-39. Autonomous Development Loop（`docs/autonomous_development.md`）は Issue / タスクから隔離 worktree・設計・実装・テスト・レビュー・PR 提案までを自動化し、commit / push / PR / CI / merge は high リスク承認（再認証 + 確認フレーズ + ワンタイムトークン）後のみ実行する。設計・コードレビューは決定論的ルールで、ローカル Ollama のみを使う。CI 失敗・タイムアウト・merge 不許可では merge しない。実リポジトリへの push / merge を伴う実機検証は行っていない。
+39. Autonomous Development Loop（`docs/autonomous_development.md`）は Issue / タスクから隔離 worktree・設計・実装・テスト・レビュー・PR 提案までを自動化し、commit / push / PR / CI / merge は high リスク承認（再認証 + 確認フレーズ + ワンタイムトークン）後のみ実行する。設計・コードレビューは決定論的ルールで、ローカル Ollama のみを使う。CI 失敗・タイムアウト・merge 不許可では merge しない。実行状況は Agent Control Center で読み取り専用表示する。実リポジトリへの push / merge を伴う実機検証は行っていない。
 
 ## 8. 更新ルール
 

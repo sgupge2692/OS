@@ -756,4 +756,13 @@
 - 内容: Issue / タスクから要件分析、新規 worktree・ブランチ作成、8役職の設計レビュー、Local Coding Agent 実装、テスト、コードレビュー、PR 提案、high リスク承認依頼までを `code auto` で実行する。承認依頼は `dev.autonomous.deliver`（risk high, 再認証必須）として既存の Approval-first Write 基盤に登録し、`code auto-approve --reauth` 後のワンタイムトークンでのみ commit / push / PR / CI / 条件付き Squash Merge を実行する。
 - 安全: 既存プロジェクトを直接変更せず、専用 worktree と新規ブランチのみを使う。既存ブランチ・worktree・base 不在を拒否。設計・コードレビューが承認を要求した場合、テスト失敗、レビュー要修正、CI 失敗・タイムアウト、merge 不許可では配信・merge しない。トークンは原子的に消費して二重実行を拒否。有料 API・外部送信なし。
 - テスト: ruff 成功、pytest 610 passed（#192 追加後）。
+- PR: #193 / マージ: Squash `473ceb1`
+
+
+### #194 Agent Control Center 拡張（自律開発タスク・レビュー・承認可視化）
+
+- 変更: `core/agent_control.py`, `services/gui_server.py`, `tests/test_autonomous_control.py`, `docs/agent_control_center.md`, `docs/current_status.md`, `README.md`
+- 内容: `autonomous_development.jsonl` と `gui_operations.db` を読み取り専用で集約し、Control Center に実行中・承認待ちの自律開発タスク、タスク履歴、設計/コードレビュー判定、意見の相違観点、レビュー/Security 指摘、テスト結果、修正・重複回数、工程別時間、トークン使用量、merge 許可、high リスク承認状態を追加。モデル使用状況にトークン input/output/合計と推論平均時間を追加し、承認待ち操作に `risk=high` / 自律開発フラグを表示する。
+- 安全: `/control` は読み取り専用を維持し、存在しないログ・DBを作成しない。loopback 制限・Host 制限・CSP を維持。承認・実行・停止は行わず、既存の Approval Center / `code auto-approve` に委ねる。
+- テスト: ruff 成功、pytest 613 passed（#194 追加後）。
 - PR: 作成予定

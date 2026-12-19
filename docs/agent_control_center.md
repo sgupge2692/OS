@@ -1,7 +1,7 @@
 # Agent Control Center（読み取り専用）
 
 最終更新: 2026-12-19
-Issue: #150 / #186
+Issue: #150 / #186 / #194
 
 ## 1. 目的
 
@@ -14,11 +14,14 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 |---|---|---|
 | Agent 状態 | Main Agent / Coding Agent / Local Coding Agent / Downloads Watcher の状態・最終実行・Skill | `logs/agent_executions.jsonl`、`data/logs/coding_agent.jsonl`、git 状態、launchd 状態 |
 | 実行中ジョブ | 変換・文字起こし・整理中の講義ジョブ | `data/jobs.db`（`mode=ro`） |
-| 承認待ち | 操作 ID、種別、リスク、状態、期限 | `data/gui_operations.db`（`mode=ro`） |
+| 承認待ち | 操作 ID、種別、リスク、自律開発フラグ、状態、期限 | `data/gui_operations.db`（`mode=ro`） |
 | Agent 実行分析 | Agent ごとの実行回数・成功・エラー・平均/p95/最大時間・最終状態・モデル | `logs/agent_executions.jsonl`、`data/logs/coding_agent.jsonl` |
 | Skill 呼び出し履歴 | Skill ごとの呼び出し回数・エラー・平均時間・最終実行 | 同上 |
 | Tool Calling 成功率 | Tool ごとの呼び出し・成功・失敗・成功率・平均時間 | `data/logs/coding_agent.jsonl` |
-| モデル使用状況 | モデルごとの実行回数・エラー・平均時間・最終状態 | `data/logs/coding_agent.jsonl` |
+| モデル使用状況 | モデルごとの実行回数・エラー・平均時間・推論平均時間・トークン input/output/合計・最終状態 | `data/logs/coding_agent.jsonl` |
+| 実行中の自律開発タスク | 現在実行中・承認待ちのタスク、状態、工程、ブランチ、承認状態 | `data/logs/autonomous_development.jsonl`、`data/gui_operations.db` |
+| 自律開発タスク履歴 | タスクごとの状態・工程・テスト結果・コードレビュー・再試行回数・工程別時間・トークン・承認 ID | 同上 |
+| レビュー・意見の相違・Security | 設計/コードレビュー判定、承認要否、意見の相違観点、レビュー指摘、Security 指摘、merge 許可、承認状態 | 同上 |
 | エラー分類 | timeout / connection / permission / validation / test_failure / llm など | 両ログのエラーとメッセージ |
 | 実行履歴 | Main Agent / Local Coding Agent の直近実行 | 両ログ |
 | エラー | Agent / Coding / Job / Approval の失敗・要確認 | 各ストアの読み取り |
@@ -40,6 +43,20 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 - 独立検証ではない旨の注意書き
 
 入力がない場合は案内のみ表示する。LLM・外部通信は使わず、既存の `build_design_review` を読み取り専用で呼び出すだけである。
+
+### 自律開発タスク表示
+
+`data/logs/autonomous_development.jsonl` と `data/gui_operations.db` を読み取り専用で集約し、
+Autonomous Development Loop（`docs/autonomous_development.md`）の状況を表示する。
+
+- 実行中・承認待ちタスクの一覧
+- タスクごとの状態・工程・ブランチ・モデル・テスト結果
+- コードレビュー判定、修正回数・重複呼び出し、工程別時間、トークン使用量
+- 設計/コードレビューの承認要否、意見の相違観点、レビュー指摘、Security 指摘
+- merge 許可、high リスク承認 ID・状態
+- 承認待ち操作への `risk=high` / 自律開発フラグ表示
+
+承認・実行・停止は行わない。承認は既存の Approval Center または CLI `code auto-approve` で行う。
 
 ## 3. 安全設計
 
@@ -83,12 +100,13 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 ## 5.1 テスト
 
 ```bash
-python -m pytest tests/test_agent_control.py tests/test_gui_server.py
+python -m pytest tests/test_agent_control.py tests/test_gui_server.py tests/test_autonomous_control.py
 ```
 
 - `/control` の Multi-Agent セクション・未入力時の案内
 - タスク入力時の意見・根拠・懸念・代替案・意見の相違・最終判断・承認待ち・テスト結果
 - 読み取り専用・CSP・既存 Control Center 集計の維持
+- 自律開発タスク・レビュー・意見の相違・テスト・再試行・時間・トークン・高リスク承認状態の集約と表示
 
 ## 6. 非目標
 
