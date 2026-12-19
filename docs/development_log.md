@@ -846,3 +846,11 @@
 - 内容: `control_center` に `data/benchmark/*-report.json` と `data/workspace/*-ab-report.json` の読み取り専用集約を追加し、`/control` に最新Benchmarkカード、レポート一覧、モデル・タスク別結果、失敗分類、A/B評価履歴、最新A/B指標比較（差分 B-A）を表示する。
 - 安全: 存在しないファイル・DBを作成せず、破損JSONはスキップ。HTMLは既存エスケープ経由で出力し、ループバック・CSP・読み取り専用を維持する。
 - テスト: ruff 成功、`tests/test_agent_control.py` / `tests/test_gui_server.py` 16 passed。
+
+
+### #218 GUI App Builder（自然言語生成・画面構成・検証状態確認）
+
+- 変更: `services/gui_builder.py`（新規）, `services/gui_server.py`, `tests/test_gui_builder.py`（新規）, `tests/test_gui_server.py`, `docs/gui_app_builder.md`（新規）, `docs/current_status.md`, `README.md`
+- 内容: `/builder` に自然言語要件・タイトル・ワークスペース名のフォームを追加し、専用ワークスペースへ TODO/筋トレ管理アプリを生成する。画面構成、生成ファイル、テスト結果、auto-fix履歴、起動状態、エラー、承認待ちを表示し、最新レポートを `data/builder/*-builder-report.json` に保存して GET で再表示する。
+- 安全: 既存ワークスペースは上書きせず、パス区切りは slugify で除去。POST は `/builder` のみ、Host/Origin は loopback 限定、本文16KB上限、HTMLエスケープを維持。commit/push・外部公開なし。
+- テスト: ruff 成功、`tests/test_gui_builder.py` / `tests/test_gui_server.py` 14 passed。

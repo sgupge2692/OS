@@ -424,3 +424,115 @@ def test_control_center_displays_benchmark_and_review_dashboard(tmp_path):
     assert "<script>alert(1)</script>" not in body
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
     assert "<img src=x onerror=alert(1)>" not in body
+
+
+def post_form(server, path, data, headers=None):
+    host, port = server.server_address[:2]
+    connection = http.client.HTTPConnection(host, port, timeout=10)
+    body = urlencode(data)
+    try:
+        connection.request(
+            "POST",
+            path,
+            body=body,
+            headers={
+                "Host": f"{host}:{port}",
+                "Content-Type": "application/x-www-form-urlencoded",
+                **(headers or {}),
+            },
+        )
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read().decode("utf-8")
+    finally:
+        connection.close()
+
+
+def test_gui_builder_generates_and_displays_result(tmp_path):
+    cfg = settings(tmp_path)
+    cfg.data_root.mkdir(parents=True)
+    GuiWriteStore(cfg.data_root / "gui_operations.db").create_operation(
+        "study.session.add",
+        {"course": "os", "minutes": 30},
+        "builder-approval-hash",
+    )
+    gui = create_server(cfg, "127.0.0.1", 0)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, _, body = request(gui, "GET", "/builder")
+        assert status == 200
+        assert "アプリ生成" in body
+        assert 'action="/builder"' in body
+        assert "まだ生成結果はありません" in body
+        assert "承認待ち" in body
+
+        status, _, body = post_form(
+            gui,
+            "/builder",
+            {
+                "spec": "TODO管理アプリを作って。追加・完了・削除できる",
+                "title": "GUI TODO",
+                "workspace": "gui-builder-live",
+            },
+        )
+        assert status == 200
+        assert "画面構成" in body
+        assert "タスク管理" in body
+        assert "生成ファイル" in body
+        assert "backend/app/main.py" in body
+        assert "テスト結果" in body
+        assert "auto-fix 履歴" in body
+        assert "起動状態" in body
+        assert "エラー" in body
+        assert "承認待ち" in body
+        assert "study.session.add" in body
+        assert "未実行" in body
+        assert "未起動" in body
+        assert "GUI TODO" in body
+        workspace = cfg.data_root / "workspace" / "gui-builder-live"
+        assert (workspace / "backend" / "app" / "main.py").exists()
+        assert (
+            cfg.data_root / "builder" / "gui-builder-live-builder-report.json"
+        ).exists()
+
+        status, _, body = request(gui, "GET", "/builder")
+        assert status == 200
+        assert "gui-builder-live" in body
+        assert "backend/app/main.py" in body
+
+        status, _, body = post_form(
+            gui,
+            "/builder",
+            {
+                "spec": "TODO管理アプリを作って",
+                "workspace": "gui-builder-live",
+            },
+        )
+        assert status == 400
+        assert "既存ワークスペースは変更しません" in body
+
+        status, _, body = post_form(
+            gui,
+            "/builder",
+            {"spec": "計算機を作って", "title": "<script>alert(1)</script>"},
+        )
+        assert status == 400
+        assert "生成できるのは" in body
+        assert "<script>alert(1)</script>" not in body
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+
+        status, _, _ = post_form(
+            gui,
+            "/builder",
+            {"spec": "TODO管理アプリを作って", "workspace": "evil-origin"},
+            headers={"Origin": "https://evil.example"},
+        )
+        assert status == 403
+        assert not (cfg.data_root / "workspace" / "evil-origin").exists()
+
+        status, _, _ = post_form(gui, "/control", {"spec": "TODO"})
+        assert status == 405
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)

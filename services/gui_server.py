@@ -1,7 +1,8 @@
-"""読み取り専用ローカル GUI。
+"""ローカル GUI。
 
-標準ライブラリのみで HTML を生成し、127.0.0.1 からの GET/HEAD だけを受け付ける。
-データは既存の SQLite を読み取るだけで、更新・削除・外部通信は行わない。
+標準ライブラリのみで HTML を生成し、127.0.0.1 からの GET/HEAD を受け付ける。
+既存データは読み取り専用で、POST は `/builder` の専用ワークスペース生成のみ許可する。
+更新・削除・外部公開・commit/push は行わない。
 """
 
 from __future__ import annotations
@@ -42,12 +43,14 @@ from core.gui_data import (
 )
 from core.notifications import NotificationEngine
 from core.personal_insights import generate_personal_insights
+from services.gui_builder import GuiBuilderError, latest_builder_report, run_gui_builder
 from skills.registry import build_registry
 
 LOGGER = logging.getLogger("ryotaos.gui")
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CONTAINER_BIND_HOSTS = {"0.0.0.0", "::"}
 PWA_ASSETS_DIR = Path(__file__).resolve().parent / "gui_assets"
+MAX_FORM_BYTES = 16384
 PWA_ASSETS = {
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
@@ -60,6 +63,7 @@ PWA_ASSETS = {
 NAV = (
     ("/", "概要"),
     ("/control", "Agent"),
+    ("/builder", "アプリ生成"),
     ("/daily", "今日"),
     ("/insights", "改善"),
     ("/notifications", "通知"),
@@ -2550,6 +2554,191 @@ def render_not_found() -> str:
     return _page("404", "", '<p class="empty">ページが見つかりません。</p>')
 
 
+def render_builder(
+    settings: Settings,
+    *,
+    form: dict | None = None,
+    result: dict | None = None,
+    error: str | None = None,
+) -> str:
+    values = form or {}
+    data = result or latest_builder_report(settings)
+    approvals = (control_center(settings).get("approvals") or {}).get("pending") or []
+    spec_value = str(values.get("spec") or "")[:2000]
+    title_value = str(values.get("title") or "")[:80]
+    workspace_value = str(values.get("workspace") or "")[:80]
+    form_html = f"""
+<form class="section" method="post" action="/builder">
+  <p><label>自然言語のアプリ要件（TODOまたは筋トレ管理）<br>
+    <textarea name="spec" maxlength="2000" required rows="5"
+      style="width:100%;box-sizing:border-box"
+      placeholder="例: ReactとFastAPIでTODO管理アプリを作って">{escape(spec_value)}</textarea>
+  </label></p>
+  <p><label>タイトル（任意）<br>
+    <input type="text" name="title" maxlength="80" value="{escape(title_value, quote=True)}">
+  </label></p>
+  <p><label>専用ワークスペース名（任意・英数字。空欄は自動生成）<br>
+    <input type="text" name="workspace" maxlength="80" value="{escape(workspace_value, quote=True)}"
+      placeholder="例: my-todo-app">
+  </label></p>
+  <button type="submit">専用ワークスペースへ生成</button>
+  <p class="muted">生成のみ実行します。既存ワークスペースは上書きせず、commit/push・外部公開は行いません。</p>
+</form>
+"""
+    error_html = _error_box(error) if error else ""
+    approval_rows = [
+        [
+            item.get("id"),
+            item.get("kind"),
+            item.get("risk"),
+            item.get("status"),
+            item.get("created_at"),
+            item.get("expires_at"),
+        ]
+        for item in approvals
+    ]
+    approvals_html = f"""
+<h2>承認待ち</h2>
+<div class="section">{_table(["ID", "操作", "リスク", "状態", "作成", "期限"], approval_rows)}</div>
+<p class="muted">承認待ち {len(approvals)} 件。承認は <a href="/write">Approval Center</a> で行います。</p>
+"""
+    if not data:
+        result_html = (
+            '<h2>生成結果</h2><div class="section"><p class="empty">'
+            "まだ生成結果はありません。上のフォームから自然言語で要件を入力してください。"
+            "</p></div>"
+        )
+    else:
+        plan = data.get("screen_plan") or {}
+        pages = plan.get("pages") or []
+        files = data.get("files") or []
+        tests = data.get("tests") or {}
+        auto_fix = data.get("auto_fix") or {}
+        startup = data.get("startup") or {}
+        errors = data.get("errors") or []
+        summary_cards = "".join(
+            [
+                _card("タイトル", data.get("title") or "-", data.get("kind") or ""),
+                _card("生成ファイル", _num(len(files)), "専用ワークスペース内"),
+                _card("ワークスペース", data.get("workspace_name") or "-", str(data.get("workspace") or "")),
+                _card("状態", data.get("status") or "-", data.get("generated_at") or ""),
+            ]
+        )
+        page_rows = [
+            [
+                page.get("title"),
+                page.get("purpose"),
+                " / ".join(str(item) for item in page.get("sections") or []),
+                page.get("source"),
+                ", ".join(str(item) for item in page.get("matched_keywords") or [])
+                or "template-default",
+            ]
+            for page in pages
+        ]
+        file_rows = [[item] for item in files]
+        test_checks = tests.get("checks") or []
+        test_rows = [
+            [
+                item.get("name"),
+                "OK" if item.get("ok") else "NG",
+                "はい" if item.get("skipped") else "いいえ",
+            ]
+            for item in test_checks
+        ]
+        auto_fix_history = auto_fix.get("history") or []
+        auto_fix_rows = [
+            [
+                item.get("attempt"),
+                item.get("action"),
+                item.get("result"),
+                item.get("detail"),
+            ]
+            for item in auto_fix_history
+        ]
+        test_status = {
+            "not_run": "未実行",
+            "completed": "完了",
+            "failed": "失敗",
+        }.get(str(tests.get("status") or "not_run"), str(tests.get("status") or "not_run"))
+        auto_fix_status = {
+            "not_run": "未実行",
+            "completed": "完了",
+            "incomplete": "上限到達",
+            "error": "エラー",
+        }.get(str(auto_fix.get("status") or "not_run"), str(auto_fix.get("status") or "not_run"))
+        startup_status = {
+            "not_started": "未起動",
+            "running": "起動中",
+            "stopped": "停止",
+            "failed": "失敗",
+        }.get(str(startup.get("status") or "not_started"), str(startup.get("status") or "not_started"))
+        test_note = tests.get("note") or ""
+        auto_fix_note = auto_fix.get("note") or ""
+        startup_note = startup.get("note") or ""
+        error_list_html = (
+            '<ul class="recommend">'
+            + "".join(f"<li>{escape(str(item))}</li>" for item in errors)
+            + "</ul>"
+            if errors
+            else '<p class="empty">エラーはありません。</p>'
+        )
+        matched_text = escape(
+            ", ".join(str(item) for item in plan.get("matched_requirements") or [])
+            or "-"
+        )
+        features_text = escape(
+            ", ".join(str(item) for item in plan.get("features") or []) or "-"
+        )
+        result_html = f"""
+<div class="grid">{summary_cards}</div>
+<p class="muted">ワークスペース: {escape(str(data.get('workspace') or '-'))}</p>
+<h2>画面構成</h2>
+<div class="section">{_table(["ページ", "目的", "セクション", "根拠", "一致キーワード"], page_rows)}</div>
+<p class="muted">検出した要件: {matched_text}<br>
+生成機能: {features_text}</p>
+<h2>生成ファイル</h2>
+<div class="section">{_table(["ファイル"], file_rows)}</div>
+<h2>テスト結果</h2>
+<div class="section"><p>状態: {escape(str(test_status))}</p>
+<p class="muted">{escape(str(test_note))}</p>
+{_table(["チェック", "結果", "スキップ"], test_rows)}</div>
+<h2>auto-fix 履歴</h2>
+<div class="section"><p>有効: {'はい' if auto_fix.get('enabled') else 'いいえ'} /
+最大試行: {_num(auto_fix.get('max_fixes'))} /
+状態: {escape(auto_fix_status)} /
+修正回数: {_num(auto_fix.get('fixes'))} /
+修正成功: {_num(auto_fix.get('fixed_count'))} /
+未修正: {_num(auto_fix.get('unfixed_count'))}</p>
+<p class="muted">{escape(str(auto_fix_note))}</p>
+{_table(["試行", "操作", "結果", "詳細"], auto_fix_rows)}</div>
+<h2>起動状態</h2>
+<div class="section"><p>状態: {escape(startup_status)} /
+URL: {_text(startup.get('url'))} / Health: {_text(startup.get('health'))}</p>
+<p class="muted">{escape(str(startup_note))}</p></div>
+<h2>エラー</h2>
+<div class="section">{error_list_html}</div>
+"""
+    content = f"""
+<div class="dash-hero">
+  <div>
+    <p class="sub">自然言語の要件から専用ワークスペースへ生成し、画面構成・ファイル・検証状態を確認します。</p>
+    <div class="metric-inline">
+      <span>生成のみ・既存ワークスペース上書きなし</span>
+      <span>ローカルOllama / 外部公開なし</span>
+    </div>
+  </div>
+  <a class="pill" href="/control">Agent Control Center</a>
+</div>
+{form_html}
+{error_html}
+{result_html}
+{approvals_html}
+<div class="notice">この画面のフォームは専用ワークスペース生成のみを行います。その他の閲覧は読み取り専用で、
+commit/push・外部公開・既存データの変更は行いません。</div>
+"""
+    return _page("アプリ生成", "/builder", content)
+
+
 def dispatch(settings: Settings, target: str) -> tuple[int, str, str | bytes]:
     parsed = urlsplit(target)
     path = parsed.path
@@ -2570,6 +2759,8 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str | bytes]:
     if path == "/control":
         review_task = (query.get("task") or [""])[0][:500]
         return 200, "text/html; charset=utf-8", render_control(settings, review_task)
+    if path == "/builder":
+        return 200, "text/html; charset=utf-8", render_builder(settings)
     if path == "/daily":
         return 200, "text/html; charset=utf-8", render_daily(settings)
     if path == "/insights":
@@ -2623,7 +2814,7 @@ class GuiHandler(BaseHTTPRequestHandler):
         self._handle(send_body=False)
 
     def do_POST(self) -> None:
-        self._method_not_allowed()
+        self._handle_post()
 
     do_PUT = do_POST
     do_PATCH = do_POST
@@ -2659,6 +2850,75 @@ class GuiHandler(BaseHTTPRequestHandler):
                 _page("500", "", '<p class="empty">表示中にエラーが発生しました。</p>'),
             )
         self._respond(status, content_type, payload, send_body=send_body)
+
+    def _handle_post(self) -> None:
+        if not self._host_allowed():
+            payload = _page(
+                "403",
+                "",
+                '<p class="empty">loopback 以外の Host ではアクセスできません。</p>',
+            )
+            self._respond(403, "text/html; charset=utf-8", payload, send_body=True)
+            return
+        parsed = urlsplit(self.path)
+        if parsed.path != "/builder":
+            self._method_not_allowed()
+            return
+        origin = self.headers.get("Origin")
+        if origin:
+            try:
+                origin_host = urlsplit(origin).hostname
+            except ValueError:
+                origin_host = None
+            if origin_host not in LOOPBACK_HOSTS:
+                payload = _page(
+                    "403",
+                    "",
+                    '<p class="empty">loopback 以外の Origin からは生成できません。</p>',
+                )
+                self._respond(403, "text/html; charset=utf-8", payload, send_body=True)
+                return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = -1
+        if length < 0 or length > MAX_FORM_BYTES:
+            payload = _page(
+                "413", "", '<p class="empty">リクエストが大きすぎます。</p>'
+            )
+            self._respond(413, "text/html; charset=utf-8", payload, send_body=True)
+            return
+        body = self.rfile.read(length) if length else b""
+        try:
+            parsed_form = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        except UnicodeDecodeError:
+            payload = _page("400", "", '<p class="empty">入力を読み取れません。</p>')
+            self._respond(400, "text/html; charset=utf-8", payload, send_body=True)
+            return
+        values = {
+            key: (parsed_form.get(key) or [""])[0]
+            for key in ("spec", "title", "workspace")
+        }
+        try:
+            result = run_gui_builder(
+                self.settings,
+                spec=values["spec"],
+                title=values["title"],
+                workspace_name=values["workspace"],
+            )
+        except GuiBuilderError as exc:
+            payload = render_builder(self.settings, form=values, error=str(exc))
+            self._respond(400, "text/html; charset=utf-8", payload, send_body=True)
+            return
+        except Exception:
+            LOGGER.exception("GUI builder failed")
+            payload = render_builder(
+                self.settings, form=values, error="生成中に予期しないエラーが発生しました。"
+            )
+            self._respond(500, "text/html; charset=utf-8", payload, send_body=True)
+            return
+        payload = render_builder(self.settings, result=result)
+        self._respond(200, "text/html; charset=utf-8", payload, send_body=True)
 
     def _method_not_allowed(self) -> None:
         payload = _page(
