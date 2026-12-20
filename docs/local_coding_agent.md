@@ -76,6 +76,8 @@
   詳細は `docs/api_contract.md`。
 - 未登録 Tool・不正引数は `error_code` 付きで拒否し、許可 Tool と JSON Schema を
   示して最大 3 回まで安全に再生成する。詳細は `docs/tool_calling_safety.md`。
+- テスト失敗時は失敗テスト名・エラー箇所・関連コードを解析し、`fix_history` と
+  同じ修正の再実行防止、再テスト・回帰確認を行う。詳細は `docs/auto_fix_improvement.md`。
 - Agent 実行は `data/logs/coding_agent.jsonl` に記録する。
 - LLM は loopback の Ollama のみ。有料 API へフォールバックしない。
 
