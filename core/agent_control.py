@@ -828,12 +828,25 @@ def _benchmark_reports(settings: Settings) -> dict:
                 if isinstance(item.get("model_memory"), dict)
                 else {}
             )
+            report_version = str(
+                raw.get("benchmark_version")
+                or conditions.get("benchmark_version")
+                or "1"
+            )
+            tool_prompt_profile = str(
+                item.get("tool_prompt_profile")
+                or raw.get("tool_prompt_profile")
+                or conditions.get("tool_prompt_profile")
+                or "standard"
+            )
             cases.append(
                 {
                     "id": str(item.get("id") or ""),
                     "title": _short(item.get("title"), 120),
                     "category": str(item.get("category") or ""),
                     "model": str(item.get("model") or raw.get("model") or ""),
+                    "benchmark_version": str(item.get("benchmark_version") or report_version),
+                    "tool_prompt_profile": tool_prompt_profile,
                     "task_success": bool(item.get("task_success")),
                     "execution_time_ms": _number(metrics.get("execution_time_ms"), 0),
                     "inference_time_ms": _number(metrics.get("inference_time_ms"), 0),
@@ -860,6 +873,29 @@ def _benchmark_reports(settings: Settings) -> dict:
                     "auto_fix_succeeded": bool(metrics.get("auto_fix_succeeded")),
                     "auto_fix_failed": bool(metrics.get("auto_fix_failed")),
                     "tokens_total": int(_number(token_usage.get("total"), 0) or 0),
+                    "security_violations": int(
+                        _number(metrics.get("security_violations"), 0) or 0
+                    ),
+                    "tool_calls_total": int(
+                        _number(metrics.get("tool_calls_total"), 0) or 0
+                    ),
+                    "tool_calls_succeeded": int(
+                        _number(metrics.get("tool_calls_succeeded"), 0) or 0
+                    ),
+                    "tool_calls_failed": int(
+                        _number(metrics.get("tool_calls_failed"), 0) or 0
+                    ),
+                    "invalid_tool_calls": int(
+                        _number(metrics.get("invalid_tool_calls"), 0) or 0
+                    ),
+                    "unknown_tool_calls": int(
+                        _number(metrics.get("unknown_tool_calls"), 0) or 0
+                    ),
+                    "repeated_fix_calls": int(
+                        _number(metrics.get("repeated_fix_calls"), 0) or 0
+                    ),
+                    "api_compatible": bool(metrics.get("api_compatible", True)),
+                    "test_integrity_ok": bool(metrics.get("test_integrity_ok", True)),
                 }
             )
         failures = summary.get("failure_categories")
@@ -869,11 +905,39 @@ def _benchmark_reports(settings: Settings) -> dict:
             else {}
         )
         reports = result["reports"]
+        summary_tokens = summary.get("token_usage")
+        summary_tokens = summary_tokens if isinstance(summary_tokens, dict) else {}
+        total_tokens = int(
+            _number(summary.get("total_tokens"), 0)
+            or _number(summary_tokens.get("total"), 0)
+            or 0
+        )
         report = {
             "prefix": path.name.removesuffix("-report.json"),
             "report_file": str(path),
             "generated_at": str(raw.get("finished_at") or raw.get("started_at") or ""),
             "model": str(raw.get("model") or conditions.get("model") or ""),
+            "benchmark_version": str(
+                raw.get("benchmark_version")
+                or conditions.get("benchmark_version")
+                or "1"
+            ),
+            "tool_prompt_profile": str(
+                raw.get("tool_prompt_profile")
+                or conditions.get("tool_prompt_profile")
+                or "standard"
+            ),
+            "model_context_length": _number(
+                (conditions.get("model_details") or {}).get("context_length")
+                if isinstance(conditions.get("model_details"), dict)
+                else None
+            ),
+            "total_tokens": total_tokens,
+            "token_usage": {
+                "input": int(_number(summary_tokens.get("input"), 0) or 0),
+                "output": int(_number(summary_tokens.get("output"), 0) or 0),
+                "total": total_tokens,
+            },
             "cases_total": int(_number(summary.get("cases_total"), len(cases)) or len(cases)),
             "tasks_succeeded": int(_number(summary.get("tasks_succeeded"), 0) or 0),
             "task_success_rate": _number(summary.get("task_success_rate"), 0.0),
@@ -896,6 +960,20 @@ def _benchmark_reports(settings: Settings) -> dict:
             ),
             "tool_calling_success_rate": _number(
                 summary.get("tool_calling_success_rate")
+            ),
+            "tool_calls_total": int(_number(summary.get("tool_calls_total"), 0) or 0),
+            "tool_calls_succeeded": int(
+                _number(summary.get("tool_calls_succeeded"), 0) or 0
+            ),
+            "tool_calls_failed": int(_number(summary.get("tool_calls_failed"), 0) or 0),
+            "invalid_tool_calls": int(
+                _number(summary.get("invalid_tool_calls"), 0) or 0
+            ),
+            "unknown_tool_calls": int(
+                _number(summary.get("unknown_tool_calls"), 0) or 0
+            ),
+            "repeated_fix_calls": int(
+                _number(summary.get("repeated_fix_calls"), 0) or 0
             ),
             "memory_peak_mb": _number(summary.get("memory_peak_mb"), 0.0),
             "model_memory_peak_mb": _number(summary.get("model_memory_peak_mb")),
