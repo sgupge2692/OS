@@ -449,3 +449,70 @@ def test_agent_explicit_schema_profile_lists_allowed_tools(tmp_path):
     assert "write_file" in explicit_system
     assert '"properties"' in explicit_system
     assert "この名前以外は呼び出さない" in explicit_system
+
+
+def test_agent_fix_history_failure_analysis_prevents_repeat_and_verifies_regression(tmp_path):
+    (tmp_path / "calc.py").write_text(
+        "def add(a, b):\n    return a - b\n", encoding="utf-8"
+    )
+    (tmp_path / "test_calc.py").write_text(
+        "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n",
+        encoding="utf-8",
+    )
+    wrong_fix = "def add(a, b):\n    return a - b + 1\n"
+    provider = ScriptedProvider(
+        [
+            _tool("run_tests"),
+            _tool("write_file", path="calc.py", content=wrong_fix),
+            _tool("run_tests"),
+            _tool("write_file", path="calc.py", content=wrong_fix),
+            _tool("write_file", path="calc.py", content="def add(a, b):\n    return a + b\n"),
+            _tool("run_tests"),
+            _final("修正してテストを通した"),
+        ]
+    )
+    agent = LocalCodingAgent(
+        provider, model="test-model", workspace=tmp_path, max_steps=8, max_fixes=3
+    )
+    result = agent.run("calc.py のテスト失敗を修正して")
+
+    assert result.status == "completed"
+    assert result.fixes == 2
+    assert result.repeated_fix_calls == 1
+    assert len(result.test_failure_analyses) == 2
+    first_analysis = result.test_failure_analyses[0]
+    assert first_analysis["failed_tests"][0]["name"] == "test_calc.py::test_add"
+    assert any(
+        snippet["path"] == "calc.py"
+        for snippet in first_analysis["failed_tests"][0]["related_snippets"]
+    )
+    assert len(result.fix_history) == 2
+    first_attempt, second_attempt = result.fix_history
+    assert first_attempt["attempt"] == 1
+    assert first_attempt["mutations"][0]["path"] == "calc.py"
+    assert first_attempt["retest"]["outcome"] == "failed"
+    assert first_attempt["retest"]["regression_ok"] is False
+    assert second_attempt["attempt"] == 2
+    assert second_attempt["mutations"][0]["path"] == "calc.py"
+    assert second_attempt["retest"]["outcome"] == "passed"
+    assert second_attempt["retest"]["regression_ok"] is True
+    repeated = [
+        call for call in result.tool_calls if call.get("error_code") == "repeated_fix"
+    ]
+    assert len(repeated) == 1
+    feedback = [
+        message["content"]
+        for call in provider.calls
+        for message in call
+        if message.get("role") == "system"
+        and "失敗テスト分析" in message.get("content", "")
+    ]
+    assert feedback
+    assert "test_calc.py::test_add" in feedback[0]
+    assert "fix_history" in feedback[0]
+    assert "同じ修正をすでに試して失敗" in "\n".join(
+        message["content"]
+        for call in provider.calls
+        for message in call
+        if message.get("role") == "system"
+    )

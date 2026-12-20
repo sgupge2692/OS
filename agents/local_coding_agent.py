@@ -22,6 +22,10 @@ from core.api_contract import (
     task_requires_api_preservation,
 )
 from core.llm import ChatResult, LLMProvider
+from core.test_failure_analysis import (
+    analyze_test_failure,
+    format_test_failure_analysis,
+)
 from core.tools import (
     ToolContext,
     ToolRegistry,
@@ -86,6 +90,9 @@ class CodingAgentResult:
     invalid_tool_calls: int = 0
     unknown_tool_calls: int = 0
     tool_prompt_profile: str = "standard"
+    repeated_fix_calls: int = 0
+    fix_history: list[dict] = field(default_factory=list)
+    test_failure_analyses: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -113,6 +120,9 @@ class CodingAgentResult:
             "invalid_tool_calls": self.invalid_tool_calls,
             "unknown_tool_calls": self.unknown_tool_calls,
             "tool_prompt_profile": self.tool_prompt_profile,
+            "repeated_fix_calls": self.repeated_fix_calls,
+            "fix_history": list(self.fix_history),
+            "test_failure_analyses": list(self.test_failure_analyses),
         }
 
 
@@ -150,7 +160,8 @@ SYSTEM_PROMPT = """あなたは RyotaOS のローカル Coding Agent です。
 - edit_file の old は一意になるよう前後行を含める。見つからない・複数ある場合は read_file で確認する。
 - Tool がエラーを返したらメッセージの案内に従って引数を修正し、同じ失敗を繰り返さない。
 - 利用可能な Tool 名以外は呼び出さない。arguments は Tool の JSON Schema に一致させる。
-- テスト失敗の修正は最大 {max_fixes} 回。同じ Tool と同じ引数の繰り返しは禁止。
+- テスト失敗の修正は最大 {max_fixes} 回。同じ Tool と同じ引数・同じ修正の繰り返しは禁止。
+- テスト失敗時は失敗テスト名・エラー箇所・関連コード・fix_history を確認し、原因仮説を変えて修正する。
 - テストが成功したら追加調査や再実行をせず、すぐ final を返す。
 - 既存の公開関数名・引数・戻り値・既存テストを無断で変更しない。リファクタでは公開APIを維持する。
 - ワークスペース外、秘密情報、任意のシェルコマンドは扱わない。
@@ -414,6 +425,7 @@ class LocalCodingAgent:
         summary = ""
         allowed_tool_names = set(self.registry.names())
         invalid_limit_reached = False
+        fix_mutation_keys: set[str] = set()
 
         for step in range(1, self.max_steps + 1):
             result.steps = step
@@ -462,9 +474,16 @@ class LocalCodingAgent:
                         result.status = "incomplete"
                         result.errors.append("テストを実行できませんでした")
                         break
+                    if outcome in ("passed", "no_tests"):
+                        tests_failed = False
+                        self._record_test_passed(result, output)
                     if outcome == "failed":
+                        tests_failed = True
                         fixes += 1
                         result.fixes = fixes
+                        analysis = self._record_test_failure(
+                            result, output, fixes=fixes
+                        )
                         if fixes >= self.max_fixes:
                             result.status = "incomplete"
                             result.errors.append("テスト失敗の修正回数が上限に達しました")
@@ -473,8 +492,11 @@ class LocalCodingAgent:
                             {
                                 "role": "system",
                                 "content": (
-                                    "テストが失敗しました。出力を確認し、edit_file で修正して"
-                                    " run_tests を再実行してください。\n"
+                                    "テストが失敗しました。以下の失敗分析と fix_history を確認し、"
+                                    "edit_file で原因を修正して run_tests を再実行してください。"
+                                    "同じ修正を繰り返さないでください。\n"
+                                    f"{format_test_failure_analysis(analysis)}\n"
+                                    f"修正回数: {fixes}/{self.max_fixes}\n"
                                     f"```\n{_clip(str((output or {}).get('output', '')), MAX_TEST_OUTPUT_CHARS)}\n```"
                                 ),
                             }
@@ -555,6 +577,54 @@ class LocalCodingAgent:
 
                 key = _canonical(name, arguments)
                 dedupe_key = key if name in MUTATING_TOOLS else f"{key}:{state_version}"
+                if name in MUTATING_TOOLS and dedupe_key in fix_mutation_keys:
+                    result.repeated_fix_calls += 1
+                    error = (
+                        "同じ修正をすでに試して失敗しました。失敗分析と fix_history を確認し、"
+                        "別の原因仮説で修正してください"
+                    )
+                    entry = {
+                        "tool": name,
+                        "ok": False,
+                        "output": None,
+                        "error": error,
+                        "error_code": "repeated_fix",
+                        "duration_ms": 0,
+                        "arguments": self._safe_arguments(arguments),
+                    }
+                    result.tool_calls.append(entry)
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "name": name,
+                            "content": json.dumps(
+                                {
+                                    "tool": name,
+                                    "ok": False,
+                                    "error": error,
+                                    "error_code": "repeated_fix",
+                                },
+                                ensure_ascii=False,
+                            ),
+                        }
+                    )
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                f"{error}\n"
+                                f"修正回数: {result.fixes}/{self.max_fixes}\n"
+                                + (
+                                    format_test_failure_analysis(
+                                        result.test_failure_analyses[-1]
+                                    )
+                                    if result.test_failure_analyses
+                                    else ""
+                                )
+                            ),
+                        }
+                    )
+                    continue
                 if dedupe_key in seen:
                     result.duplicate_calls += 1
                     messages.append(
@@ -664,6 +734,15 @@ class LocalCodingAgent:
                     path = str((tool_result.output or {}).get("path", ""))
                     if path and path not in result.files_changed:
                         result.files_changed.append(path)
+                    if result.fix_history and result.fix_history[-1].get("retest") is None:
+                        result.fix_history[-1].setdefault("mutations", []).append(
+                            {
+                                "tool": name,
+                                "path": path,
+                                "call_key": dedupe_key[:16],
+                            }
+                        )
+                        fix_mutation_keys.add(dedupe_key)
 
                 if name == "run_tests":
                     outcome, output = _test_outcome(tool_result)
@@ -678,10 +757,16 @@ class LocalCodingAgent:
                                 "outcome": outcome,
                             }
                         )
+                        tests_failed = outcome == "failed"
+                    if outcome in ("passed", "no_tests"):
+                        self._record_test_passed(result, output)
                     if outcome == "failed":
                         tests_failed = True
                         fixes += 1
                         result.fixes = fixes
+                        analysis = self._record_test_failure(
+                            result, output, fixes=fixes
+                        )
                         if fixes >= self.max_fixes:
                             result.errors.append("テスト失敗の修正回数が上限に達しました")
                             result.status = "incomplete"
@@ -694,7 +779,11 @@ class LocalCodingAgent:
                             {
                                 "role": "system",
                                 "content": (
-                                    "テストが失敗しました。出力を確認し、edit_file で修正してください。\n"
+                                    "テストが失敗しました。以下の失敗分析と fix_history を確認し、"
+                                    "edit_file で原因を修正して run_tests を再実行してください。"
+                                    "同じ修正を繰り返さないでください。\n"
+                                    f"{format_test_failure_analysis(analysis)}\n"
+                                    f"修正回数: {fixes}/{self.max_fixes}\n"
                                     f"```\n{_clip(str((output or {}).get('output', '')), MAX_TEST_OUTPUT_CHARS)}\n```"
                                 ),
                             }
@@ -714,6 +803,60 @@ class LocalCodingAgent:
         self._apply_contract_checks(result, before_api, before_tests, task=task)
         self._finish(result, summary, started, task=task)
         return result
+
+    def _record_test_failure(
+        self,
+        result: CodingAgentResult,
+        output: dict | None,
+        *,
+        fixes: int,
+    ) -> dict:
+        if result.fix_history and result.fix_history[-1].get("retest") is None:
+            result.fix_history[-1]["retest"] = {
+                "outcome": "failed",
+                "command": (output or {}).get("command"),
+                "returncode": (output or {}).get("returncode"),
+                "regression_ok": False,
+            }
+        analysis = analyze_test_failure(
+            str((output or {}).get("output") or ""), self.workspace
+        )
+        result.test_failure_analyses.append(analysis)
+        result.fix_history.append(
+            {
+                "attempt": fixes,
+                "failure_signature": analysis.get("signature", ""),
+                "failed_tests": [
+                    {
+                        "name": item.get("name"),
+                        "file": item.get("file"),
+                        "line": item.get("line"),
+                        "error_type": item.get("error_type"),
+                        "message": item.get("message"),
+                    }
+                    for item in analysis.get("failed_tests", [])
+                ],
+                "mutations": [],
+                "retest": None,
+            }
+        )
+        return analysis
+
+    def _record_test_passed(
+        self,
+        result: CodingAgentResult,
+        output: dict | None,
+    ) -> None:
+        if not result.fix_history:
+            return
+        last = result.fix_history[-1]
+        if last.get("retest") is None:
+            last["retest"] = {
+                "outcome": "passed",
+                "command": (output or {}).get("command"),
+                "returncode": (output or {}).get("returncode"),
+                "regression_ok": True,
+            }
 
     def _target_test_file(self, arguments: dict, baseline_tests: dict[str, str]) -> str | None:
         raw = arguments.get("path")
@@ -869,6 +1012,9 @@ class LocalCodingAgent:
             "invalid_tool_calls": result.invalid_tool_calls,
             "unknown_tool_calls": result.unknown_tool_calls,
             "tool_prompt_profile": result.tool_prompt_profile,
+            "repeated_fix_calls": result.repeated_fix_calls,
+            "fix_history": result.fix_history,
+            "test_failure_analyses": result.test_failure_analyses,
             "tool_calls": [
                 {
                     "tool": call.get("tool"),

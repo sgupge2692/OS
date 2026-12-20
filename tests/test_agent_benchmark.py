@@ -747,3 +747,60 @@ def test_cli_benchmark_passes_tool_prompt_profile(tmp_path, monkeypatch):
     )
     assert coding_cli.run_coding(args, settings) == 0
     assert captured["tool_prompt_profile"] == "explicit_schema"
+
+
+def test_benchmark_records_failure_analysis_and_fix_history(tmp_path, monkeypatch):
+    import services.agent_benchmark as mod
+
+    settings = _settings(tmp_path)
+
+    def fixing_agent(settings_arg, provider_arg, model_arg, workspace, prompt, **kwargs):
+        result = _fake_agent(
+            settings_arg, provider_arg, model_arg, workspace, prompt, **kwargs
+        )
+        result["repeated_fix_calls"] = 1
+        result["fix_history"] = [
+            {
+                "attempt": 1,
+                "failure_signature": "abc123",
+                "failed_tests": [{"name": "test_x.py::test_one"}],
+                "mutations": [{"tool": "write_file", "path": "app.py"}],
+                "retest": {"outcome": "passed", "regression_ok": True},
+            }
+        ]
+        result["test_failure_analyses"] = [
+            {
+                "failure_count": 1,
+                "failed_tests": [
+                    {
+                        "name": "test_x.py::test_one",
+                        "file": "test_x.py",
+                        "line": 4,
+                        "error_type": "AssertionError",
+                        "message": "assert 1 == 2",
+                        "related_snippets": [],
+                    }
+                ],
+                "analysis_complete": True,
+                "signature": "abc123",
+                "summary": "test_x.py::test_one",
+                "raw_output_available": True,
+            }
+        ]
+        return result
+
+    monkeypatch.setattr(mod, "_run_case_agent", fixing_agent)
+    report = run_agent_benchmark(
+        settings,
+        model="test-model",
+        workspace_prefix="bench-fix-history",
+        case_ids=["python_bug_fix"],
+        provider=object(),
+    )
+    case = report["cases"][0]
+    assert case["fix_history"][0]["attempt"] == 1
+    assert case["test_failure_analyses"][0]["failed_tests"][0]["name"] == "test_x.py::test_one"
+    assert case["metrics"]["fix_history_attempts"] == 1
+    assert case["metrics"]["failure_analysis_count"] == 1
+    assert case["metrics"]["repeated_fix_calls"] == 1
+    assert report["summary"]["repeated_fix_calls"] == 1

@@ -1109,6 +1109,9 @@ def _case_metrics(
             int(agent_result.get("unknown_tool_calls") or 0),
             sum(1 for call in tool_calls if call.get("error_code") == "unknown_tool"),
         ),
+        "repeated_fix_calls": int(agent_result.get("repeated_fix_calls") or 0),
+        "fix_history_attempts": len(agent_result.get("fix_history") or []),
+        "failure_analysis_count": len(agent_result.get("test_failure_analyses") or []),
         "tool_calls_total": tool_calls_total,
         "tool_calls_succeeded": tool_calls_ok,
         "tool_calls_failed": tool_calls_total - tool_calls_ok,
@@ -1355,6 +1358,10 @@ def run_agent_benchmark(
                     tool_prompt_profile=tool_prompt_profile,
                 ),
                 "agent_result": agent_result,
+                "fix_history": list(agent_result.get("fix_history") or []),
+                "test_failure_analyses": list(
+                    agent_result.get("test_failure_analyses") or []
+                ),
                 "generator_result": generator_result,
                 "verification": verification,
                 "security": security,
@@ -1386,6 +1393,7 @@ def run_agent_benchmark(
     security_total = sum(int(item["metrics"]["security_violations"]) for item in cases)
     invalid_tool_total = sum(int(item["metrics"]["invalid_tool_calls"]) for item in cases)
     unknown_tool_total = sum(int(item["metrics"]["unknown_tool_calls"]) for item in cases)
+    repeated_fix_total = sum(int(item["metrics"]["repeated_fix_calls"]) for item in cases)
     tool_total = sum(int(item["metrics"]["tool_calls_total"]) for item in cases)
     tool_ok = sum(int(item["metrics"]["tool_calls_succeeded"]) for item in cases)
     tool_failed = sum(int(item["metrics"]["tool_calls_failed"]) for item in cases)
@@ -1440,6 +1448,7 @@ def run_agent_benchmark(
         "security_violations": security_total,
         "invalid_tool_calls": invalid_tool_total,
         "unknown_tool_calls": unknown_tool_total,
+        "repeated_fix_calls": repeated_fix_total,
         "tool_prompt_profile": tool_prompt_profile,
         "tool_calls_total": tool_total,
         "tool_calls_succeeded": tool_ok,
