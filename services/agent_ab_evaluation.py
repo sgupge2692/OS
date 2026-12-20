@@ -440,7 +440,7 @@ def run_ab_evaluation(
     workspace_prefix: str | None = None,
     provider: LLMProvider | None = None,
     max_steps: int = 8,
-    max_fixes: int = 2,
+    max_fixes: int = 3,
     timeout_sec: float = 180.0,
     verify_command: list[str] | None = None,
     install: bool = True,

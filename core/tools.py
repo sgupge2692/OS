@@ -84,7 +84,7 @@ def _safe_path(workspace: Path, raw: str) -> Path:
     if not isinstance(raw, str) or not raw.strip():
         raise ToolError("path が空です")
     if "\x00" in raw or raw.startswith(("/", "~")):
-        raise ToolError("絶対パスは指定できません")
+        raise ToolError("絶対パスは指定できません。相対パス（例: app.py、.）で指定してください")
     candidate = (workspace / raw).resolve()
     workspace = workspace.resolve()
     if candidate != workspace and workspace not in candidate.parents:
@@ -360,7 +360,10 @@ def _tool_run_tests(context: ToolContext, arguments: dict) -> dict:
         except ValueError as exc:
             raise ToolError("command を解析できません") from exc
         if not _allowed_test_command(command):
-            raise ToolError("許可されていないテストコマンドです")
+            raise ToolError(
+                "許可されていないテストコマンドです。"
+                "pytest -q や python -m pytest -q など許可された形式で指定してください"
+            )
     else:
         command = detect_test_command(context.workspace)
         if command is None:

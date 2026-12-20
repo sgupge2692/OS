@@ -31,7 +31,7 @@ python3 -m ryotaos code ab-eval \
 | `--model` | 評価に使う Ollama モデル（既定: 設定値） |
 | `--workspace` | A/B ワークスペースとレポートの接頭辞。既存の非空ワークスペースは拒否 |
 | `--max-steps` | 1 回の Agent 実行の最大ステップ数（既定 8） |
-| `--max-fixes` | テスト失敗の最大修正回数（既定 2） |
+| `--max-fixes` | テスト失敗の最大修正回数（既定 3） |
 | `--timeout` | LLM 応答タイムアウト秒（既定 180） |
 | `--skip-install` | Web アプリを初期生成した場合の依存インストールを省略 |
 | `--verify-command` | 共通の検証コマンド。未指定なら `python -m pytest -o addopts= -q` |

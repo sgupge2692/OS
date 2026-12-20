@@ -211,6 +211,24 @@ def test_benchmark_case_catalog_covers_eight_required_tasks():
     assert by_id["web_app_generation"].runner == "webapp_generator"
 
 
+def test_benchmark_default_max_fixes_is_three(tmp_path, monkeypatch):
+    import inspect
+
+    import services.agent_benchmark as mod
+
+    assert inspect.signature(mod.run_agent_benchmark).parameters["max_fixes"].default == 3
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(mod, "_run_case_agent", _fake_agent)
+    report = run_agent_benchmark(
+        settings,
+        model="test-model",
+        workspace_prefix="bench-default-fixes",
+        provider=object(),
+        case_ids=["python_bug_fix"],
+    )
+    assert report["conditions"]["max_fixes"] == 3
+
+
 def test_benchmark_runs_all_cases_in_isolated_workspaces_and_saves_report(tmp_path, monkeypatch):
     import services.agent_benchmark as mod
 

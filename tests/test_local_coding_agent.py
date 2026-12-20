@@ -236,3 +236,27 @@ def test_code_agent_cli_wiring(tmp_path, monkeypatch, capsys):
     assert captured["model"] == "test-model"
     assert captured["max_steps"] == 4
     assert "状態: completed" in capsys.readouterr().out
+
+
+def test_agent_prompt_and_tool_errors_guide_relative_paths_and_allowed_commands(tmp_path):
+    provider = ScriptedProvider(
+        [
+            _tool("write_file", path="/tmp/app.py", content="value = 1\n"),
+            _tool("run_tests", command="rm -rf /"),
+            _final("failed safely"),
+        ]
+    )
+    agent = LocalCodingAgent(
+        provider, model="test-model", workspace=tmp_path, max_steps=4, max_fixes=3
+    )
+    result = agent.run("app.py を作る")
+
+    system_prompt = provider.calls[0][0]["content"]
+    assert "絶対パス" in system_prompt
+    assert "相対パス" in system_prompt
+    assert "pytest -q" in system_prompt
+    assert "すぐ final" in system_prompt
+    assert result.tool_calls[0]["error"] == (
+        "絶対パスは指定できません。相対パス（例: app.py、.）で指定してください"
+    )
+    assert "pytest -q" in result.tool_calls[1]["error"]
