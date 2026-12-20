@@ -554,7 +554,7 @@ ROLE_BUILDERS = {
 }
 
 
-def _disagreements(opinions: list[DesignOpinion], flags: _Flags) -> list[dict]:
+def _disagreements(opinions: list[DesignOpinion], *, bypass: bool = False) -> list[dict]:
     disagreements: list[dict] = []
     axes = (
         (
@@ -593,7 +593,7 @@ def _disagreements(opinions: list[DesignOpinion], flags: _Flags) -> list[dict]:
                 "requires_user_approval": any(
                     item.requires_user_approval for item in opinions
                 )
-                or flags.bypass,
+                or bypass,
             }
         )
     return disagreements
@@ -643,6 +643,33 @@ def _coding_context(
     }
 
 
+def build_role_opinion(
+    role_key: str,
+    task: str,
+    *,
+    requirements: Requirements | None = None,
+) -> DesignOpinion:
+    """選択された単一役職の意見だけを生成する（CEO を除く）。"""
+    if role_key == "ceo":
+        raise DesignError("CEO の意見は統合時に生成します")
+    builder = ROLE_BUILDERS.get(role_key)
+    if builder is None:
+        raise DesignError(f"未対応の役職です: {role_key}")
+    try:
+        req = requirements or analyze_requirements(task)
+    except RequirementError as exc:
+        raise DesignError(str(exc)) from exc
+    return builder(req, _flags(req))
+
+
+def build_disagreements(
+    opinions: list[DesignOpinion],
+    *,
+    bypass: bool = False,
+) -> list[dict]:
+    return _disagreements(opinions, bypass=bypass)
+
+
 def build_design_review(
     task: str,
     *,
@@ -690,7 +717,7 @@ def build_design_review(
         "execution_id": execution_id or uuid.uuid4().hex[:12],
         "note": VERIFICATION_NOTE,
     }
-    disagreements = _disagreements(opinions, flags)
+    disagreements = _disagreements(opinions, bypass=flags.bypass)
     summary = (
         f"判定: {DECISION_LABELS[decision]}。参加 {len(opinions)} 役職、"
         f"承認要否={'必要' if requires_user_approval else '不要'}、"

@@ -1,6 +1,6 @@
 # Multi-Agent Company Architecture
 
-最終更新: 2026-12-16
+最終更新: 2026-12-20
 
 ## 1. 目的
 
@@ -73,7 +73,7 @@ Agent Control Center（`/control`）に以下を追加する。
 |---|---|---|
 | 1 | Agent Role Registry | #119 |
 | 2 | Multi-Agent Review（実装済み: `docs/multi_agent_review.md`） | #120 |
-| 3 | Meeting Orchestrator | #121 |
+| 3 | Meeting Orchestrator（実装済み: `docs/meeting_orchestrator.md`） | #121 |
 | 4 | Coding Agent 連携（実装済み: `docs/multi_agent_coding.md`） | #122 |
 | 5 | Agent Control Center GUI 拡張 | #123 |
 | 6 | 複数 LLM・リモート GPU 対応 | #124 |
