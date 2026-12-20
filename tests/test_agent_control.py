@@ -398,3 +398,101 @@ def test_control_center_reads_benchmark_and_review_comparison(tmp_path):
     assert comparison_latest["arms"]["A"]["test_success_rate"] == 0.5
     assert comparison_latest["arms"]["B"]["token_total"] == 1500
     assert comparison_latest["arms"]["B"]["review_findings"] == 3
+
+
+def test_control_center_reads_benchmark_v2_metrics_and_profiles(tmp_path):
+    cfg = settings(tmp_path)
+    benchmark_dir = cfg.data_root / "benchmark"
+    benchmark_dir.mkdir(parents=True)
+    report = {
+        "model": "gemma2:2b",
+        "benchmark_version": "2",
+        "finished_at": "2026-12-20T10:00:00+00:00",
+        "conditions": {
+            "benchmark_version": "2",
+            "tool_prompt_profile": "explicit_schema",
+            "model_details": {"context_length": 8192, "quantization": "Q4_0"},
+        },
+        "summary": {
+            "cases_total": 8,
+            "tasks_succeeded": 2,
+            "task_success_rate": 0.25,
+            "test_success_rate": 0.5,
+            "tests_passed": 8,
+            "tests_failed": 8,
+            "tests_errors": 0,
+            "total_tokens": 4321,
+            "token_usage": {"input": 3000, "output": 1321, "total": 4321},
+            "tool_calls_total": 10,
+            "tool_calls_succeeded": 7,
+            "tool_calls_failed": 3,
+            "tool_calling_success_rate": 0.7,
+            "invalid_tool_calls": 2,
+            "unknown_tool_calls": 1,
+            "repeated_fix_calls": 1,
+            "total_fix_attempts": 3,
+            "security_violations": 0,
+        },
+        "cases": [
+            {
+                "id": "refactoring",
+                "title": "Refactor",
+                "category": "refactoring",
+                "model": "gemma2:2b",
+                "benchmark_version": "2",
+                "tool_prompt_profile": "explicit_schema",
+                "task_success": False,
+                "failure_category": "api_contract_violation",
+                "metrics": {
+                    "execution_time_ms": 1500,
+                    "inference_time_ms": 1200,
+                    "fix_attempts": 2,
+                    "repeated_fix_calls": 1,
+                    "memory_usage_mb": 120.0,
+                    "model_memory_usage_mb": 1800.0,
+                    "tool_calling_success_rate": 0.75,
+                    "tool_calls_total": 4,
+                    "tool_calls_succeeded": 3,
+                    "tool_calls_failed": 1,
+                    "invalid_tool_calls": 1,
+                    "unknown_tool_calls": 0,
+                    "security_violations": 0,
+                    "tokens_total": 1000,
+                    "token_usage": {"input": 700, "output": 300, "total": 1000},
+                    "tests_passed": 1,
+                    "tests_failed": 2,
+                    "tests_errors": 0,
+                    "api_compatible": False,
+                    "test_integrity_ok": True,
+                },
+            }
+        ],
+    }
+    (benchmark_dir / "gemma-explicit-report.json").write_text(
+        json.dumps(report, ensure_ascii=False), encoding="utf-8"
+    )
+
+    data = control_center(cfg, now=datetime(2026, 12, 20, 12, 0, tzinfo=UTC))
+    latest = data["benchmark_latest"]
+    assert latest["benchmark_version"] == "2"
+    assert latest["tool_prompt_profile"] == "explicit_schema"
+    assert latest["model_context_length"] == 8192
+    assert latest["total_tokens"] == 4321
+    assert latest["token_usage"] == {"input": 3000, "output": 1321, "total": 4321}
+    assert latest["tool_calls_total"] == 10
+    assert latest["tool_calls_succeeded"] == 7
+    assert latest["tool_calls_failed"] == 3
+    assert latest["unknown_tool_calls"] == 1
+    assert latest["invalid_tool_calls"] == 2
+    assert latest["repeated_fix_calls"] == 1
+    assert latest["security_violations"] == 0
+    case = latest["cases"][0]
+    assert case["benchmark_version"] == "2"
+    assert case["tool_prompt_profile"] == "explicit_schema"
+    assert case["security_violations"] == 0
+    assert case["unknown_tool_calls"] == 0
+    assert case["invalid_tool_calls"] == 1
+    assert case["repeated_fix_calls"] == 1
+    assert case["tokens_total"] == 1000
+    assert case["api_compatible"] is False
+    assert case["test_integrity_ok"] is True

@@ -27,9 +27,9 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 | エラー | Agent / Coding / Job / Approval の失敗・要確認 | 各ストアの読み取り |
 | Multi-Agent 設計レビュー | 8役職の意見・根拠・懸念・代替案・リスク・承認要否、意見の相違、最終判断、独立検証でない旨 | `build_design_review`（決定論的・読み取り専用） |
 | テスト結果 | Local Coding Agent 最新実行のテストコマンド・結果・終了コード | `data/logs/coding_agent.jsonl` |
-| Agent Performance Dashboard | 最新Benchmarkのタスク成功率、平均実行/推論時間、Auto-fix成功/試行、モデルメモリピーク、プロセスRSS | `data/benchmark/*-report.json` |
-| Benchmarkレポート一覧 | モデル別・レポート別の課題成功率、テスト成功率、時間、修正回数、メモリ、Tool成功率、失敗分類 | 同上 |
-| Benchmarkタスク別結果 | モデル・課題別の成功/失敗、実行/推論時間、修正回数、RSS/モデルメモリ、失敗分類、Tool成功率、テスト結果 | 同上 |
+| Agent Performance Dashboard | 最新Benchmarkのタスク/テスト成功率、Tool Calling、Security違反（未登録Tool・不正Toolと分離）、Auto-fix、トークン、平均実行/推論時間、モデルメモリピーク、プロセスRSS、Benchmark版・Toolプロンプト | `data/benchmark/*-report.json` |
+| Benchmarkレポート一覧 | Benchmark版・Toolプロンプト・モデル別の課題成功率、テスト成功率、時間、修正回数、同一修正拒否、Auto-fix、Tool成功/合計、未登録/不正Tool、Security違反、トークン、メモリ、失敗分類 | 同上 |
+| Benchmarkタスク別結果 | Benchmark版・Toolプロンプト・モデル・課題別の成功/失敗、実行/推論時間、修正回数、同一修正拒否、RSS/モデルメモリ、失敗分類、Tool成功/失敗、未登録/不正Tool、Security違反、トークン、テスト結果 | 同上 |
 | 失敗分類 | 最新Benchmarkレポートの失敗分類別件数 | 同上 |
 | Multi-Agent Review A/B比較 | A=Coding Agent単独とB=Multi-Agent Reviewありのテスト成功率、発見バグ、Security指摘、実装/推論時間、トークン、修正回数、Review指摘 | `data/workspace/*-ab-report.json` |
 | 導線 | Approval Center / Audit Dashboard | 既存 `/write`、`/write/audit` |
@@ -127,8 +127,8 @@ python -m pytest tests/test_agent_control.py tests/test_gui_server.py tests/test
 
 `/control` に読み取り専用で以下を表示する。
 
-- 最新Benchmarkレポートのカード（タスク成功率、平均実行時間、Auto-fix成功/試行、モデルメモリピーク）
-- Benchmarkレポート履歴（モデル、タスク成功、テスト成功率、平均実行/推論時間、修正回数、Auto-fix、プロセスRSS、モデルメモリ/VRAM、Tool成功率、失敗分類）
+- 最新Benchmarkレポートのカード（タスク成功率、テスト成功率、Tool Calling成功率、Auto-fix成功/試行、Security違反、トークン合計、平均実行時間、モデルメモリピーク）
+- Benchmarkレポート履歴（Benchmark版、Toolプロンプト、モデル、タスク成功、テスト成功率、平均実行/推論時間、修正回数、同一修正拒否、Auto-fix、プロセスRSS、モデルメモリ/VRAM、Tool成功率・成功/合計、未登録/不正Tool、Security違反、トークン、失敗分類）
 - 最新レポートのモデル・タスク別結果と失敗分類件数
 - 既存A/B評価レポートの履歴（A→Bのテスト成功率、発見バグ、Security指摘、実装時間、トークン、修正回数、BのReview指摘数）
 - 最新A/Bレポートの指標比較（A: Reviewなし / B: Reviewあり / 差分 B-A）

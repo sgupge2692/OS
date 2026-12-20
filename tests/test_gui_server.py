@@ -322,11 +322,25 @@ def test_control_center_displays_benchmark_and_review_dashboard(tmp_path):
     report = {
         "model": "<script>alert(1)</script>",
         "finished_at": "2026-12-19T10:00:00+00:00",
+        "benchmark_version": "2",
+        "conditions": {"tool_prompt_profile": "explicit_schema"},
         "summary": {
             "cases_total": 1,
             "tasks_succeeded": 1,
             "task_success_rate": 1.0,
             "test_success_rate": 1.0,
+            "tests_passed": 3,
+            "tests_failed": 0,
+            "tests_errors": 0,
+            "total_tokens": 2345,
+            "token_usage": {"input": 2000, "output": 345, "total": 2345},
+            "tool_calls_total": 5,
+            "tool_calls_succeeded": 4,
+            "tool_calls_failed": 1,
+            "unknown_tool_calls": 1,
+            "invalid_tool_calls": 2,
+            "repeated_fix_calls": 1,
+            "security_violations": 1,
             "average_execution_time_ms": 4321,
             "average_inference_time_ms": 3000,
             "total_fix_attempts": 2,
@@ -357,6 +371,14 @@ def test_control_center_displays_benchmark_and_review_dashboard(tmp_path):
                     "tests_passed": 3,
                     "tests_failed": 0,
                     "tests_errors": 0,
+                    "security_violations": 0,
+                    "tool_calls_total": 5,
+                    "tool_calls_succeeded": 4,
+                    "tool_calls_failed": 1,
+                    "unknown_tool_calls": 0,
+                    "invalid_tool_calls": 0,
+                    "repeated_fix_calls": 0,
+                    "tokens_total": 2345,
                 },
             }
         ],
@@ -416,6 +438,14 @@ def test_control_center_displays_benchmark_and_review_dashboard(tmp_path):
     assert "最新A/Bの指標比較" in body
     assert "4321 ms" in body
     assert "9000 MB" in body
+    assert "v2" in body
+    assert "explicit_schema" in body
+    assert "2,345" in body
+    assert "未登録Tool" in body
+    assert "Security違反" in body
+    assert "同一修正拒否" in body
+    assert "Tool成功/合計" in body
+    assert "テスト成功率" in body
     assert "test_failure" not in body
     assert "python_bug_fix" in body
     assert "gemma2:2b" in body

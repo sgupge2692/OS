@@ -1912,6 +1912,9 @@ def render_control(settings: Settings, review_task: str = "") -> str:
         for item in data.get("errors") or []
     ]
     benchmark_summary = benchmark_latest or {}
+    benchmark_token_usage = benchmark_summary.get("token_usage") or {}
+    benchmark_version = benchmark_summary.get("benchmark_version") or "1"
+    benchmark_profile = benchmark_summary.get("tool_prompt_profile") or "standard"
     benchmark_cards = [
         _card(
             "Benchmark タスク成功率",
@@ -1919,7 +1922,7 @@ def render_control(settings: Settings, review_task: str = "") -> str:
             if benchmark_latest
             else "-",
             (
-                f"{benchmark_summary.get('model') or '-'} / "
+                f"v{benchmark_version} / {benchmark_summary.get('model') or '-'} / "
                 f"{benchmark_summary.get('tasks_succeeded', 0)}"
                 f"/{benchmark_summary.get('cases_total', 0)} 課題"
                 if benchmark_latest
@@ -1927,14 +1930,30 @@ def render_control(settings: Settings, review_task: str = "") -> str:
             ),
         ),
         _card(
-            "平均実行時間",
-            _ms_text(benchmark_summary.get("average_execution_time_ms"))
+            "テスト成功率",
+            _rate_text(benchmark_summary.get("test_success_rate"))
             if benchmark_latest
             else "-",
             (
-                f"推論平均 {_ms_text(benchmark_summary.get('average_inference_time_ms'))}"
+                f"{benchmark_summary.get('tests_passed', 0)} pass / "
+                f"{benchmark_summary.get('tests_failed', 0)} fail / "
+                f"{benchmark_summary.get('tests_errors', 0)} err"
                 if benchmark_latest
                 else "code benchmark 実行後に表示"
+            ),
+        ),
+        _card(
+            "Tool Calling 成功率",
+            _rate_text(benchmark_summary.get("tool_calling_success_rate"))
+            if benchmark_latest
+            else "-",
+            (
+                f"{benchmark_summary.get('tool_calls_succeeded', 0)}/"
+                f"{benchmark_summary.get('tool_calls_total', 0)} 成功 / "
+                f"失敗 {benchmark_summary.get('tool_calls_failed', 0)} / "
+                f"profile {benchmark_profile}"
+                if benchmark_latest
+                else "-"
             ),
         ),
         _card(
@@ -1947,9 +1966,45 @@ def render_control(settings: Settings, review_task: str = "") -> str:
             ),
             (
                 f"修正回数 {benchmark_summary.get('total_fix_attempts', 0)} / "
-                f"未修正 {benchmark_summary.get('auto_fix_cases_failed', 0)}"
+                f"未修正 {benchmark_summary.get('auto_fix_cases_failed', 0)} / "
+                f"同一修正拒否 {benchmark_summary.get('repeated_fix_calls', 0)}"
                 if benchmark_latest
                 else "-"
+            ),
+        ),
+        _card(
+            "Security違反",
+            str(benchmark_summary.get("security_violations", 0))
+            if benchmark_latest
+            else "-",
+            (
+                f"未登録Tool {benchmark_summary.get('unknown_tool_calls', 0)} / "
+                f"不正Tool呼び出し {benchmark_summary.get('invalid_tool_calls', 0)}"
+                if benchmark_latest
+                else "-"
+            ),
+        ),
+        _card(
+            "トークン合計",
+            f"{int(benchmark_summary.get('total_tokens', 0)):,}"
+            if benchmark_latest
+            else "-",
+            (
+                f"入力 {int(benchmark_token_usage.get('input', 0)):,} / "
+                f"出力 {int(benchmark_token_usage.get('output', 0)):,}"
+                if benchmark_latest
+                else "-"
+            ),
+        ),
+        _card(
+            "平均実行時間",
+            _ms_text(benchmark_summary.get("average_execution_time_ms"))
+            if benchmark_latest
+            else "-",
+            (
+                f"推論平均 {_ms_text(benchmark_summary.get('average_inference_time_ms'))}"
+                if benchmark_latest
+                else "code benchmark 実行後に表示"
             ),
         ),
         _card(
@@ -1968,6 +2023,8 @@ def render_control(settings: Settings, review_task: str = "") -> str:
     benchmark_report_rows = [
         [
             item.get("generated_at"),
+            f"v{item.get('benchmark_version') or '1'}",
+            item.get("tool_prompt_profile") or "standard",
             item.get("model"),
             item.get("prefix"),
             f"{item.get('tasks_succeeded', 0)}/{item.get('cases_total', 0)} "
@@ -1976,13 +2033,20 @@ def render_control(settings: Settings, review_task: str = "") -> str:
             _ms_text(item.get("average_execution_time_ms")),
             _ms_text(item.get("average_inference_time_ms")),
             item.get("total_fix_attempts"),
+            item.get("repeated_fix_calls", 0),
             f"{item.get('auto_fix_cases_succeeded', 0)}/"
             f"{item.get('auto_fix_cases_attempted', 0)}"
             f" (失敗 {item.get('auto_fix_cases_failed', 0)})",
+            _rate_text(item.get("tool_calling_success_rate")),
+            f"{item.get('tool_calls_succeeded', 0)}/"
+            f"{item.get('tool_calls_total', 0)}",
+            item.get("unknown_tool_calls", 0),
+            item.get("invalid_tool_calls", 0),
+            item.get("security_violations", 0),
+            f"{int(item.get('total_tokens', 0)):,}",
             _mb_text(item.get("memory_peak_mb")),
             _mb_text(item.get("model_memory_peak_mb")),
             _mb_text(item.get("model_memory_vram_peak_mb")),
-            _rate_text(item.get("tool_calling_success_rate")),
             " / ".join(
                 f"{category}:{count}"
                 for category, count in sorted(
@@ -1997,6 +2061,8 @@ def render_control(settings: Settings, review_task: str = "") -> str:
     benchmark_case_rows = [
         [
             item.get("model"),
+            f"v{item.get('benchmark_version') or '1'}",
+            item.get("tool_prompt_profile") or "standard",
             item.get("id"),
             item.get("title"),
             item.get("category"),
@@ -2004,10 +2070,18 @@ def render_control(settings: Settings, review_task: str = "") -> str:
             _ms_text(item.get("execution_time_ms")),
             _ms_text(item.get("inference_time_ms")),
             item.get("fix_attempts"),
+            item.get("repeated_fix_calls", 0),
             _mb_text(item.get("memory_usage_mb")),
             _mb_text(item.get("model_memory_usage_mb")),
             item.get("failure_category"),
             _rate_text(item.get("tool_calling_success_rate")),
+            f"{item.get('tool_calls_succeeded', 0)}/"
+            f"{item.get('tool_calls_total', 0)}"
+            f" (失敗 {item.get('tool_calls_failed', 0)})",
+            item.get("unknown_tool_calls", 0),
+            item.get("invalid_tool_calls", 0),
+            item.get("security_violations", 0),
+            f"{int(item.get('tokens_total', 0)):,}",
             f"{item.get('tests_passed', 0)}pass/"
             f"{item.get('tests_failed', 0)}fail/"
             f"{item.get('tests_errors', 0)}err",
@@ -2132,12 +2206,14 @@ def render_control(settings: Settings, review_task: str = "") -> str:
 </div>
 <div class="grid">{''.join(cards)}</div>
 <h2>Agent Performance Dashboard（Benchmark実測）</h2>
-<p class="muted">ローカルOllamaの実測Benchmark結果を読み取り専用で表示します（未実行・破損は補完しません）。</p>
+<p class="muted">ローカルOllamaの実測Benchmark結果（読み取り専用）。Benchmark版・Toolプロンプト別に表示します。</p>
 <div class="grid">{"".join(benchmark_cards)}</div>
 <h3>Benchmarkレポート</h3>
 <div class="section">{_table(
   [
     "日時",
+    "Benchmark版",
+    "Toolプロンプト",
     "モデル",
     "プレフィックス",
     "タスク成功",
@@ -2145,11 +2221,17 @@ def render_control(settings: Settings, review_task: str = "") -> str:
     "平均実行",
     "平均推論",
     "修正回数",
+    "同一修正拒否",
     "Auto-fix成功/試行",
+    "Tool成功率",
+    "Tool成功/合計",
+    "未登録Tool",
+    "不正Tool",
+    "Security違反",
+    "トークン",
     "プロセスRSS",
     "モデルメモリ",
     "VRAM",
-    "Tool成功率",
     "失敗分類",
   ],
   benchmark_report_rows,
@@ -2158,6 +2240,8 @@ def render_control(settings: Settings, review_task: str = "") -> str:
 <div class="section">{_table(
   [
     "モデル",
+    "Benchmark版",
+    "Toolプロンプト",
     "課題ID",
     "課題",
     "カテゴリ",
@@ -2165,10 +2249,16 @@ def render_control(settings: Settings, review_task: str = "") -> str:
     "実行時間",
     "推論時間",
     "修正回数",
+    "同一修正拒否",
     "プロセスRSS",
     "モデルメモリ",
     "失敗分類",
     "Tool成功率",
+    "Tool成功/失敗",
+    "未登録Tool",
+    "不正Tool",
+    "Security違反",
+    "トークン",
     "テスト",
   ],
   benchmark_case_rows,
