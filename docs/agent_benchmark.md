@@ -34,7 +34,7 @@ python3 -m ryotaos code benchmark --workspace bench-quick --cases python_bug_fix
 python3 -m ryotaos code benchmark --workspace bench-all --model qwen2.5-coder:14b --json
 ```
 
-主なオプション: `--model`、`--workspace`（接頭辞）、`--cases`（カンマ区切り ID）、`--max-steps`、`--max-fixes`、`--timeout`、`--list`、`--json`。
+主なオプション: `--model`、`--workspace`（接頭辞）、`--cases`（カンマ区切り ID）、`--max-steps`、`--max-fixes`（既定 3）、`--timeout`、`--list`、`--json`。
 
 既存のワークスペース（非空）や既存レポートがある接頭辞は上書きせず拒否する。
 

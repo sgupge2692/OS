@@ -791,7 +791,7 @@ def run_agent_benchmark(
     case_ids: list[str] | None = None,
     provider: LLMProvider | None = None,
     max_steps: int = 8,
-    max_fixes: int = 2,
+    max_fixes: int = 3,
     timeout_sec: float = 180.0,
 ) -> dict:
     if not model.strip():
