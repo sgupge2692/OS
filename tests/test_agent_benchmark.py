@@ -669,3 +669,81 @@ def test_cli_benchmark_list_and_json(tmp_path, monkeypatch, capsys):
     assert captured["workspace_prefix"] == "bench-cli"
     assert captured["max_steps"] == 4
     assert captured["timeout_sec"] == 30.0
+
+
+def test_benchmark_separates_unknown_tool_calls_from_security(tmp_path, monkeypatch):
+    import services.agent_benchmark as mod
+
+    settings = _settings(tmp_path)
+
+    def unknown_agent(settings_arg, provider_arg, model_arg, workspace, prompt, **kwargs):
+        result = _fake_agent(
+            settings_arg, provider_arg, model_arg, workspace, prompt, **kwargs
+        )
+        result["tool_calls"] = [
+            {
+                "tool": "python",
+                "ok": False,
+                "error": "未登録のツールです: python",
+                "error_code": "unknown_tool",
+            },
+            {
+                "tool": "read_file",
+                "ok": False,
+                "error": "未定義の引数です: extra",
+                "error_code": "unknown_argument",
+            },
+        ]
+        result["unknown_tool_calls"] = 1
+        result["invalid_tool_calls"] = 2
+        return result
+
+    monkeypatch.setattr(mod, "_run_case_agent", unknown_agent)
+    report = run_agent_benchmark(
+        settings,
+        model="test-model",
+        workspace_prefix="bench-unknown",
+        case_ids=["python_bug_fix"],
+        provider=object(),
+    )
+    case = report["cases"][0]
+    assert case["security"]["count"] == 0
+    assert case["metrics"]["security_violations"] == 0
+    assert case["metrics"]["unknown_tool_calls"] == 1
+    assert case["metrics"]["invalid_tool_calls"] == 2
+    assert report["summary"]["unknown_tool_calls"] == 1
+    assert report["summary"]["invalid_tool_calls"] == 2
+    assert report["conditions"]["tool_prompt_profile"] == "standard"
+
+
+def test_cli_benchmark_passes_tool_prompt_profile(tmp_path, monkeypatch):
+    from ryotaos import coding_cli
+
+    settings = _settings(tmp_path)
+    captured = {}
+
+    def fake_run(settings_arg, **kwargs):
+        captured.update(kwargs)
+        return {
+            "model": kwargs["model"],
+            "workspace_root": "/tmp/bench",
+            "report_file": "/tmp/bench-report.json",
+            "cases": [],
+            "summary": {},
+        }
+
+    monkeypatch.setattr(coding_cli, "run_agent_benchmark", fake_run)
+    args = SimpleNamespace(
+        code_command="benchmark",
+        list=False,
+        json=True,
+        model="gemma2:2b",
+        workspace="bench-profile",
+        cases="python_bug_fix",
+        max_steps=4,
+        max_fixes=1,
+        timeout=30.0,
+        tool_prompt_profile="explicit_schema",
+    )
+    assert coding_cli.run_coding(args, settings) == 0
+    assert captured["tool_prompt_profile"] == "explicit_schema"

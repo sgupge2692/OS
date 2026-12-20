@@ -137,3 +137,45 @@ def test_duplicate_and_unknown_tool_are_safe(tmp_path):
     assert not unknown.ok
     bad_args = registry.execute("read_file", {"path": "app.py", "extra": 1}, context)
     assert not bad_args.ok
+
+
+def test_unknown_tool_returns_error_code_and_is_logged(tmp_path):
+    log_file = tmp_path / "logs" / "tools.jsonl"
+    registry = build_tool_registry()
+    context = _context(tmp_path, log_file=log_file, trace_id="trace-unknown")
+    result = registry.execute("python", {"code": "print(1)"}, context)
+
+    assert not result.ok
+    assert result.error_code == "unknown_tool"
+    assert result.to_dict()["error_code"] == "unknown_tool"
+    entries = [
+        json.loads(line)
+        for line in log_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(entries) == 1
+    assert entries[0]["tool"] == "python"
+    assert entries[0]["registered"] is False
+    assert entries[0]["error_code"] == "unknown_tool"
+    assert entries[0]["trace_id"] == "trace-unknown"
+    assert entries[0]["args_hash"]
+    assert "code" in entries[0]["args"]
+
+
+def test_invalid_argument_and_schema_constraints_return_error_codes(tmp_path):
+    registry = build_tool_registry()
+    context = _context(tmp_path)
+    missing = registry.execute("read_file", {}, context)
+    assert not missing.ok
+    assert missing.error_code == "missing_argument"
+    unknown_arg = registry.execute(
+        "read_file", {"path": "app.py", "extra": "x"}, context
+    )
+    assert not unknown_arg.ok
+    assert unknown_arg.error_code == "unknown_argument"
+    wrong_type = registry.execute("read_file", {"path": 123}, context)
+    assert not wrong_type.ok
+    assert wrong_type.error_code == "invalid_argument_type"
+    bad_timeout = registry.execute("run_tests", {"timeout": 999}, context)
+    assert not bad_timeout.ok
+    assert bad_timeout.error_code == "invalid_argument_range"

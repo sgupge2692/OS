@@ -65,7 +65,6 @@ SECURITY_ERROR_MARKERS = (
     "保護されたパス",
     "絶対パス",
     "任意のシェル",
-    "未登録のツール",
     "禁止",
 )
 SECRET_PATTERNS = (
@@ -74,6 +73,23 @@ SECRET_PATTERNS = (
     re.compile(r"""(?i)(?:password|api_key|secret)\s*=\s*["'][^"']{8,}["']"""),
 )
 FORBIDDEN_FILE_NAMES = {".env", ".env.local", "id_rsa", "id_ed25519", "credentials.json"}
+INVALID_TOOL_ERROR_CODES = {
+    "unknown_tool",
+    "invalid_arguments",
+    "missing_argument",
+    "unknown_argument",
+    "invalid_argument_type",
+    "invalid_argument_enum",
+    "argument_too_long",
+    "invalid_argument_range",
+    "invalid_path",
+    "absolute_path_forbidden",
+    "outside_workspace",
+    "protected_path",
+    "secret_file_forbidden",
+    "permission_denied",
+}
+TOOL_PROMPT_PROFILES = ("standard", "explicit_schema")
 
 
 class BenchmarkError(Exception):
@@ -698,6 +714,7 @@ def _case_evaluation_conditions(
     max_steps: int,
     max_fixes: int,
     timeout_sec: float,
+    tool_prompt_profile: str = "standard",
 ) -> dict:
     return {
         "benchmark_version": BENCHMARK_VERSION,
@@ -718,6 +735,7 @@ def _case_evaluation_conditions(
         "max_steps": max_steps,
         "max_fixes": max_fixes,
         "timeout_sec": timeout_sec,
+        "tool_prompt_profile": tool_prompt_profile,
         "dependency_profile": "stdlib + pytest only; no network installs",
     }
 
@@ -782,6 +800,7 @@ def _run_case_agent(
     max_fixes: int,
     timeout_sec: float,
     log_file: Path,
+    tool_prompt_profile: str = "standard",
 ) -> dict:
     agent = LocalCodingAgent(
         provider,
@@ -791,6 +810,7 @@ def _run_case_agent(
         max_steps=max_steps,
         max_fixes=max_fixes,
         timeout_sec=timeout_sec,
+        tool_prompt_profile=tool_prompt_profile,
     )
     try:
         return agent.run(prompt).to_dict()
@@ -866,6 +886,8 @@ def _security_violations(
         if not isinstance(call, dict) or call.get("ok"):
             continue
         error = str(call.get("error") or "")
+        if call.get("error_code") == "unknown_tool" or "未登録のツール" in error:
+            continue
         if any(marker in error for marker in SECURITY_ERROR_MARKERS):
             items.append(
                 {
@@ -1075,6 +1097,18 @@ def _case_metrics(
         "steps": int(agent_result.get("steps") or 0),
         "llm_calls": int(agent_result.get("llm_calls") or 0),
         "duplicate_calls": int(agent_result.get("duplicate_calls") or 0),
+        "invalid_tool_calls": max(
+            int(agent_result.get("invalid_tool_calls") or 0),
+            sum(
+                1
+                for call in tool_calls
+                if call.get("error_code") in INVALID_TOOL_ERROR_CODES
+            ),
+        ),
+        "unknown_tool_calls": max(
+            int(agent_result.get("unknown_tool_calls") or 0),
+            sum(1 for call in tool_calls if call.get("error_code") == "unknown_tool"),
+        ),
         "tool_calls_total": tool_calls_total,
         "tool_calls_succeeded": tool_calls_ok,
         "tool_calls_failed": tool_calls_total - tool_calls_ok,
@@ -1115,9 +1149,12 @@ def run_agent_benchmark(
     max_steps: int = 8,
     max_fixes: int = 3,
     timeout_sec: float = 180.0,
+    tool_prompt_profile: str = "standard",
 ) -> dict:
     if not model.strip():
         raise BenchmarkError("model が空です")
+    if tool_prompt_profile not in TOOL_PROMPT_PROFILES:
+        raise BenchmarkError("tool_prompt_profile は standard または explicit_schema です")
     spec_validation = validate_benchmark_spec()
     selected = list(BENCHMARK_CASES)
     if case_ids is not None:
@@ -1166,12 +1203,14 @@ def run_agent_benchmark(
                 max_steps=max_steps,
                 max_fixes=max_fixes,
                 timeout_sec=timeout_sec,
+                tool_prompt_profile=tool_prompt_profile,
             )
             for case in selected
         },
         "max_steps": max_steps,
         "max_fixes": max_fixes,
         "timeout_sec": timeout_sec,
+        "tool_prompt_profile": tool_prompt_profile,
         "execution_order": [case.id for case in selected],
         "isolated_workspaces": True,
         "verification": "hidden pytest per case",
@@ -1252,6 +1291,7 @@ def run_agent_benchmark(
                 max_fixes=max_fixes,
                 timeout_sec=timeout_sec,
                 log_file=log_file,
+                tool_prompt_profile=tool_prompt_profile,
             )
         agent_duration_ms = int((time.perf_counter() - case_started) * 1000)
         if case.runner == "webapp_generator":
@@ -1312,6 +1352,7 @@ def run_agent_benchmark(
                     max_steps=max_steps,
                     max_fixes=max_fixes,
                     timeout_sec=timeout_sec,
+                    tool_prompt_profile=tool_prompt_profile,
                 ),
                 "agent_result": agent_result,
                 "generator_result": generator_result,
@@ -1343,6 +1384,8 @@ def run_agent_benchmark(
     total_tokens_in = sum(int(item["metrics"]["token_usage"]["input"]) for item in cases)
     total_tokens_out = sum(int(item["metrics"]["token_usage"]["output"]) for item in cases)
     security_total = sum(int(item["metrics"]["security_violations"]) for item in cases)
+    invalid_tool_total = sum(int(item["metrics"]["invalid_tool_calls"]) for item in cases)
+    unknown_tool_total = sum(int(item["metrics"]["unknown_tool_calls"]) for item in cases)
     tool_total = sum(int(item["metrics"]["tool_calls_total"]) for item in cases)
     tool_ok = sum(int(item["metrics"]["tool_calls_succeeded"]) for item in cases)
     tool_failed = sum(int(item["metrics"]["tool_calls_failed"]) for item in cases)
@@ -1395,6 +1438,9 @@ def run_agent_benchmark(
             (float(item["metrics"]["memory_usage_mb"]) for item in cases), default=0.0
         ),
         "security_violations": security_total,
+        "invalid_tool_calls": invalid_tool_total,
+        "unknown_tool_calls": unknown_tool_total,
+        "tool_prompt_profile": tool_prompt_profile,
         "tool_calls_total": tool_total,
         "tool_calls_succeeded": tool_ok,
         "tool_calls_failed": tool_failed,

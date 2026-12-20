@@ -37,6 +37,10 @@ ALLOWED_TEST_PREFIXES = (
 class ToolError(Exception):
     """ツール実行の検証失敗。"""
 
+    def __init__(self, message: str, *, code: str = "tool_error") -> None:
+        super().__init__(message)
+        self.code = code
+
 
 @dataclass(frozen=True)
 class ToolSpec:
@@ -64,6 +68,7 @@ class ToolResult:
     ok: bool
     output: object = None
     error: str | None = None
+    error_code: str | None = None
     duration_ms: int = 0
 
     def to_dict(self) -> dict:
@@ -72,6 +77,7 @@ class ToolResult:
             "ok": self.ok,
             "output": self.output,
             "error": self.error,
+            "error_code": self.error_code,
             "duration_ms": self.duration_ms,
         }
 
@@ -82,48 +88,105 @@ def _utcnow() -> str:
 
 def _safe_path(workspace: Path, raw: str) -> Path:
     if not isinstance(raw, str) or not raw.strip():
-        raise ToolError("path が空です")
+        raise ToolError("path が空です", code="invalid_path")
     if "\x00" in raw or raw.startswith(("/", "~")):
-        raise ToolError("絶対パスは指定できません。相対パス（例: app.py、.）で指定してください")
+        raise ToolError(
+            "絶対パスは指定できません。相対パス（例: app.py、.）で指定してください",
+            code="absolute_path_forbidden",
+        )
     candidate = (workspace / raw).resolve()
     workspace = workspace.resolve()
     if candidate != workspace and workspace not in candidate.parents:
-        raise ToolError("ワークスペース外のパスは指定できません")
+        raise ToolError(
+            "ワークスペース外のパスは指定できません", code="outside_workspace"
+        )
     if any(part in FORBIDDEN_PARTS for part in candidate.relative_to(workspace).parts):
-        raise ToolError("保護されたパスです")
+        raise ToolError("保護されたパスです", code="protected_path")
     if candidate.name in SECRET_NAMES or candidate.suffix in (".pem", ".key"):
-        raise ToolError("秘密情報らしきファイルは扱えません")
+        raise ToolError(
+            "秘密情報らしきファイルは扱えません", code="secret_file_forbidden"
+        )
     return candidate
 
 
 def _validate_arguments(schema: dict, arguments: dict) -> None:
     if not isinstance(arguments, dict):
-        raise ToolError("arguments はオブジェクトで指定してください")
+        raise ToolError(
+            "arguments はオブジェクトで指定してください", code="invalid_arguments"
+        )
+    if schema.get("type") not in (None, "object"):
+        raise ToolError("Tool スキーマが不正です", code="invalid_schema")
+    try:
+        serialized_size = len(
+            json.dumps(arguments, ensure_ascii=False, default=str).encode("utf-8")
+        )
+    except (TypeError, ValueError) as exc:
+        raise ToolError(
+            "arguments を JSON として解釈できません", code="invalid_arguments"
+        ) from exc
+    if serialized_size > 1_000_000:
+        raise ToolError("arguments が大きすぎます", code="argument_too_long")
     properties = schema.get("properties") or {}
     for name in schema.get("required") or []:
         if name not in arguments:
-            raise ToolError(f"{name} は必須です")
+            raise ToolError(f"{name} は必須です", code="missing_argument")
     for name, value in arguments.items():
         if name not in properties:
-            raise ToolError(f"未定義の引数です: {name}")
+            raise ToolError(
+                f"未定義の引数です: {name}", code="unknown_argument"
+            )
         spec = properties[name] or {}
         expected = spec.get("type")
         if expected == "string" and not isinstance(value, str):
-            raise ToolError(f"{name} は文字列で指定してください")
-        if expected == "integer" and (not isinstance(value, int) or isinstance(value, bool)):
-            raise ToolError(f"{name} は整数で指定してください")
+            raise ToolError(
+                f"{name} は文字列で指定してください", code="invalid_argument_type"
+            )
+        if expected == "integer":
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ToolError(
+                    f"{name} は整数で指定してください", code="invalid_argument_type"
+                )
+            minimum = spec.get("minimum")
+            maximum = spec.get("maximum")
+            if minimum is not None and value < minimum:
+                raise ToolError(
+                    f"{name} は {minimum} 以上です",
+                    code="invalid_argument_range",
+                )
+            if maximum is not None and value > maximum:
+                raise ToolError(
+                    f"{name} は {maximum} 以下です",
+                    code="invalid_argument_range",
+                )
+        if expected == "number" and (
+            not isinstance(value, (int, float)) or isinstance(value, bool)
+        ):
+            raise ToolError(
+                f"{name} は数値で指定してください", code="invalid_argument_type"
+            )
         if expected == "boolean" and not isinstance(value, bool):
-            raise ToolError(f"{name} は真偽値で指定してください")
+            raise ToolError(
+                f"{name} は真偽値で指定してください", code="invalid_argument_type"
+            )
         if expected == "array" and (
             not isinstance(value, list) or not all(isinstance(item, str) for item in value)
         ):
-            raise ToolError(f"{name} は文字列のリストで指定してください")
+            raise ToolError(
+                f"{name} は文字列のリストで指定してください",
+                code="invalid_argument_type",
+            )
         enum = spec.get("enum")
         if enum is not None and value not in enum:
-            raise ToolError(f"{name} は {', '.join(enum)} のいずれかです")
+            raise ToolError(
+                f"{name} は {', '.join(enum)} のいずれかです",
+                code="invalid_argument_enum",
+            )
         max_length = spec.get("maxLength")
         if max_length is not None and isinstance(value, str) and len(value) > max_length:
-            raise ToolError(f"{name} は {max_length} 文字以内です")
+            raise ToolError(
+                f"{name} は {max_length} 文字以内です",
+                code="argument_too_long",
+            )
 
 
 def _read_text(path: Path, *, max_bytes: int = MAX_FILE_BYTES) -> str:
@@ -210,6 +273,17 @@ class ToolRegistry:
             raise ValueError(f"ツールが重複しています: {spec.name}")
         if spec.permission not in ("read", "write", "execute"):
             raise ValueError(f"不正な権限です: {spec.permission}")
+        schema = spec.input_schema
+        if not isinstance(schema, dict) or schema.get("type") != "object":
+            raise ValueError(f"Tool スキーマは object 型である必要があります: {spec.name}")
+        properties = schema.get("properties")
+        if not isinstance(properties, dict):
+            raise ValueError(f"Tool スキーマの properties が不正です: {spec.name}")
+        required = schema.get("required", [])
+        if not isinstance(required, list) or any(
+            not isinstance(name, str) or name not in properties for name in required
+        ):
+            raise ValueError(f"Tool スキーマの required が不正です: {spec.name}")
         self._tools[spec.name] = spec
 
     def names(self) -> list[str]:
@@ -232,39 +306,66 @@ class ToolRegistry:
         spec = self._tools.get(name)
         started = time.perf_counter()
         if spec is None:
-            return ToolResult(name, False, error=f"未登録のツールです: {name}")
+            result = ToolResult(
+                str(name),
+                False,
+                error=f"未登録のツールです: {name}",
+                error_code="unknown_tool",
+            )
+            result.duration_ms = int((time.perf_counter() - started) * 1000)
+            _log_tool(context, str(name), "unknown", arguments, result, registered=False)
+            return result
         try:
             _validate_arguments(spec.input_schema, arguments)
             if spec.permission == "write" and not context.allow_write:
-                raise ToolError("書き込みは許可されていません")
+                raise ToolError("書き込みは許可されていません", code="permission_denied")
             if spec.permission == "execute" and not context.allow_test:
-                raise ToolError("コマンド実行は許可されていません")
+                raise ToolError("コマンド実行は許可されていません", code="permission_denied")
             output = spec.handler(context, arguments)
             result = ToolResult(name, True, output=output)
         except ToolError as exc:
-            result = ToolResult(name, False, error=str(exc))
+            result = ToolResult(name, False, error=str(exc), error_code=exc.code)
         except Exception as exc:
-            result = ToolResult(name, False, error=f"{type(exc).__name__}: {exc}")
+            result = ToolResult(
+                name,
+                False,
+                error=f"{type(exc).__name__}: {exc}",
+                error_code="internal_error",
+            )
         result.duration_ms = int((time.perf_counter() - started) * 1000)
-        _log_tool(context, spec, arguments, result)
+        _log_tool(context, name, spec.permission, arguments, result, registered=True)
         return result
 
 
-def _log_tool(context: ToolContext, spec: ToolSpec, arguments: dict, result: ToolResult) -> None:
+def _log_tool(
+    context: ToolContext,
+    name: str,
+    permission: str,
+    arguments: object,
+    result: ToolResult,
+    *,
+    registered: bool,
+) -> None:
     if context.log_file is None:
         return
-    digest = hashlib.sha256(
-        json.dumps(arguments, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    ).hexdigest()[:16]
+    try:
+        payload = json.dumps(
+            arguments, ensure_ascii=False, sort_keys=True, default=str
+        )
+    except (TypeError, ValueError):
+        payload = repr(arguments)
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
     entry = {
         "timestamp": _utcnow(),
         "trace_id": context.trace_id,
-        "tool": spec.name,
-        "permission": spec.permission,
+        "tool": name,
+        "registered": registered,
+        "permission": permission,
         "args_hash": digest,
         "args": _safe_args(arguments),
         "ok": result.ok,
         "error": result.error,
+        "error_code": result.error_code,
         "duration_ms": result.duration_ms,
     }
     try:
@@ -275,7 +376,9 @@ def _log_tool(context: ToolContext, spec: ToolSpec, arguments: dict, result: Too
         return
 
 
-def _safe_args(arguments: dict) -> dict:
+def _safe_args(arguments: object) -> dict:
+    if not isinstance(arguments, dict):
+        return {"invalid_arguments_type": type(arguments).__name__}
     safe = {}
     for key, value in arguments.items():
         if key in ("content", "old", "new"):
@@ -376,7 +479,7 @@ def _tool_run_tests(context: ToolContext, arguments: dict) -> dict:
             command = [python, *command[1:]]
     timeout = arguments.get("timeout", 120)
     if not isinstance(timeout, int) or not 1 <= timeout <= 300:
-        raise ToolError("timeout は 1〜300 秒です")
+        raise ToolError("timeout は 1〜300 秒です", code="invalid_argument_range")
     return _run_checked(command, cwd=context.workspace, timeout=timeout)
 
 
@@ -510,7 +613,7 @@ def build_tool_registry() -> ToolRegistry:
                 "type": "object",
                 "properties": {
                     "command": {**STRING, "maxLength": 300},
-                    "timeout": {"type": "integer"},
+                    "timeout": {"type": "integer", "minimum": 1, "maximum": 300},
                 },
             },
             "execute",

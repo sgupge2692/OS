@@ -250,6 +250,12 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     benchmark.add_argument("--max-steps", type=int, default=8, help="最大ステップ数")
     benchmark.add_argument("--max-fixes", type=int, default=3, help="テスト失敗の最大修正回数")
     benchmark.add_argument("--timeout", type=float, default=180.0, help="LLM 応答のタイムアウト秒")
+    benchmark.add_argument(
+        "--tool-prompt-profile",
+        choices=("standard", "explicit_schema"),
+        default="standard",
+        help="Tool プロンプト方式（standard または explicit_schema）",
+    )
     benchmark.add_argument("--list", action="store_true", help="評価課題の一覧を表示する")
     benchmark.add_argument("--json", action="store_true", help="JSON で出力する")
 
@@ -860,6 +866,7 @@ def _run_benchmark(args: argparse.Namespace, settings: Settings) -> int:
             max_steps=args.max_steps,
             max_fixes=args.max_fixes,
             timeout_sec=args.timeout,
+            tool_prompt_profile=getattr(args, "tool_prompt_profile", "standard"),
         )
     except (BenchmarkError, LLMError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)

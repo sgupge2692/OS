@@ -32,10 +32,28 @@ from core.tools import (
 
 MAX_STEPS = 16
 MAX_FIX_ATTEMPTS = 3
+MAX_INVALID_TOOL_RETRIES = 3
 MAX_TOOL_MESSAGE_CHARS = 12_000
 MAX_TEST_OUTPUT_CHARS = 4_000
 AGENT_MAX_TOKENS = 1200
 MUTATING_TOOLS = {"write_file", "edit_file"}
+TOOL_PROMPT_PROFILES = ("standard", "explicit_schema")
+INVALID_TOOL_ERROR_CODES = {
+    "unknown_tool",
+    "invalid_arguments",
+    "missing_argument",
+    "unknown_argument",
+    "invalid_argument_type",
+    "invalid_argument_enum",
+    "argument_too_long",
+    "invalid_argument_range",
+    "invalid_path",
+    "absolute_path_forbidden",
+    "outside_workspace",
+    "protected_path",
+    "secret_file_forbidden",
+    "permission_denied",
+}
 
 
 class CodingAgentRunError(Exception):
@@ -65,6 +83,9 @@ class CodingAgentResult:
     api_contract: dict = field(default_factory=dict)
     test_integrity: dict = field(default_factory=dict)
     approval_requests: list[dict] = field(default_factory=list)
+    invalid_tool_calls: int = 0
+    unknown_tool_calls: int = 0
+    tool_prompt_profile: str = "standard"
 
     def to_dict(self) -> dict:
         return {
@@ -89,6 +110,9 @@ class CodingAgentResult:
             "api_contract": dict(self.api_contract),
             "test_integrity": dict(self.test_integrity),
             "approval_requests": list(self.approval_requests),
+            "invalid_tool_calls": self.invalid_tool_calls,
+            "unknown_tool_calls": self.unknown_tool_calls,
+            "tool_prompt_profile": self.tool_prompt_profile,
         }
 
 
@@ -125,6 +149,7 @@ SYSTEM_PROMPT = """あなたは RyotaOS のローカル Coding Agent です。
 - run_tests は引数なし、または "pytest -q" / "python -m pytest -q" / "npm test" など許可形式のみ使う。
 - edit_file の old は一意になるよう前後行を含める。見つからない・複数ある場合は read_file で確認する。
 - Tool がエラーを返したらメッセージの案内に従って引数を修正し、同じ失敗を繰り返さない。
+- 利用可能な Tool 名以外は呼び出さない。arguments は Tool の JSON Schema に一致させる。
 - テスト失敗の修正は最大 {max_fixes} 回。同じ Tool と同じ引数の繰り返しは禁止。
 - テストが成功したら追加調査や再実行をせず、すぐ final を返す。
 - 既存の公開関数名・引数・戻り値・既存テストを無断で変更しない。リファクタでは公開APIを維持する。
@@ -256,6 +281,37 @@ def _model_supports_native_tools(provider: LLMProvider, model: str) -> bool:
     return True
 
 
+def build_tool_schema_prompt(registry: ToolRegistry) -> str:
+    lines = [
+        "利用可能な Tool 一覧（この名前以外は呼び出さない。arguments は JSON Schema に一致させる）:"
+    ]
+    for definition in registry.definitions():
+        function = definition["function"]
+        schema = json.dumps(
+            function["parameters"], ensure_ascii=False, separators=(",", ":")
+        )
+        lines.append(f"- {function['name']}: {schema}")
+    lines.append('呼び出し例: {"tool": "read_file", "arguments": {"path": "app.py"}}')
+    return "\n".join(lines)
+
+
+def _safe_regeneration_prompt(
+    registry: ToolRegistry,
+    *,
+    attempted_name: str,
+    error_code: str | None,
+    error_message: str,
+) -> str:
+    names = ", ".join(registry.names())
+    return (
+        f"Tool 呼び出しが無効です。attempted_tool={attempted_name!r}, "
+        f"error_code={error_code or 'tool_error'}: {error_message}\n"
+        f"実行可能な Tool は次の通りです: {names}\n"
+        "上記の名前から必ず選び、arguments は対応する JSON Schema に一致させてください。\n"
+        f"{build_tool_schema_prompt(registry)}"
+    )
+
+
 class LocalCodingAgent:
     def __init__(
         self,
@@ -271,11 +327,16 @@ class LocalCodingAgent:
         python_executable: str | Path | None = None,
         failure_learning_file: Path | None = None,
         enforce_api_contract: bool | None = None,
+        tool_prompt_profile: str = "standard",
     ) -> None:
         if max_steps < 1:
             raise CodingAgentRunError("max_steps は 1 以上です")
         if max_fixes < 0:
             raise CodingAgentRunError("max_fixes は 0 以上です")
+        if tool_prompt_profile not in TOOL_PROMPT_PROFILES:
+            raise CodingAgentRunError(
+                "tool_prompt_profile は standard または explicit_schema です"
+            )
         self.provider = provider
         self.model = model
         self.workspace = workspace.resolve()
@@ -290,6 +351,7 @@ class LocalCodingAgent:
         )
         self.failure_learning_file = failure_learning_file
         self.enforce_api_contract = enforce_api_contract
+        self.tool_prompt_profile = tool_prompt_profile
         self.trace_id = hashlib.sha256(
             f"{self.workspace}:{time.time()}".encode()
         ).hexdigest()[:12]
@@ -303,6 +365,7 @@ class LocalCodingAgent:
             summary="",
             workspace=str(self.workspace),
             model=self.model,
+            tool_prompt_profile=self.tool_prompt_profile,
         )
         context = ToolContext(
             workspace=self.workspace,
@@ -312,13 +375,15 @@ class LocalCodingAgent:
             trace_id=self.trace_id,
             python_executable=self.python_executable,
         )
+        system_content = SYSTEM_PROMPT.format(
+            workspace=self.workspace, max_fixes=self.max_fixes
+        )
+        if self.tool_prompt_profile == "explicit_schema":
+            system_content = system_content + "\n" + build_tool_schema_prompt(
+                self.registry
+            )
         messages: list[dict] = [
-            {
-                "role": "system",
-                "content": SYSTEM_PROMPT.format(
-                    workspace=self.workspace, max_fixes=self.max_fixes
-                ),
-            },
+            {"role": "system", "content": system_content},
             {"role": "user", "content": task.strip()},
         ]
         if self.failure_learning_file is not None:
@@ -347,6 +412,8 @@ class LocalCodingAgent:
         dirty_since_test = True
         fixes = 0
         summary = ""
+        allowed_tool_names = set(self.registry.names())
+        invalid_limit_reached = False
 
         for step in range(1, self.max_steps + 1):
             result.steps = step
@@ -441,6 +508,51 @@ class LocalCodingAgent:
                 arguments = call.get("arguments")
                 if not isinstance(arguments, dict):
                     arguments = {}
+                if name not in allowed_tool_names:
+                    result.invalid_tool_calls += 1
+                    result.unknown_tool_calls += 1
+                    result.tool_calls.append(
+                        {
+                            "tool": name,
+                            "ok": False,
+                            "output": None,
+                            "error": f"未登録のツールです: {name}",
+                            "error_code": "unknown_tool",
+                            "duration_ms": 0,
+                            "arguments": self._safe_arguments(arguments),
+                        }
+                    )
+                    tool_result = self.registry.execute(name, arguments, context)
+                    entry = tool_result.to_dict()
+                    entry["arguments"] = self._safe_arguments(arguments)
+                    result.tool_calls[-1] = entry
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "name": name,
+                            "content": json.dumps(entry, ensure_ascii=False),
+                        }
+                    )
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": _safe_regeneration_prompt(
+                                self.registry,
+                                attempted_name=name,
+                                error_code=tool_result.error_code,
+                                error_message=str(tool_result.error or ""),
+                            ),
+                        }
+                    )
+                    if result.invalid_tool_calls >= MAX_INVALID_TOOL_RETRIES:
+                        result.status = "incomplete"
+                        result.errors.append(
+                            "未登録または不正な Tool 呼び出しの再試行上限に達しました"
+                        )
+                        invalid_limit_reached = True
+                        break
+                    continue
+
                 key = _canonical(name, arguments)
                 dedupe_key = key if name in MUTATING_TOOLS else f"{key}:{state_version}"
                 if dedupe_key in seen:
@@ -454,6 +566,7 @@ class LocalCodingAgent:
                                     "tool": name,
                                     "ok": False,
                                     "error": "同一ツール・同一引数の重複実行は禁止です",
+                                    "error_code": "duplicate_call",
                                 },
                                 ensure_ascii=False,
                             ),
@@ -474,6 +587,7 @@ class LocalCodingAgent:
                             "ok": False,
                             "output": None,
                             "error": error,
+                            "error_code": "approval_required",
                             "duration_ms": 0,
                             "arguments": self._safe_arguments(arguments),
                         }
@@ -520,6 +634,29 @@ class LocalCodingAgent:
                         ),
                     }
                 )
+                if (
+                    not tool_result.ok
+                    and tool_result.error_code in INVALID_TOOL_ERROR_CODES
+                ):
+                    result.invalid_tool_calls += 1
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": _safe_regeneration_prompt(
+                                self.registry,
+                                attempted_name=name,
+                                error_code=tool_result.error_code,
+                                error_message=str(tool_result.error or ""),
+                            ),
+                        }
+                    )
+                    if result.invalid_tool_calls >= MAX_INVALID_TOOL_RETRIES:
+                        result.status = "incomplete"
+                        result.errors.append(
+                            "未登録または不正な Tool 呼び出しの再試行上限に達しました"
+                        )
+                        invalid_limit_reached = True
+                        break
 
                 if tool_result.ok and name in MUTATING_TOOLS:
                     state_version += 1
@@ -563,6 +700,8 @@ class LocalCodingAgent:
                             }
                         )
 
+            if invalid_limit_reached:
+                break
             result.fixes = fixes
             messages = _trim_messages(messages)
 
@@ -727,11 +866,15 @@ class LocalCodingAgent:
             "api_contract": result.api_contract,
             "test_integrity": result.test_integrity,
             "approval_requests": result.approval_requests,
+            "invalid_tool_calls": result.invalid_tool_calls,
+            "unknown_tool_calls": result.unknown_tool_calls,
+            "tool_prompt_profile": result.tool_prompt_profile,
             "tool_calls": [
                 {
                     "tool": call.get("tool"),
                     "ok": call.get("ok"),
                     "error": call.get("error"),
+                    "error_code": call.get("error_code"),
                     "duration_ms": call.get("duration_ms"),
                     "auto": call.get("auto"),
                     "arguments": call.get("arguments"),

@@ -74,6 +74,8 @@
 - 実装前後の公開関数・クラス・メソッドを AST で比較し、既存テストはハッシュで保護する。
   既存テストの無断変更や、リファクタ時の公開 API 破壊は承認要求を記録して未完了にする。
   詳細は `docs/api_contract.md`。
+- 未登録 Tool・不正引数は `error_code` 付きで拒否し、許可 Tool と JSON Schema を
+  示して最大 3 回まで安全に再生成する。詳細は `docs/tool_calling_safety.md`。
 - Agent 実行は `data/logs/coding_agent.jsonl` に記録する。
 - LLM は loopback の Ollama のみ。有料 API へフォールバックしない。
 
