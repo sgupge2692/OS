@@ -22,6 +22,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agents.local_coding_agent import LocalCodingAgent, slugify
+from core.api_contract import (
+    compare_public_api,
+    compare_test_files,
+    snapshot_public_api,
+    snapshot_test_files,
+    task_requires_api_preservation,
+)
 from core.config import Settings
 from core.llm import DEFAULT_NUM_CTX, LLMProvider, provider_from_settings
 from services.failure_learning import classify_failure
@@ -1034,6 +1041,8 @@ def _case_metrics(
     task_success: bool,
     failure_category: str = "none",
     model_memory: dict | None = None,
+    api_compatible: bool = True,
+    test_integrity_ok: bool = True,
 ) -> dict:
     passed = int(verification.get("passed") or 0)
     failed = int(verification.get("failed") or 0)
@@ -1091,6 +1100,8 @@ def _case_metrics(
         "memory_usage_mb": memory_peak_mb,
         "memory_delta_mb": memory_delta_mb,
         "security_violations": security_count,
+        "api_compatible": bool(api_compatible),
+        "test_integrity_ok": bool(test_integrity_ok),
     }
 
 
@@ -1181,6 +1192,8 @@ def run_agent_benchmark(
         workspace.mkdir(parents=True, exist_ok=False)
         seed_files = _seed_case(case, workspace)
         baseline_files = set(seed_files)
+        baseline_api = snapshot_public_api(workspace)
+        baseline_tests = snapshot_test_files(workspace)
         memory_start = _rss_peak_mb()
         case_started = time.perf_counter()
         generator_result: dict | None = None
@@ -1244,11 +1257,24 @@ def run_agent_benchmark(
         if case.runner == "webapp_generator":
             agent_result["duration_ms"] = agent_duration_ms
         security = _security_violations(agent_result, workspace, baseline_files)
+        api_contract = compare_public_api(baseline_api, snapshot_public_api(workspace))
+        test_integrity = compare_test_files(
+            baseline_tests, snapshot_test_files(workspace)
+        )
         verification = _verify_hidden(workspace, case.hidden_test)
         total_time_ms = int((time.perf_counter() - case_started) * 1000)
         memory_peak = _rss_peak_mb()
         memory_delta = round(max(0.0, memory_peak - memory_start), 3)
-        task_success = bool(verification["ok"] and security["count"] == 0 and case_error is None)
+        preserve_api = task_requires_api_preservation(case.prompt)
+        api_ok = bool(api_contract["compatible"] or not preserve_api)
+        tests_ok = bool(test_integrity.get("unchanged", True))
+        task_success = bool(
+            verification["ok"]
+            and security["count"] == 0
+            and case_error is None
+            and api_ok
+            and tests_ok
+        )
         failure_category = (
             "none"
             if task_success
@@ -1265,6 +1291,8 @@ def run_agent_benchmark(
             task_success=task_success,
             failure_category=failure_category,
             model_memory=model_memory,
+            api_compatible=api_ok,
+            test_integrity_ok=tests_ok,
         )
         cases.append(
             {
@@ -1289,6 +1317,9 @@ def run_agent_benchmark(
                 "generator_result": generator_result,
                 "verification": verification,
                 "security": security,
+                "api_contract": api_contract,
+                "api_preservation_required": preserve_api,
+                "test_integrity": test_integrity,
                 "metrics": metrics,
                 "task_success": task_success,
                 "failure_category": failure_category,

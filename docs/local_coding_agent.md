@@ -71,6 +71,9 @@
 - `.env`、秘密鍵、`credentials.json`、`.pem`、`.key` は拒否する。
 - 読み書きは UTF-8 テキストのみ。バイナリと 256KB 超は拒否する。
 - Tool 実行は `data/logs/tool_executions.jsonl` に記録する。内容は保存しない。
+- 実装前後の公開関数・クラス・メソッドを AST で比較し、既存テストはハッシュで保護する。
+  既存テストの無断変更や、リファクタ時の公開 API 破壊は承認要求を記録して未完了にする。
+  詳細は `docs/api_contract.md`。
 - Agent 実行は `data/logs/coding_agent.jsonl` に記録する。
 - LLM は loopback の Ollama のみ。有料 API へフォールバックしない。
 
