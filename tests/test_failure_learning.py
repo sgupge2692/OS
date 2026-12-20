@@ -314,3 +314,32 @@ def test_cli_failures_summary_and_task_preview(tmp_path, capsys):
     output = capsys.readouterr().out
     assert "失敗学習" in output
     assert "llm_error: 1" in output
+
+
+def test_context_insufficient_ignores_truncated_false_in_successful_tool_output():
+    result = _result(
+        status="completed",
+        tests=[{"outcome": "passed", "ok": True}],
+        tool_calls=[
+            {
+                "tool": "inspect_project",
+                "ok": True,
+                "output": {"truncated": False, "files": []},
+            }
+        ],
+    )
+    assert classify_failure(result) != "context_insufficient"
+
+
+def test_context_insufficient_uses_failed_tool_output():
+    result = _result(
+        status="error",
+        tool_calls=[
+            {
+                "tool": "run_tests",
+                "ok": False,
+                "output": {"output": "maximum context length exceeded"},
+            }
+        ],
+    )
+    assert classify_failure(result) == "context_insufficient"

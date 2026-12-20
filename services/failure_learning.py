@@ -173,6 +173,8 @@ def _tool_output_text(tool_calls: Any) -> str:
     for call in tool_calls or []:
         if not isinstance(call, dict):
             continue
+        if call.get("ok", True):
+            continue
         output = call.get("output")
         if output:
             parts.append(str(output))
