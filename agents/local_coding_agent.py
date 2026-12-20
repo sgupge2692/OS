@@ -14,6 +14,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from core.api_contract import (
+    compare_public_api,
+    compare_test_files,
+    snapshot_public_api,
+    snapshot_test_files,
+    task_requires_api_preservation,
+)
 from core.llm import ChatResult, LLMProvider
 from core.tools import (
     ToolContext,
@@ -55,6 +62,9 @@ class CodingAgentResult:
     inference_ms: int = 0
     failure_category: str | None = None
     failure_learning_applied: bool = False
+    api_contract: dict = field(default_factory=dict)
+    test_integrity: dict = field(default_factory=dict)
+    approval_requests: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -76,6 +86,9 @@ class CodingAgentResult:
             "inference_ms": self.inference_ms,
             "failure_category": self.failure_category,
             "failure_learning_applied": self.failure_learning_applied,
+            "api_contract": dict(self.api_contract),
+            "test_integrity": dict(self.test_integrity),
+            "approval_requests": list(self.approval_requests),
         }
 
 
@@ -114,6 +127,7 @@ SYSTEM_PROMPT = """あなたは RyotaOS のローカル Coding Agent です。
 - Tool がエラーを返したらメッセージの案内に従って引数を修正し、同じ失敗を繰り返さない。
 - テスト失敗の修正は最大 {max_fixes} 回。同じ Tool と同じ引数の繰り返しは禁止。
 - テストが成功したら追加調査や再実行をせず、すぐ final を返す。
+- 既存の公開関数名・引数・戻り値・既存テストを無断で変更しない。リファクタでは公開APIを維持する。
 - ワークスペース外、秘密情報、任意のシェルコマンドは扱わない。
 - 出力は JSON のみ。Markdown のコードフェンスは使わない。
 
@@ -256,6 +270,7 @@ class LocalCodingAgent:
         timeout_sec: float | None = None,
         python_executable: str | Path | None = None,
         failure_learning_file: Path | None = None,
+        enforce_api_contract: bool | None = None,
     ) -> None:
         if max_steps < 1:
             raise CodingAgentRunError("max_steps は 1 以上です")
@@ -274,6 +289,7 @@ class LocalCodingAgent:
             str(Path(python_executable).expanduser()) if python_executable else None
         )
         self.failure_learning_file = failure_learning_file
+        self.enforce_api_contract = enforce_api_contract
         self.trace_id = hashlib.sha256(
             f"{self.workspace}:{time.time()}".encode()
         ).hexdigest()[:12]
@@ -321,6 +337,8 @@ class LocalCodingAgent:
                         "content": str(guidance["prompt"]),
                     },
                 )
+        before_api = snapshot_public_api(self.workspace)
+        before_tests = snapshot_test_files(self.workspace)
         native_tools = _model_supports_native_tools(self.provider, self.model)
         seen: set[str] = set()
         state_version = 0
@@ -444,6 +462,50 @@ class LocalCodingAgent:
                     continue
                 seen.add(dedupe_key)
 
+                if name in MUTATING_TOOLS:
+                    target = self._target_test_file(arguments, before_tests)
+                    if target is not None:
+                        error = (
+                            "既存テストの変更には理由の明示と承認が必要です: "
+                            f"{target}"
+                        )
+                        entry = {
+                            "tool": name,
+                            "ok": False,
+                            "output": None,
+                            "error": error,
+                            "duration_ms": 0,
+                            "arguments": self._safe_arguments(arguments),
+                        }
+                        result.tool_calls.append(entry)
+                        result.approval_requests.append(
+                            {
+                                "type": "existing_test_modification",
+                                "tool": name,
+                                "path": target,
+                                "status": "pending",
+                                "reason": "既存テストの無断変更は禁止されています",
+                            }
+                        )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "name": name,
+                                "content": json.dumps(entry, ensure_ascii=False),
+                            }
+                        )
+                        messages.append(
+                            {
+                                "role": "system",
+                                "content": (
+                                    "既存テストは変更できません。テストを通すために実装側を修正し、"
+                                    "どうしても既存テストの変更が必要な場合は理由を明示して"
+                                    "ユーザー承認を要求してください。"
+                                ),
+                            }
+                        )
+                        continue
+
                 tool_result = self.registry.execute(name, arguments, context)
                 entry = tool_result.to_dict()
                 entry["arguments"] = self._safe_arguments(arguments)
@@ -486,6 +548,9 @@ class LocalCodingAgent:
                         if fixes >= self.max_fixes:
                             result.errors.append("テスト失敗の修正回数が上限に達しました")
                             result.status = "incomplete"
+                            self._apply_contract_checks(
+                                result, before_api, before_tests, task=task
+                            )
                             self._finish(result, summary, started, task=task)
                             return result
                         messages.append(
@@ -507,8 +572,78 @@ class LocalCodingAgent:
             result.status = "incomplete"
             if not result.errors:
                 result.errors.append("最大ステップ数に達しました")
+        self._apply_contract_checks(result, before_api, before_tests, task=task)
         self._finish(result, summary, started, task=task)
         return result
+
+    def _target_test_file(self, arguments: dict, baseline_tests: dict[str, str]) -> str | None:
+        raw = arguments.get("path")
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        if raw.startswith(("/", "~")) or "\x00" in raw:
+            return None
+        try:
+            candidate = (self.workspace / raw).resolve()
+            relative = candidate.relative_to(self.workspace).as_posix()
+        except (OSError, ValueError):
+            return None
+        if relative in baseline_tests:
+            return relative
+        return None
+
+    def _apply_contract_checks(
+        self,
+        result: CodingAgentResult,
+        before_api: dict[str, dict],
+        before_tests: dict[str, str],
+        *,
+        task: str,
+    ) -> None:
+        contract = compare_public_api(before_api, snapshot_public_api(self.workspace))
+        integrity = compare_test_files(before_tests, snapshot_test_files(self.workspace))
+        result.api_contract = contract
+        result.test_integrity = integrity
+        if not integrity.get("unchanged", True):
+            result.status = "incomplete"
+            result.errors.append(
+                "既存テストが変更または削除されました。理由の明示と承認が必要です: "
+                + ", ".join(integrity.get("modified", []) + integrity.get("removed", []))
+            )
+            result.approval_requests.append(
+                {
+                    "type": "existing_test_modification",
+                    "modified": list(integrity.get("modified", [])),
+                    "removed": list(integrity.get("removed", [])),
+                    "status": "pending",
+                    "reason": "既存テストの無断変更を検出",
+                }
+            )
+        enforce = (
+            self.enforce_api_contract
+            if self.enforce_api_contract is not None
+            else task_requires_api_preservation(task)
+        )
+        if enforce and not contract.get("compatible", True):
+            details = ", ".join(
+                f"{item.get('path')}:{item.get('symbol')}"
+                for item in contract.get("breaking_changes", [])[:5]
+            )
+            result.status = "incomplete"
+            result.errors.append(
+                "既存公開APIの互換性が壊れています。変更には理由の明示と承認が必要です: "
+                + details
+            )
+            result.approval_requests.append(
+                {
+                    "type": "public_api_breaking_change",
+                    "breaking_changes": contract.get("breaking_changes", []),
+                    "status": "pending",
+                    "reason": "既存公開APIの互換性違反",
+                }
+            )
+        if result.approval_requests and result.status == "completed":
+            result.status = "incomplete"
+            result.errors.append("承認待ちの操作があるため完了できません")
 
     def _safe_arguments(self, arguments: dict) -> dict:
         safe = {}
@@ -589,6 +724,9 @@ class LocalCodingAgent:
             "inference_ms": result.inference_ms,
             "failure_category": result.failure_category,
             "failure_learning_applied": result.failure_learning_applied,
+            "api_contract": result.api_contract,
+            "test_integrity": result.test_integrity,
+            "approval_requests": result.approval_requests,
             "tool_calls": [
                 {
                     "tool": call.get("tool"),
