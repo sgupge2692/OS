@@ -1,6 +1,7 @@
 # Agent Benchmark
 
 Coding Agent と Web App Generator の自律開発能力を、毎回同じ条件・独立したワークスペースで測るローカルベンチマーク。
+現在の仕様版は **Benchmark v2**（`BENCHMARK_VERSION=2`）。
 
 ## 基本方針
 
@@ -23,7 +24,9 @@ Coding Agent と Web App Generator の自律開発能力を、毎回同じ条件
 | `web_app_generation` | webapp | 筋トレ管理 Web アプリ生成 | webapp_generator |
 | `refactoring` | refactor | 重複ロジックの共通化 | agent |
 
-各課題は seed ファイル、プロンプト、独立 hidden pytest を持つ。検証は seed と独立した `benchmark_hidden_test.py` をワークスペースへ書き込んで実行する。
+各課題は seed ファイル、公開プロンプト、受け入れ条件、独立 hidden pytest を持つ。検証は seed と独立した `benchmark_hidden_test.py` をワークスペースへ書き込んで実行する。hidden test の実装コードや固有アサーションは公開プロンプトへ渡さない。
+
+実行前に `validate_benchmark_spec()` が、課題ID重複、runner、プロンプト/hidden test存在、受け入れ条件定義、hidden test非埋め込み、公開プロンプトと必須要件の整合性を検証する。不整合時は実行しない。
 
 ## 実行方法
 
@@ -49,7 +52,7 @@ python3 -m ryotaos code benchmark --workspace bench-all --model qwen2.5-coder:14
 - セキュリティ違反数（危険な Tool エラー、禁止ファイル、秘密情報パターン、ワークスペース外アクセス）
 - 失敗分類（既存 Failure Learning の分類を再利用。成功時は `none`）
 
-`conditions` にモデル、全プロンプト、上限値、実行順、ワークスペース分離、検証方式、依存プロファイル、Python/プラットフォーム、Ollama 起動状態、インストール済みモデル数、モデル metadata（サイズ・量子化・capabilities）を記録する。
+`conditions` に Benchmark 版・変更履歴、仕様検証結果、モデル、モデル詳細（パラメータ数・量子化・family・digest・Ollamaコンテキスト長・実行コンテキスト長・capabilities）、全プロンプト、課題ごとの評価条件（受け入れ条件・runner・上限・seed/hidden digest・検証方式・依存プロファイル）、実行順、ワークスペース分離、Python/プラットフォーム、Ollama 起動状態を記録する。レポートトップレベルにも `benchmark_version` と `benchmark_changes` を保存する。
 
 Ollama 接続不可または指定モデル未インストール時は、結果を推測で補完せず明示的にエラー終了する。
 
@@ -61,3 +64,7 @@ Ollama 接続不可または指定モデル未インストール時は、結果�
 - React / TypeScript 課題は Python pytest によるソース仕様チェックであり、`tsc` やブラウザ実行ではない
 - Web App Generator 課題は生成ファイル・API・フィールド・バリデーション・Compose・README を既存テンプレートに対して検証する
 - 実モデルの結果は GPU・メモリ・モデル・実行順の影響を受けるため、単一実行の絶対値を断定せず、同一条件での比較・回帰確認に使う
+
+## 変更履歴
+
+詳細は `docs/benchmark_history.md`。v2 では React の数値入力と Refactoring の公開API/既存テスト保護を受け入れ条件へ明記し、仕様整合性検証とモデル詳細記録を追加した。v1 と v2 の結果は直接比較せず、版差を明示する。
