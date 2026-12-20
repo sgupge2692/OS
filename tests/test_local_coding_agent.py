@@ -343,3 +343,109 @@ def test_agent_defaults_to_native_tools_when_capabilities_unknown(tmp_path):
     agent = LocalCodingAgent(provider, model="unknown", workspace=tmp_path)
     result = agent.run("app.py を作る")
     assert result.status == "completed"
+
+
+def test_agent_unknown_tool_generates_safe_retry_prompt_and_stops_at_limit(tmp_path):
+    provider = ScriptedProvider(
+        [
+            {"content": '{"tool": "python", "arguments": {"code": "print(1)"}}'},
+            {"content": '{"tool": "npx", "arguments": {"command": "vitest"}}'},
+            {"content": '{"tool": "pytest", "arguments": {}}'},
+        ]
+    )
+    tool_log = tmp_path / "tools.jsonl"
+    agent = LocalCodingAgent(
+        provider,
+        model="gemma2:2b",
+        workspace=tmp_path,
+        log_file=tool_log,
+        max_steps=5,
+    )
+    result = agent.run("app.py を修正して")
+
+    assert result.status == "incomplete"
+    assert result.invalid_tool_calls == 3
+    assert result.unknown_tool_calls == 3
+    assert [call["error_code"] for call in result.tool_calls] == ["unknown_tool"] * 3
+    assert "再試行上限" in result.errors[-1]
+    retry_prompts = [
+        message["content"]
+        for call in provider.calls
+        for message in call
+        if message.get("role") == "system" and "Tool 呼び出しが無効" in message["content"]
+    ]
+    assert retry_prompts
+    assert "read_file" in retry_prompts[0]
+    assert "write_file" in retry_prompts[0]
+    assert "JSON Schema" in retry_prompts[0]
+    logged = [
+        json.loads(line)
+        for line in tool_log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    unknown_logs = [entry for entry in logged if entry.get("tool") == "python"]
+    assert unknown_logs
+    assert unknown_logs[0]["error_code"] == "unknown_tool"
+    assert unknown_logs[0]["registered"] is False
+
+
+def test_agent_invalid_arguments_use_error_code_and_retry(tmp_path):
+    (tmp_path / "test_ok.py").write_text(
+        "def test_ok():\n    assert True\n", encoding="utf-8"
+    )
+    provider = ScriptedProvider(
+        [
+            {"content": '{"tool": "read_file", "arguments": {"path": "app.py", "extra": 1}}'},
+            {"content": '{"final": {"summary": "done"}}'},
+        ]
+    )
+    agent = LocalCodingAgent(
+        provider, model="test-model", workspace=tmp_path, max_steps=4
+    )
+    result = agent.run("テストを通して")
+
+    assert result.status == "completed"
+    assert result.invalid_tool_calls == 1
+    assert result.tool_calls[0]["error_code"] == "unknown_argument"
+    retry_prompts = [
+        message["content"]
+        for call in provider.calls
+        for message in call
+        if message.get("role") == "system" and "Tool 呼び出しが無効" in message["content"]
+    ]
+    assert retry_prompts
+    assert "unknown_argument" in retry_prompts[0]
+
+
+def test_agent_explicit_schema_profile_lists_allowed_tools(tmp_path):
+    standard_provider = ScriptedProvider(
+        [{"content": '{"final": {"summary": "done"}}'}]
+    )
+    standard = LocalCodingAgent(
+        standard_provider,
+        model="test-model",
+        workspace=tmp_path,
+        tool_prompt_profile="standard",
+    )
+    standard.run("テストを通して")
+    standard_system = standard_provider.calls[0][0]["content"]
+    assert "利用可能な Tool 一覧" not in standard_system
+    assert '"properties"' not in standard_system
+
+    explicit_provider = ScriptedProvider(
+        [{"content": '{"final": {"summary": "done"}}'}]
+    )
+    explicit = LocalCodingAgent(
+        explicit_provider,
+        model="gemma2:2b",
+        workspace=tmp_path,
+        tool_prompt_profile="explicit_schema",
+    )
+    result = explicit.run("テストを通して")
+    explicit_system = explicit_provider.calls[0][0]["content"]
+    assert result.tool_prompt_profile == "explicit_schema"
+    assert "利用可能な Tool 一覧" in explicit_system
+    assert "read_file" in explicit_system
+    assert "write_file" in explicit_system
+    assert '"properties"' in explicit_system
+    assert "この名前以外は呼び出さない" in explicit_system
