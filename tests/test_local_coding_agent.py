@@ -40,6 +40,20 @@ def _final(summary="done"):
     return {"content": json.dumps({"final": {"summary": summary}})}
 
 
+class CapabilityProvider(ScriptedProvider):
+    def __init__(self, responses, models):
+        super().__init__(responses)
+        self.models = models
+        self.kwargs = []
+
+    def list_models(self):
+        return self.models
+
+    def chat(self, model, messages, **kwargs):
+        self.kwargs.append(kwargs)
+        return super().chat(model, messages, **kwargs)
+
+
 def _agent(tmp_path, responses, **kwargs):
     return LocalCodingAgent(
         ScriptedProvider(responses),
@@ -260,3 +274,72 @@ def test_agent_prompt_and_tool_errors_guide_relative_paths_and_allowed_commands(
         "絶対パスは指定できません。相対パス（例: app.py、.）で指定してください"
     )
     assert "pytest -q" in result.tool_calls[1]["error"]
+
+
+def test_agent_uses_json_tool_mode_for_models_without_tool_capability(tmp_path):
+    from core.llm import ModelInfo
+
+    provider = CapabilityProvider(
+        [
+            _tool("write_file", path="app.py", content="value = 1\n"),
+            _final("done"),
+        ],
+        [
+            ModelInfo(
+                name="gemma2:2b",
+                size_bytes=1,
+                parameter_size="2B",
+                quantization="Q4",
+                family="gemma2",
+                context_length=8192,
+                capabilities=("completion",),
+            )
+        ],
+    )
+    agent = LocalCodingAgent(provider, model="gemma2:2b", workspace=tmp_path)
+    result = agent.run("app.py を作る")
+
+    assert result.status == "completed"
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "value = 1\n"
+    assert provider.kwargs[0].get("tools") is None
+    assert provider.kwargs[0].get("json_mode") is True
+
+
+def test_agent_keeps_native_tools_for_tool_capable_models(tmp_path):
+    from core.llm import ModelInfo
+
+    provider = CapabilityProvider(
+        [
+            _tool("write_file", path="app.py", content="value = 1\n"),
+            _final("done"),
+        ],
+        [
+            ModelInfo(
+                name="qwen2.5-coder:14b",
+                size_bytes=1,
+                parameter_size="14B",
+                quantization="Q4",
+                family="qwen2",
+                context_length=32768,
+                capabilities=("completion", "tools"),
+            )
+        ],
+    )
+    agent = LocalCodingAgent(provider, model="qwen2.5-coder", workspace=tmp_path)
+    result = agent.run("app.py を作る")
+
+    assert result.status == "completed"
+    assert provider.kwargs[0].get("tools")
+    assert not provider.kwargs[0].get("json_mode")
+
+
+def test_agent_defaults_to_native_tools_when_capabilities_unknown(tmp_path):
+    provider = ScriptedProvider(
+        [
+            _tool("write_file", path="app.py", content="value = 1\n"),
+            _final("done"),
+        ]
+    )
+    agent = LocalCodingAgent(provider, model="unknown", workspace=tmp_path)
+    result = agent.run("app.py を作る")
+    assert result.status == "completed"

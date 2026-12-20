@@ -220,6 +220,28 @@ def _trim_messages(messages: list[dict]) -> list[dict]:
     return [messages[0], *messages[-23:]]
 
 
+def _model_supports_native_tools(provider: LLMProvider, model: str) -> bool:
+    list_models = getattr(provider, "list_models", None)
+    if not callable(list_models):
+        return True
+    try:
+        models = list_models()
+    except Exception:
+        return True
+    names = {model}
+    if ":" not in model:
+        names.add(f"{model}:latest")
+    for item in models or []:
+        name = str(getattr(item, "name", "") or "")
+        if name not in names:
+            continue
+        capabilities = tuple(getattr(item, "capabilities", ()) or ())
+        if not capabilities:
+            return True
+        return "tools" in capabilities
+    return True
+
+
 class LocalCodingAgent:
     def __init__(
         self,
@@ -299,6 +321,7 @@ class LocalCodingAgent:
                         "content": str(guidance["prompt"]),
                     },
                 )
+        native_tools = _model_supports_native_tools(self.provider, self.model)
         seen: set[str] = set()
         state_version = 0
         tests_run = False
@@ -309,13 +332,19 @@ class LocalCodingAgent:
 
         for step in range(1, self.max_steps + 1):
             result.steps = step
+            chat_options: dict = {
+                "options": {"temperature": 0.1, "num_predict": AGENT_MAX_TOKENS},
+                "timeout": self.timeout_sec,
+            }
+            if native_tools:
+                chat_options["tools"] = self.registry.definitions()
+            else:
+                chat_options["json_mode"] = True
             try:
                 reply: ChatResult = self.provider.chat(
                     self.model,
                     _trim_messages(messages),
-                    tools=self.registry.definitions(),
-                    options={"temperature": 0.1, "num_predict": AGENT_MAX_TOKENS},
-                    timeout=self.timeout_sec,
+                    **chat_options,
                 )
             except Exception as exc:
                 result.status = "error"

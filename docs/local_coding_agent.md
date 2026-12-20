@@ -24,6 +24,8 @@
 
 1. システムプロンプトとタスクを渡す。
 2. モデルが Tool 呼び出し JSON、または native `tool_calls` を返す。
+   Ollama のモデル capability に `tools` がない場合は native tools を送らず、
+   JSON mode の Tool 呼び出し形式へ自動で切り替える（capability 不明時は従来どおり）。
 3. Tool Registry が引数スキーマ・権限・パスを検証して実行する。
 4. 結果をモデルに返す。
 5. ファイル変更後はテストを実行する。

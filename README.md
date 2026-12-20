@@ -419,6 +419,8 @@ python3 -m ryotaos code benchmark --list
 python3 -m ryotaos code benchmark --workspace bench-all --model qwen2.5-coder:14b
 python3 -m ryotaos code failures --task "pytest の失敗を修正する" --json
 python3 -m ryotaos code team --task "React + FastAPI + SQLiteで筋トレ管理Webアプリを作って"
+python3 -m ryotaos code meeting --task "Todo アプリを作り、pytest テストを追加する" --max-roles 4 --max-time 5
+python3 -m ryotaos code meeting --task "認証機能を追加する" --json
 python3 -m ryotaos code auto --task "FizzBuzz の関数と pytest テストを作り、テストを通して" --workspace auto-fizzbuzz
 python3 -m ryotaos code auto-approve --operation-id <operation_id> --confirm-phrase <confirm_phrase> --reauth
 python3 -m ryotaos code e2e --task "TODO管理Webアプリを作って" --workspace coding-e2e-todo
@@ -439,7 +441,8 @@ python3 -m ryotaos code e2e --task "React + FastAPI + SQLiteで筋トレ管理We
 - 8 課題（バグ修正・pytest 調査・FastAPI・SQLite・React・TypeScript・Web アプリ生成・リファクタリング）を独立ワークスペースで実行し、成功率・時間・トークン・メモリ・セキュリティ違反を測る `code benchmark`
 - Coding Agent の失敗を分類・サニタイズ保存し、次回の同種タスクへ安全な固定ガイダンスだけを適用する Failure Learning（`code agent` / `code auto` で自動適用、`code failures` で確認）。安全ルール・承認は緩和しない
 - タスク種別・難易度・リスクから8役職の動的チームを選択し、選択/除外理由とリスク根拠を記録する `code team` / `code design --llm --team`。安全ルールは緩和せず、高リスク時は承認を追加する
-- 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/agent_benchmark.md` / `docs/failure_learning.md` / `docs/team_selection.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
+- 必要な役職だけを選んで会議を進行し、意見・不一致・CEO の最終決定・実行計画案を返す `code meeting`。役職数・呼び出し数・時間の上限と、高リスク時の停止・承認要求を備え、結果は常に未承認・実行不可
+- 詳細: `docs/local_coding_agent.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/agent_benchmark.md` / `docs/failure_learning.md` / `docs/team_selection.md` / `docs/meeting_orchestrator.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
 
 ### Web App Generator (CLI)
 自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。筋トレ管理は複数ページ（記録 / 履歴 / 分析）、CRUD、フォーム検証、成長グラフ、API 接続、backend/frontend テスト、README、ローカル起動確認まで含む。

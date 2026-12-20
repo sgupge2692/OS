@@ -1,6 +1,6 @@
 # RyotaOS 開発履歴
 
-最終更新: 2026-12-17
+最終更新: 2026-12-20
 
 この文書は、Issue ごとの変更・テスト・PR・マージ・運用影響を記録する。
 個人情報、絶対パス、実際の講義ファイル名は記載しない。
@@ -854,3 +854,11 @@
 - 内容: `/builder` に自然言語要件・タイトル・ワークスペース名のフォームを追加し、専用ワークスペースへ TODO/筋トレ管理アプリを生成する。画面構成、生成ファイル、テスト結果、auto-fix履歴、起動状態、エラー、承認待ちを表示し、最新レポートを `data/builder/*-builder-report.json` に保存して GET で再表示する。
 - 安全: 既存ワークスペースは上書きせず、パス区切りは slugify で除去。POST は `/builder` のみ、Host/Origin は loopback 限定、本文16KB上限、HTMLエスケープを維持。commit/push・外部公開なし。
 - テスト: ruff 成功、`tests/test_gui_builder.py` / `tests/test_gui_server.py` 14 passed。
+
+### #121 Multi-Agent Meeting Orchestrator（必要役職選択・会議進行・CEO統合・上限停止）
+
+- 変更: `agents/meeting.py`（新規）, `agents/agent_company.py`, `ryotaos/coding_cli.py`, `tests/test_meeting.py`（新規）, `docs/meeting_orchestrator.md`（新規）, `docs/multi_agent_company.md`, `docs/current_status.md`, `README.md`
+- 内容: `code meeting` を追加し、動的チーム選択で必要な役職だけを選び、要件定義→技術設計→UI/UX→リスク評価→実装計画→テスト計画→CI/運用→CEO 統合の会議を決定論的に進行する。各役職の検証済み意見・懸念・代替案・根拠、意見の相違、最終決定、実行計画案を返し、省略役職と理由を記録する。出力は `validate_meeting` でスキーマと安全不変条件を検証する。
+- 安全: 会議は読み取り専用で LLM・外部送信・DB/ログ/ファイル変更を行わない。CEO を含むどの役職も安全ルールを無効化できず、`overrides` を拒否する。実行計画と最終決定は常に実行不可・未承認。役職数・呼び出し数・時間上限の超過、認証/秘密情報/削除/安全ルール回避などの高リスク判定では実行せず停止し、ユーザー承認を要求する。
+- テスト: ruff 成功、`tests/test_meeting.py` / `tests/test_agent_company.py` 36 passed、全体 669 passed。
+- PR: 作成予定

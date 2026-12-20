@@ -29,6 +29,13 @@ from agents.local_coding_agent import (
     resolve_workspace,
     slugify,
 )
+from agents.meeting import (
+    DEFAULT_MAX_CALLS,
+    DEFAULT_MAX_DURATION_SEC,
+    MeetingError,
+    build_meeting,
+)
+from agents.meeting import DEFAULT_MAX_ROLES as MEETING_DEFAULT_MAX_ROLES
 from core.coding_evaluation import (
     comparison_payload,
     summarize_model_result,
@@ -134,6 +141,32 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
         help=f"LLM レビュー全体の時間上限秒（既定: {DEFAULT_MAX_TOTAL_SEC}）",
     )
     design.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    meeting = code_sub.add_parser(
+        "meeting", help="必要役職だけを選び、会議結果・不一致・最終決定・実行計画案を表示する"
+    )
+    meeting_task = meeting.add_mutually_exclusive_group(required=True)
+    meeting_task.add_argument("--task", help="タスク内容")
+    meeting_task.add_argument("--task-file", help="タスク内容のファイル")
+    meeting.add_argument(
+        "--max-roles",
+        type=int,
+        default=MEETING_DEFAULT_MAX_ROLES,
+        help=f"参加役職数の上限（既定: {MEETING_DEFAULT_MAX_ROLES}）",
+    )
+    meeting.add_argument(
+        "--max-calls",
+        type=int,
+        default=DEFAULT_MAX_CALLS,
+        help=f"役職呼び出し回数の上限（既定: {DEFAULT_MAX_CALLS}）",
+    )
+    meeting.add_argument(
+        "--max-time",
+        type=float,
+        default=DEFAULT_MAX_DURATION_SEC,
+        help=f"会議全体の時間上限秒（既定: {DEFAULT_MAX_DURATION_SEC}）",
+    )
+    meeting.add_argument("--json", action="store_true", help="JSON で出力する")
 
     apply = code_sub.add_parser("apply", help="ブランチ作成・パッチ適用・テストを実行する")
     _add_plan_options(apply)
@@ -576,6 +609,68 @@ def _run_design(args, settings: Settings) -> int:
         if llm_review is not None:
             print()
             _print_llm_role_review(llm_review)
+    return 0
+
+
+def _print_meeting(meeting: dict) -> None:
+    print(f"会議: {meeting.get('status')} ({meeting.get('stop_reason') or '-'})")
+    final = meeting.get("final_decision") or {}
+    print(
+        f"  最終決定: {final.get('decision_label') or final.get('decision')} / "
+        f"承認要否: {'必要' if meeting.get('requires_user_approval') else '不要'}"
+    )
+    if final.get("rationale"):
+        print(f"  根拠: {final['rationale']}")
+    print(f"  参加役職: {', '.join(meeting.get('participants') or [])}")
+    omitted = meeting.get("omitted_roles") or []
+    if omitted:
+        print("  省略役職:")
+        for item in omitted:
+            print(f"    - {item.get('key')}: {item.get('reason')}")
+    for statement in meeting.get("statements") or []:
+        print(
+            f"\n  [{statement.get('stage_label')}] {statement.get('role_name')}: "
+            f"{statement.get('evaluation')} ({statement.get('recommendation')})"
+        )
+        print(f"    根拠: {statement.get('rationale')}")
+        for concern in statement.get("concerns") or []:
+            print(f"    懸念: {concern}")
+        for alternative in statement.get("alternatives") or []:
+            print(f"    代替案: {alternative}")
+    for disagreement in meeting.get("disagreements") or []:
+        print(f"  意見の相違 [{disagreement.get('topic')}]: {disagreement.get('summary')}")
+    plan = meeting.get("execution_plan")
+    if plan:
+        print("  実行計画（未承認・実行不可）:")
+        for step in plan.get("steps") or []:
+            print(f"    {step.get('order')}. [{step.get('stage_label')}] {step.get('action')}")
+        for approval in plan.get("required_approvals") or []:
+            print(f"    承認必要: {approval}")
+    limits = meeting.get("limits") or {}
+    print(
+        f"  使用: 役職={limits.get('roles_used')}/{limits.get('max_roles')} "
+        f"呼び出し={limits.get('calls')}/{limits.get('max_calls')} "
+        f"時間={limits.get('elapsed_sec')}/{limits.get('max_duration_sec')}s"
+    )
+
+
+def _run_meeting(args, settings: Settings) -> int:
+    try:
+        task = _read_task(args)
+        result = build_meeting(
+            task,
+            max_roles=args.max_roles,
+            max_calls=args.max_calls,
+            max_duration_sec=args.max_time,
+        )
+    except (CodingAgentRunError, MeetingError) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    payload = result.to_dict()
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        _print_meeting(payload)
     return 0
 
 
@@ -1108,6 +1203,8 @@ def run_coding(args: argparse.Namespace, settings: Settings) -> int:
         return _run_requirements(args, settings)
     if args.code_command == "design":
         return _run_design(args, settings)
+    if args.code_command == "meeting":
+        return _run_meeting(args, settings)
     if args.code_command == "pr-plan":
         return _run_pr_plan(args, settings)
     if args.code_command == "evaluate":

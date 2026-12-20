@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
-最終更新: 2026-12-19
-基準コミット: `44e6be4`（#209 / #210 Web App Generator改善後）
+最終更新: 2026-12-20
+基準コミット: `d290843`（#218 GUI App Builder後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「日々の情報を判断に変えること」と「安全な書き込みの実装判断」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行・A/B 評価）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況・Multi-Agent 設計レビュー可視化・自律開発タスク/レビュー/承認可視化）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Multi-Agent × Coding Agent 連携（Phase 4、8役職の設計レビューと設計コンテキスト）・ローカル LLM 役職レビュー（Phase 3、JSON Schema 検証・timeout・安全フォールバック）・Local LLM Provider（Ollama）・Web App Generator（TODO / 筋トレ管理テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・Personal Insights（学習・集中・筋トレ・就活の横断分析）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Focus の GUI/分析連携、Multi-Agent の会議・GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行・A/B 評価）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況・Multi-Agent 設計レビュー可視化・自律開発タスク/レビュー/承認可視化）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Multi-Agent × Coding Agent 連携（Phase 4、8役職の設計レビューと設計コンテキスト）・Multi-Agent Meeting Orchestrator（必要役職選択、会議進行、意見の相違、CEO 統合、上限・高リスク停止）・ローカル LLM 役職レビュー（Phase 3、JSON Schema 検証・timeout・安全フォールバック）・Local LLM Provider（Ollama）・Web App Generator（TODO / 筋トレ管理テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・Personal Insights（学習・集中・筋トレ・就活の横断分析）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Multi-Agent の GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
 
 ## 2. Git / CI
 
@@ -55,6 +55,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/tools.py`: Coding Agent 向け Tool Registry。workspace 制限、読み/書き/実行権限、サイズ制限、秘密情報拒否、timeout、実行ログ、重複防止。
 - `agents/local_coding_agent.py` / `ryotaos/coding_cli.py code agent`: ローカル LLM による生成・編集・テスト・最大3回修正。`data/workspace` のみを操作し、commit/push/PR/merge は行わない。任意で Failure Learning を利用し、失敗分類を記録して次回の同種タスクへ安全な固定ガイダンスのみを追加する。
 - `services/failure_learning.py` / `ryotaos/coding_cli.py code failures`: Coding Agent の失敗を14分類（security_rejected / timeout / context_insufficient / git_error / file_path_error / invalid_code / llm_error / fix_limit / test_failure / repeated_operation / tool_error / max_steps / requirement_unclear / other）し、秘密情報をサニタイズして `data/logs/failure_learning.jsonl` に保存。同一タスク種別の上位2分類の固定ガイダンスだけを次回プロンプトへ適用し、生の過去内容は再利用しない。安全ルール・権限・承認ゲートは変更しない。`code failures` で集計・最近の失敗・適用予定対策を表示する。
+- `agents/meeting.py` / `ryotaos/coding_cli.py code meeting`: 動的チーム選択で必要な役職だけを選び、要件定義→技術設計→UI/UX→リスク評価→実装計画→テスト計画→CI/運用→CEO 統合の会議を決定論的に進行する。各役職の発言・懸念・代替案・根拠、意見の相違、最終決定、実行計画案（未承認・実行不可）を返し、CEO を含むどの役職も安全ルールを無効化できない。役職数・呼び出し数・時間の上限超過や高リスク判定では実行せず停止してユーザーへ報告する。DB・ログ・外部サービスを変更しない。
 - `services/team_selection.py` / `ryotaos/coding_cli.py code team`: タスク種別・難易度・リスクを決定論的に判定し、既存8役職から必須2役職（Engineer/QA）と条件付き追加役職（PM/CTO/Security/UI-UX/DevOps/CEO）を選択する。小規模修正は Engineer+QA、通常開発は PM+CTO+Engineer+QA、認証・DB・セキュリティは CTO+Security+Engineer+QA+DevOps を基本とし、高難易度Webアプリのみ全8役職を選択する。選択理由・除外理由・リスク根拠・独立検証でない旨を返し、`build_design_review` / `code design --llm --team` / `code auto` のレポート要約へ連携。高リスク時は承認要否を立てるのみで安全ルールを緩和しない。
 - `services/approval_flow.py` / `services/gui_write_server.py`: プレビュー・承認・拒否・Dry-run実行・監査・通知・一括承認・Undo設計・自然言語案のGUI。ドメインDBへ書き込まない。
 - `services/web_app_generator.py` / `ryotaos/coding_cli.py code webapp`: 自然言語の仕様から TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下にテンプレート生成。筋トレ管理は複数ページ（記録/履歴/分析）、`/api/workouts` CRUD、`/api/workouts/progress`、フォーム検証、履歴検索、種目別の最大重量/ボリューム成長グラフ（SVG）、`volume.test.ts` / `analytics.test.ts`、起動・テスト・API・自動修正手順を含む README を持つ。仕様キーワードから画面構成（`screen_plan`）を生成して結果と README に記録し、`code e2e` レポートに自動修正条件・結果（`auto_fix`: 最大3回、失敗検出、エラー取得、修正適用、再テスト、成功/未修正件数）を明示する。`FITNESS_DB_PATH`、`/healthz`、frontend Dockerfile、loopback 限定 Compose を含み、`scripts/webapp_e2e.py` と `code e2e`（筋トレ管理は設計レビュー・レビュー保存・ローカル起動・Docker Compose 検証も含む）で検証済み。既存ファイルは `--force` なしで拒否し、commit/push は行わない。
@@ -118,7 +119,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、Focus 記録・分析・提案、計画・レビュー、フィットネス記録・分析、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、Multi-Agent Review、Multi-Agent 設計レビュー（E2E を含む）、ローカル LLM 役職レビュー（JSON Schema・timeout・フォールバック・CLI）、Web App Generator テンプレート/E2E スクリプト、GUI データ集計・HTTP・CLI
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、Focus 記録・分析・提案、計画・レビュー、フィットネス記録・分析、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、Multi-Agent Review、Multi-Agent 設計レビュー（E2E を含む）、Multi-Agent Meeting Orchestrator（役職選択・上限停止・高リスク停止・スキーマ検証）、ローカル LLM 役職レビュー（JSON Schema・timeout・フォールバック・CLI）、Web App Generator テンプレート/E2E スクリプト、GUI データ集計・HTTP・CLI
 - SQLite 接続の close 回帰テスト
 - Docker: test イメージ内の ruff + pytest、runtime イメージの `--help` / `--version` / uid=10001 / OCI ラベル、compose 設定、GUI の `/healthz` を確認
 - リリース: version / pyproject / Dockerfile の同期、`--version`、タグ限定 workflow、タグ不一致の拒否を確認
@@ -156,7 +157,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | Knowledge | Markdown/テキスト/PDF取り込み、抽出的要約、タグ、FTS5検索、Obsidian向け書き出し。GUIで一覧・検索・詳細を閲覧 | YouTube/URL自動取得、外部LLM要約、埋め込み検索、Obsidian双方向同期、Web UIでの編集 |
 | Coding Agent | Issue/タスクからplan/apply/status。パッチ検証、テスト、ブランチ作成、PR手順の提示 | LLMコード生成、自動commit/push/PR、複数パッチ、GUIからの実行 |
 | Web App Generator | 自然言語から TODO アプリを `data/workspace` に生成。`/healthz`、Vitest、frontend Dockerfile、loopback Compose、E2E スクリプト | TODO 以外のアプリ種別、認証、マイグレーション、本番デプロイ、GUI 連携 |
-| Multi-Agent Review | diff とテストログから 4/6 役職の決定論的レビューと判定。8役職の設計レビューを Coding Agent の計画・レビュー・PR 提案へ接続。ローカル LLM の役職別レビュー（同一モデル順次、JSON Schema、timeout、fallback、根拠表示）を追加。SQLite 既存データや有料 API に依存しない | 会議進行、CI 実行連携、GUI、複数 LLM の比較・統合 |
+| Multi-Agent Review | diff とテストログから 4/6 役職の決定論的レビューと判定。8役職の設計レビューを Coding Agent の計画・レビュー・PR 提案へ接続。ローカル LLM の役職別レビュー（同一モデル順次、JSON Schema、timeout、fallback、根拠表示）。会議オーケストレーター（必要役職選択、意見の相違、CEO 統合、上限・高リスク停止、実行不可の提案）を追加。SQLite 既存データや有料 API に依存しない | CI 実行連携、GUI、複数 LLM の比較・統合 |
 | Focus System | 目標・集中セッション・中断・振り返り・同意ベースのアプリ使用ログ・期間分析・Soft Focus 提案 | アプリ強制制限（OS 権限/API 確認後）、GUI、通知/計画連携、バックアップ方針 |
 | GUI | 読み取り専用のローカル Web UI に `/control`（Agent Control Center、Multi-Agent 設計レビューと最新テスト結果の表示）、`--enable-dry-run` で承認センター、操作プレビュー、監査ダッシュボード、通知センター、実行履歴、一括承認、Undo設計、自然言語操作案を提供 | 本番書き込み実装、Agent 停止/再開の実行、ページネーション、グラフ |
 | Exam | ノート・過去問から出典・解答・解説付き問題を生成。CLI/Skill/Main Agent/GUI、弱点候補 | 解答履歴の保存、正答率分析、問題編集、PDF/画像取り込み |
@@ -181,7 +182,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - Main Agent の複数ステップ分解、長期記憶、LLM意図判定
 - Daily Assistant の筋トレ予定・開発Issue・目標データ連携
 - Focus の OS 権限/API 確認後のアプリ強制制限、GUI、通知/計画連携
-- Multi-Agent の会議・GUI 拡張・LLM 意見生成
+- Multi-Agent の GUI 拡張・LLM 意見生成
 - Approval-first Write foundation、認証、Low/Medium/High 書き込み
 - Coding Agent の LLMコード生成、自動commit/push/PR、複数パッチ
 - GHCR への実公開、マルチアーキテクチャ配布、イメージ署名
@@ -224,7 +225,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 20. Exam Generator はノートの定義・箇条書き・強調語と過去問の Q/A のみを材料にする。解答履歴を保存しないため、弱点候補は学習記録・期限・計画不足・出題タグに基づく。正答率分析は未実装。
 21. Smart Notifications はアプリ内の通知候補のみで、OS通知・メール送信・外部API配信・既読/スヌーズ保存は行わない。通知は毎回既存DBから再計算する。
 22. Agent Control Center はBenchmark実測値（モデル・タスク別成功率、平均実行時間、修正回数、メモリ、失敗分類）とMulti-Agent Reviewあり/なしのA/B比較を読み取り専用で表示し、 Agent 別実行履歴・Skill 呼び出し履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況（トークン・推論時間）・自律開発タスク/レビュー/テスト/再試行/高リスク承認状況を読み取り専用で表示する（`docs/agent_control_center.md`）。停止・再開・承認実行は行わない。
-23. Multi-Agent Company は Phase 1（役職レジストリ）、Phase 2（決定論的レビュー、`docs/multi_agent_review.md`）、Phase 4（Coding Agent 連携、`docs/multi_agent_coding.md`）を実装済み。会議・GUI 拡張・LLM による意見生成は未実装。CEO を含むどの役職も安全ルールを無効化できない。設計意見・レビューはルール判定で、LLM の意味理解は行わない。同一実行の8役職意見は独立検証ではないとメタデータで明示し、意見の相違は `disagreements` に記録する。
+23. Multi-Agent Company は Phase 1（役職レジストリ）、Phase 2（決定論的レビュー、`docs/multi_agent_review.md`）、Phase 3（Meeting Orchestrator、`docs/meeting_orchestrator.md`）、Phase 4（Coding Agent 連携、`docs/multi_agent_coding.md`）を実装済み。会議は決定論的ルールで、役職数・呼び出し数・時間の上限と高リスク停止を持ち、出力は実行不可・未承認の提案のみ。GUI 拡張・LLM による意見生成は未実装。CEO を含むどの役職も安全ルールを無効化できない。設計意見・レビューはルール判定で、LLM の意味理解は行わない。同一実行の8役職意見は独立検証ではないとメタデータで明示し、意見の相違は `disagreements` に記録する。
 24. Local LLM Provider は Ollama の loopback 接続のみ（`docs/local_llm_provider.md` / `docs/model_evaluation.md`）。有料 API への自動フォールバックはない。24GB 環境では `qwen2.5-coder:14b` を主候補とし、32B はメモリ不足のため未評価。
 25. Local Coding Agent は `data/workspace` 配下の小〜中規模タスク向け（`docs/local_coding_agent.md`）。`qwen2.5-coder:14b` で hello.py + pytest の生成・実行・完了を実機確認済み。自然言語からの要件定義、Multi-Agent Review 連携、8役職の設計レビュー連携、PR 提案（未実行・承認必須）、複数モデル比較に対応。Web アプリ全体の生成・GUI 実行・会議連携は未実装。
 26. Web App Generator は TODO アプリ限定のテンプレート MVP（`docs/web_app_generator.md` / `docs/web_app_generator_e2e.md`）。出力は `data/workspace` 配下に閉じ、秘密情報・`.env` を生成せず、commit/push は行わない。E2E はローカルで backend/frontend/Compose を確認済み。認証・マイグレーション・本番デプロイ・任意アプリ種別・GUI 連携は未実装。生成アプリの `npm audit` は開発依存で脆弱性を報告するため、`npm audit fix --force` は未適用。
