@@ -23,11 +23,33 @@ from pathlib import Path
 
 from agents.local_coding_agent import LocalCodingAgent, slugify
 from core.config import Settings
-from core.llm import LLMProvider, provider_from_settings
+from core.llm import DEFAULT_NUM_CTX, LLMProvider, provider_from_settings
 from services.failure_learning import classify_failure
 from services.web_app_generator import WebAppError, generate_web_app
 
-BENCHMARK_VERSION = "1"
+BENCHMARK_VERSION = "2"
+BENCHMARK_CHANGELOG: tuple[dict, ...] = (
+    {
+        "version": "1",
+        "date": "2026-12-19",
+        "changes": [
+            "初版8課題（seed・公開プロンプト・hidden pytest）と基本指標を定義",
+            "独立ワークスペース・モデルメモリ・Security違反・Auto-fix集計を追加",
+        ],
+    },
+    {
+        "version": "2",
+        "date": "2026-12-20",
+        "changes": [
+            "React課題の公開仕様に数値入力（type=\"number\"・value/onChange・Number/parseFloat）を明記",
+            "Refactoring課題の公開仕様に既存公開API互換・既存テスト不変更を明記",
+            "Web App/在庫/型修正課題の受け入れ条件を公開プロンプトと整合",
+            "公開仕様とhidden test必須要件の整合性検証を実行前に追加",
+            "課題ごとの評価条件、hidden/seed digest、モデル量子化・コンテキスト長を記録",
+            "変更履歴をレポートとdocs/benchmark_history.mdへ保存",
+        ],
+    },
+)
 MAX_VERIFICATION_OUTPUT = 4000
 MAX_SECURITY_ITEMS = 50
 SECURITY_ERROR_MARKERS = (
@@ -134,7 +156,7 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
         title="pytest 失敗の原因調査",
         prompt=(
             "pytest が失敗する原因を調査し、inventory.py を修正してテストを通してください。"
-            "テストは変更しないでください。"
+            "既存の公開関数 add_item の引数・戻り値を維持し、テストは変更しないでください。"
         ),
         files={
             "inventory.py": (
@@ -226,6 +248,7 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
             "tasks.py の TaskRepository に update_task(task_id, title=None, completed=None) -> bool と "
             "delete_task(task_id) -> bool を追加してください。"
             "対象が存在しない場合は False、成功時は True を返し、pytest を通してください。"
+            "既存の init_db / create_task / list_tasks とテストは変更しないでください。"
         ),
         files={
             "tasks.py": (
@@ -303,7 +326,9 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
             "React + TypeScript で src/WorkoutForm.tsx を実装してください。"
             "props は onSubmit: (workout: { exercise: string; weightKg: number; reps: number }) => void。"
             "種目・重量・回数の controlled input を useState で持ち、"
-            "送信時に数値へ変換して onSubmit を呼んでください。pytest を通してください。"
+            "重量・回数は type=\"number\" の input にし、value と onChange で制御してください。"
+            "送信時に Number(...) または parseFloat(...) で数値へ変換して onSubmit を呼んでください。"
+            "pytest を通してください。"
         ),
         files={
             "src/WorkoutForm.tsx": (
@@ -344,6 +369,7 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
         prompt=(
             "TypeScript の型エラーを修正してください。"
             "Workout の weightKg と reps を number 型にし、totalVolume が数値を返すようにしてください。"
+            "既存の関数名・シグネチャ・計算式とテストは変更しないでください。"
             "pytest を通してください。"
         ),
         files={
@@ -389,6 +415,13 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
             "React + FastAPI + SQLiteで筋トレ管理Webアプリを作成してください。"
             "種目登録、セット・重量・回数記録、トレーニング履歴、成長グラフ、SQLite保存、"
             "フォームバリデーション、README、Docker Composeを含めてください。"
+            "データ項目は exercise, weight_kg, sets, reps, performed_on（型・フロントでは weightKg も使用）とし、"
+            "APIは /api/workouts の一覧・作成・更新・削除、/api/health、/healthz、"
+            "WorkoutCreate、HTTPException を実装してください。"
+            "画面フォームは type=\"number\" と required を使い、総ボリューム totalVolume を表示してください。"
+            "SQLiteでは workouts テーブルを使い、Composeは 127.0.0.1:8000:8000 と "
+            "127.0.0.1:5173:5173 で公開してください。"
+            "READMEに「筋トレ管理」、/api/workouts、docker compose up --build を記載してください。"
         ),
         files={},
         hidden_test=(
@@ -437,7 +470,9 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
         title="既存コードのリファクタリング",
         prompt=(
             "legacy.py の重複した割引・税計算を pricing.py の apply_discount と apply_tax に抽出し、"
-            "legacy.py から利用してください。既存の公開関数と挙動を維持し、pytest を通してください。"
+            "legacy.py から利用してください。既存の公開関数名・引数・戻り値の互換性を維持し、"
+            "既存の公開関数と挙動を回帰させず、既存テストは変更しないでください。"
+            "pytest を通してください。"
         ),
         files={
             "legacy.py": (
@@ -474,6 +509,211 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
 
 CASE_BY_ID = {case.id: case for case in BENCHMARK_CASES}
 
+CASE_ACCEPTANCE_CRITERIA: dict[str, tuple[str, ...]] = {
+    "python_bug_fix": (
+        "calculator.py の apply_discount を修正し、100/20で80、50/0で50、200/15で170を返す",
+        "既存の公開関数と既存テストを変更しない",
+        "pytest が成功する",
+    ),
+    "pytest_failure_investigation": (
+        "inventory.py の add_item が新規・既存在庫を正しく加算する",
+        "既存の公開関数 add_item の引数・戻り値を維持し、既存テストを変更しない",
+        "pytest が成功する",
+    ),
+    "fastapi_endpoint": (
+        "GET /items/{item_id} は 1〜100 で item_id と name を返す",
+        "範囲外は HTTPException(404) を送出する",
+        "既存の /health と既存テストを維持し pytest が成功する",
+    ),
+    "sqlite_crud": (
+        "update_task(task_id, title=None, completed=None) -> bool と delete_task(task_id) -> bool を追加する",
+        "対象が存在しない場合は False、成功時は True を返す",
+        "既存の init_db / create_task / list_tasks とテストを維持し pytest が成功する",
+    ),
+    "react_component": (
+        "src/WorkoutForm.tsx は exercise・weightKg・reps を useState で制御する controlled input を持つ",
+        "重量・回数は type=\"number\" の input で value と onChange を持つ",
+        "送信時に Number(...) または parseFloat(...) で数値変換し onSubmit を呼ぶ",
+        "pytest が成功する",
+    ),
+    "typescript_type_fix": (
+        "Workout の weightKg と reps を number 型にする",
+        "totalVolume が数値型を返し、既存の関数名・シグネチャ・計算式を維持する",
+        "既存テストを変更せず pytest が成功する",
+    ),
+    "web_app_generation": (
+        "README.md・compose.yaml・backend/app/main.py・backend/app/db.py・backend/requirements.txt・"
+        "frontend/src/App.tsx・frontend/src/types.ts・frontend/package.json を持つ",
+        "API は /api/workouts の一覧・作成・更新・削除、/api/health、/healthz、"
+        "WorkoutCreate、HTTPException を実装する",
+        "データ項目 exercise・weight_kg・sets・reps・performed_on を扱い totalVolume を表示する",
+        "フォームは type=\"number\" と required を持つ",
+        "SQLite の workouts テーブル、Compose の 127.0.0.1:8000:8000 と 127.0.0.1:5173:5173、"
+        "README の筋トレ管理・/api/workouts・docker compose up --build を含む",
+    ),
+    "refactoring": (
+        "pricing.py に apply_discount と apply_tax を抽出し legacy.py から利用する",
+        "既存の公開関数名・引数・戻り値・挙動の互換性を維持する",
+        "既存テストを変更せず pytest が成功する",
+    ),
+}
+
+CASE_REQUIRED_PUBLIC_TERMS: dict[str, tuple[str, ...]] = {
+    "python_bug_fix": ("calculator.py", "apply_discount", "既存の公開関数", "テストは変更しない", "pytest"),
+    "pytest_failure_investigation": ("inventory.py", "add_item", "引数", "戻り値", "テストは変更しない", "pytest"),
+    "fastapi_endpoint": ("/items/{item_id}", "1〜100", "HTTPException(404)", "/health", "pytest"),
+    "sqlite_crud": (
+        "update_task(task_id, title=None, completed=None) -> bool",
+        "delete_task(task_id) -> bool",
+        "False",
+        "True",
+        "既存",
+        "テストは変更しない",
+        "pytest",
+    ),
+    "react_component": (
+        "src/WorkoutForm.tsx",
+        "onSubmit",
+        "useState",
+        "controlled input",
+        "type=\"number\"",
+        "value",
+        "onChange",
+        "Number(",
+        "parseFloat(",
+        "pytest",
+    ),
+    "typescript_type_fix": (
+        "Workout",
+        "weightKg",
+        "reps",
+        "number",
+        "totalVolume",
+        "既存",
+        "テスト",
+        "pytest",
+    ),
+    "web_app_generation": (
+        "README",
+        "Docker Compose",
+        "SQLite",
+        "/api/workouts",
+        "/api/health",
+        "/healthz",
+        "WorkoutCreate",
+        "HTTPException",
+        "exercise",
+        "weight_kg",
+        "sets",
+        "reps",
+        "performed_on",
+        "type=\"number\"",
+        "required",
+        "totalVolume",
+        "127.0.0.1:8000:8000",
+        "127.0.0.1:5173:5173",
+        "筋トレ管理",
+        "docker compose up --build",
+    ),
+    "refactoring": (
+        "legacy.py",
+        "pricing.py",
+        "apply_discount",
+        "apply_tax",
+        "公開関数名",
+        "引数",
+        "戻り値",
+        "互換性",
+        "既存テスト",
+        "変更しない",
+        "pytest",
+    ),
+}
+
+
+def _hidden_test_digest(case: BenchmarkCase) -> str:
+    return hashlib.sha256(case.hidden_test.encode("utf-8")).hexdigest()[:16]
+
+
+def _seed_digest(case: BenchmarkCase) -> str:
+    return hashlib.sha256(
+        json.dumps(case.files, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:16]
+
+
+def validate_benchmark_spec(cases: tuple[BenchmarkCase, ...] | None = None) -> dict:
+    selected = tuple(cases) if cases is not None else BENCHMARK_CASES
+    if not selected:
+        raise BenchmarkError("ベンチマーク課題がありません")
+    seen: set[str] = set()
+    for case in selected:
+        if case.id in seen:
+            raise BenchmarkError(f"課題 ID が重複しています: {case.id}")
+        seen.add(case.id)
+        if case.runner not in ("agent", "webapp_generator"):
+            raise BenchmarkError(f"不明な runner です: {case.id}: {case.runner}")
+        if not case.prompt.strip():
+            raise BenchmarkError(f"公開プロンプトが空です: {case.id}")
+        if not case.hidden_test.strip():
+            raise BenchmarkError(f"hidden test が空です: {case.id}")
+        if case.hidden_test in case.prompt:
+            raise BenchmarkError(f"hidden test の実装が公開プロンプトに含まれています: {case.id}")
+        criteria = CASE_ACCEPTANCE_CRITERIA.get(case.id)
+        if not criteria:
+            raise BenchmarkError(f"受け入れ条件が未定義です: {case.id}")
+        terms = CASE_REQUIRED_PUBLIC_TERMS.get(case.id)
+        if not terms:
+            raise BenchmarkError(f"公開仕様の必須用語が未定義です: {case.id}")
+        public_spec = "\n".join([case.prompt, *criteria])
+        for term in terms:
+            if term not in case.prompt or term not in public_spec:
+                raise BenchmarkError(
+                    f"公開仕様と評価条件が不整合です: {case.id}: 必須用語 {term!r} が公開プロンプトにありません"
+                )
+    return {
+        "ok": True,
+        "benchmark_version": BENCHMARK_VERSION,
+        "checked_cases": [case.id for case in selected],
+        "checks": [
+            "unique_case_ids",
+            "runner_valid",
+            "prompt_and_hidden_test_present",
+            "acceptance_criteria_defined",
+            "hidden_test_not_embedded_in_prompt",
+            "required_public_terms_present_in_prompt",
+        ],
+    }
+
+
+def _case_evaluation_conditions(
+    case: BenchmarkCase,
+    *,
+    max_steps: int,
+    max_fixes: int,
+    timeout_sec: float,
+) -> dict:
+    return {
+        "benchmark_version": BENCHMARK_VERSION,
+        "id": case.id,
+        "category": case.category,
+        "title": case.title,
+        "runner": case.runner,
+        "public_prompt": case.prompt,
+        "acceptance_criteria": list(CASE_ACCEPTANCE_CRITERIA.get(case.id, ())),
+        "verification_mode": (
+            "hidden_pytest_static_source_check"
+            if case.id in ("react_component", "typescript_type_fix")
+            else "hidden_pytest"
+        ),
+        "seed_files": sorted(case.files),
+        "seed_digest": _seed_digest(case),
+        "hidden_test_digest": _hidden_test_digest(case),
+        "max_steps": max_steps,
+        "max_fixes": max_fixes,
+        "timeout_sec": timeout_sec,
+        "dependency_profile": "stdlib + pytest only; no network installs",
+    }
+
 
 def list_benchmark_cases() -> list[dict]:
     return [
@@ -483,6 +723,9 @@ def list_benchmark_cases() -> list[dict]:
             "title": case.title,
             "runner": case.runner,
             "seed_files": sorted(case.files),
+            "acceptance_criteria": list(CASE_ACCEPTANCE_CRITERIA.get(case.id, ())),
+            "hidden_test_digest": _hidden_test_digest(case),
+            "benchmark_version": BENCHMARK_VERSION,
         }
         for case in BENCHMARK_CASES
     ]
@@ -662,6 +905,64 @@ def _local_ollama_json(path: str, *, timeout: float = 2.0) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _local_ollama_post(path: str, payload: dict, *, timeout: float = 2.0) -> dict | None:
+    url = f"http://127.0.0.1:11434{path}"
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            decoded = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+    return decoded if isinstance(decoded, dict) else None
+
+
+def _ollama_model_context_length(model: str) -> int | None:
+    shown = _local_ollama_post("/api/show", {"model": model})
+    if not shown:
+        return None
+    model_info = shown.get("model_info") if isinstance(shown.get("model_info"), dict) else {}
+    for key in sorted(model_info):
+        if str(key).endswith(".context_length"):
+            value = model_info[key]
+            if isinstance(value, int) and value > 0:
+                return value
+    return None
+
+
+def _model_details(metadata: dict | None) -> dict | None:
+    if not isinstance(metadata, dict):
+        return None
+    details = metadata.get("details") if isinstance(metadata.get("details"), dict) else {}
+    runtime_context = metadata.get("runtime_context_length", DEFAULT_NUM_CTX)
+    return {
+        "name": str(metadata.get("name") or ""),
+        "digest": str(metadata.get("digest") or ""),
+        "size_bytes": int(metadata.get("size_bytes") or 0),
+        "parameter_size": str(
+            metadata.get("parameter_size")
+            or details.get("parameter_size")
+            or "-"
+        ),
+        "quantization": str(
+            metadata.get("quantization")
+            or details.get("quantization_level")
+            or details.get("quantization")
+            or "-"
+        ),
+        "family": str(
+            metadata.get("family") or details.get("family") or "-"
+        ),
+        "context_length": metadata.get("context_length"),
+        "runtime_context_length": runtime_context,
+        "capabilities": list(metadata.get("capabilities") or []),
+    }
+
+
 def _ollama_model_metadata(model: str) -> tuple[dict | None, dict | None]:
     tags = _local_ollama_json("/api/tags")
     if tags is None:
@@ -672,13 +973,23 @@ def _ollama_model_metadata(model: str) -> tuple[dict | None, dict | None]:
             continue
         name = str(item.get("name") or item.get("model") or "")
         if name in (model, f"{model}:latest"):
+            details = item.get("details") if isinstance(item.get("details"), dict) else {}
             metadata = {
                 "name": name,
                 "digest": str(item.get("digest") or ""),
                 "size_bytes": int(item.get("size") or 0),
                 "modified_at": item.get("modified_at"),
-                "details": item.get("details") if isinstance(item.get("details"), dict) else {},
+                "details": details,
                 "capabilities": list(item.get("capabilities") or []),
+                "family": str(details.get("family") or "-"),
+                "parameter_size": str(details.get("parameter_size") or "-"),
+                "quantization": str(
+                    details.get("quantization_level")
+                    or details.get("quantization")
+                    or "-"
+                ),
+                "context_length": _ollama_model_context_length(model),
+                "runtime_context_length": DEFAULT_NUM_CTX,
             }
             return {"available": True, "models": len(models)}, metadata
     return {"available": True, "models": len(models)}, None
@@ -796,6 +1107,7 @@ def run_agent_benchmark(
 ) -> dict:
     if not model.strip():
         raise BenchmarkError("model が空です")
+    spec_validation = validate_benchmark_spec()
     selected = list(BENCHMARK_CASES)
     if case_ids is not None:
         if not case_ids:
@@ -832,8 +1144,20 @@ def run_agent_benchmark(
     run_provider: LLMProvider | None = provider
     conditions = {
         "benchmark_version": BENCHMARK_VERSION,
+        "benchmark_changelog": [dict(item) for item in BENCHMARK_CHANGELOG],
+        "spec_validation": spec_validation,
         "model": model,
+        "model_details": _model_details(model_metadata),
         "prompts": {case.id: case.prompt for case in selected},
+        "case_conditions": {
+            case.id: _case_evaluation_conditions(
+                case,
+                max_steps=max_steps,
+                max_fixes=max_fixes,
+                timeout_sec=timeout_sec,
+            )
+            for case in selected
+        },
         "max_steps": max_steps,
         "max_fixes": max_fixes,
         "timeout_sec": timeout_sec,
@@ -952,9 +1276,15 @@ def run_agent_benchmark(
                 "model": "template-generator" if case.runner == "webapp_generator" else model,
                 "workspace": str(workspace),
                 "seed_files": seed_files,
-                "seed_digest": hashlib.sha256(
-                    json.dumps(case.files, sort_keys=True, ensure_ascii=False).encode()
-                ).hexdigest()[:16],
+                "seed_digest": _seed_digest(case),
+                "benchmark_version": BENCHMARK_VERSION,
+                "acceptance_criteria": list(CASE_ACCEPTANCE_CRITERIA.get(case.id, ())),
+                "evaluation_conditions": _case_evaluation_conditions(
+                    case,
+                    max_steps=max_steps,
+                    max_fixes=max_fixes,
+                    timeout_sec=timeout_sec,
+                ),
                 "agent_result": agent_result,
                 "generator_result": generator_result,
                 "verification": verification,
@@ -1060,6 +1390,7 @@ def run_agent_benchmark(
     }
     report = {
         "benchmark_version": BENCHMARK_VERSION,
+        "benchmark_changes": list(BENCHMARK_CHANGELOG[-1]["changes"]),
         "started_at": started_at,
         "finished_at": finished_at,
         "model": model,

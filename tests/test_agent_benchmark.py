@@ -9,9 +9,13 @@ import pytest
 from core.config import Settings
 from services.agent_benchmark import (
     BENCHMARK_CASES,
+    BENCHMARK_CHANGELOG,
+    BENCHMARK_VERSION,
+    CASE_ACCEPTANCE_CRITERIA,
     BenchmarkError,
     list_benchmark_cases,
     run_agent_benchmark,
+    validate_benchmark_spec,
 )
 
 
@@ -209,6 +213,107 @@ def test_benchmark_case_catalog_covers_eight_required_tasks():
     by_id = {case.id: case for case in BENCHMARK_CASES}
     assert by_id["fastapi_endpoint"].files["fastapi.py"]
     assert by_id["web_app_generation"].runner == "webapp_generator"
+
+
+def test_benchmark_v2_spec_is_consistent_and_does_not_leak_hidden_tests():
+    validation = validate_benchmark_spec()
+    assert BENCHMARK_VERSION == "2"
+    assert validation["ok"] is True
+    assert len(validation["checked_cases"]) == 8
+    assert BENCHMARK_CHANGELOG[-1]["version"] == BENCHMARK_VERSION
+    cases = list_benchmark_cases()
+    assert all(case["acceptance_criteria"] for case in cases)
+    assert all(case["hidden_test_digest"] for case in cases)
+    react = next(case for case in BENCHMARK_CASES if case.id == "react_component")
+    assert 'type="number"' in react.prompt
+    assert 'assert \'type="number"\' in source' not in react.prompt
+    refactor = next(case for case in BENCHMARK_CASES if case.id == "refactoring")
+    assert "公開関数名" in refactor.prompt
+    assert "既存テストは変更しない" in refactor.prompt
+
+
+def test_benchmark_spec_validation_rejects_public_spec_hidden_test_mismatch():
+    from dataclasses import replace
+
+    react = next(case for case in BENCHMARK_CASES if case.id == "react_component")
+    broken = replace(
+        react,
+        prompt=(
+            "React + TypeScript で src/WorkoutForm.tsx を実装してください。"
+            "props は onSubmit。controlled input を useState で持ち、"
+            "value と onChange で制御し、送信時に Number(...) で数値変換してください。"
+        ),
+    )
+    with pytest.raises(BenchmarkError, match="type=\"number\""):
+        validate_benchmark_spec((broken,))
+
+
+def test_benchmark_record_v2_conditions_model_details_and_history(tmp_path, monkeypatch):
+    import services.agent_benchmark as mod
+
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(mod, "_run_case_agent", _fake_agent)
+    monkeypatch.setattr(
+        mod,
+        "_ollama_model_metadata",
+        lambda model: (
+            {"available": True, "models": 1},
+            {
+                "name": model,
+                "digest": "digest-v2",
+                "size_bytes": 9_000_000_000,
+                "details": {"parameter_size": "14.8B", "quantization_level": "Q4_K_M"},
+                "capabilities": ["completion", "tools"],
+                "family": "qwen2",
+                "parameter_size": "14.8B",
+                "quantization": "Q4_K_M",
+                "context_length": 32768,
+                "runtime_context_length": 8192,
+            },
+        ),
+    )
+    report = run_agent_benchmark(
+        settings,
+        model="qwen-test:14b",
+        workspace_prefix="bench-v2-metadata",
+        case_ids=["react_component", "refactoring"],
+    )
+    assert report["benchmark_version"] == BENCHMARK_VERSION
+    assert report["benchmark_changes"]
+    conditions = report["conditions"]
+    assert conditions["benchmark_version"] == BENCHMARK_VERSION
+    assert conditions["spec_validation"]["ok"] is True
+    assert len(conditions["benchmark_changelog"]) >= 2
+    details = conditions["model_details"]
+    assert details["quantization"] == "Q4_K_M"
+    assert details["parameter_size"] == "14.8B"
+    assert details["context_length"] == 32768
+    assert details["runtime_context_length"] == 8192
+    for case in report["cases"]:
+        assert case["benchmark_version"] == BENCHMARK_VERSION
+        assert case["acceptance_criteria"] == list(CASE_ACCEPTANCE_CRITERIA[case["id"]])
+        evaluation = case["evaluation_conditions"]
+        assert evaluation["hidden_test_digest"]
+        assert evaluation["seed_digest"]
+        assert evaluation["max_steps"] == 8
+        assert evaluation["max_fixes"] == 3
+        assert evaluation["runner"] == case["runner"]
+        assert evaluation["public_prompt"] == case["prompt"]
+
+
+def test_benchmark_probes_ollama_context_length_without_guessing(monkeypatch):
+    import services.agent_benchmark as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_local_ollama_post",
+        lambda path, payload, timeout=2.0: {
+            "model_info": {"qwen2.context_length": 32768, "general.architecture": "qwen2"}
+        },
+    )
+    assert mod._ollama_model_context_length("qwen2.5-coder:14b") == 32768
+    monkeypatch.setattr(mod, "_local_ollama_post", lambda path, payload, timeout=2.0: None)
+    assert mod._ollama_model_context_length("qwen2.5-coder:14b") is None
 
 
 def test_benchmark_default_max_fixes_is_three(tmp_path, monkeypatch):
