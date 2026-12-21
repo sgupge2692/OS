@@ -21,7 +21,18 @@ from core.api_contract import (
     snapshot_test_files,
     task_requires_api_preservation,
 )
+from core.completion_verification import (
+    build_completion_feedback,
+    snapshot_workspace_files,
+    verify_task_completion,
+)
 from core.llm import ChatResult, LLMProvider
+from core.step_budget import (
+    StepBudget,
+    build_progress_summary,
+    compact_messages,
+    error_recovery_guidance,
+)
 from core.test_failure_analysis import (
     analyze_test_failure,
     format_test_failure_analysis,
@@ -91,8 +102,12 @@ class CodingAgentResult:
     unknown_tool_calls: int = 0
     tool_prompt_profile: str = "standard"
     repeated_fix_calls: int = 0
+    repeated_invalid_calls: int = 0
     fix_history: list[dict] = field(default_factory=list)
     test_failure_analyses: list[dict] = field(default_factory=list)
+    completion_verification: dict = field(default_factory=dict)
+    completion_rejections: list[dict] = field(default_factory=list)
+    step_budget: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -121,8 +136,12 @@ class CodingAgentResult:
             "unknown_tool_calls": self.unknown_tool_calls,
             "tool_prompt_profile": self.tool_prompt_profile,
             "repeated_fix_calls": self.repeated_fix_calls,
+            "repeated_invalid_calls": self.repeated_invalid_calls,
             "fix_history": list(self.fix_history),
             "test_failure_analyses": list(self.test_failure_analyses),
+            "completion_verification": dict(self.completion_verification),
+            "completion_rejections": list(self.completion_rejections),
+            "step_budget": dict(self.step_budget),
         }
 
 
@@ -159,18 +178,21 @@ SYSTEM_PROMPT = """あなたは RyotaOS のローカル Coding Agent です。
 - run_tests は引数なし、または "pytest -q" / "python -m pytest -q" / "npm test" など許可形式のみ使う。
 - edit_file の old は一意になるよう前後行を含める。見つからない・複数ある場合は read_file で確認する。
 - Tool がエラーを返したらメッセージの案内に従って引数を修正し、同じ失敗を繰り返さない。
-- 利用可能な Tool 名以外は呼び出さない。arguments は Tool の JSON Schema に一致させる。
+- 利用可能な Tool 名以外は呼び出さない。final は Tool ではない。arguments は Tool の JSON Schema に一致させる。
 - テスト失敗の修正は最大 {max_fixes} 回。同じ Tool と同じ引数・同じ修正の繰り返しは禁止。
 - テスト失敗時は失敗テスト名・エラー箇所・関連コード・fix_history を確認し、原因仮説を変えて修正する。
 - テストが成功したら追加調査や再実行をせず、すぐ final を返す。
-- 既存の公開関数名・引数・戻り値・既存テストを無断で変更しない。リファクタでは公開APIを維持する。
+- 完了前に変更差分・必須ファイル・テスト成功・公開API互換・既存テスト不変を確認する。
+- 変更が必要なのに差分がなければ完了しない。
+- 既存の公開関数名・引数・戻り値・例外・既存テストを無断で変更しない。リファクタでは公開APIを維持する。
+- 残りステップと進捗チェックポイントを意識し、不足作業だけに絞って同じ失敗を繰り返さない。
 - ワークスペース外、秘密情報、任意のシェルコマンドは扱わない。
 - 出力は JSON のみ。Markdown のコードフェンスは使わない。
 
 Tool を使う場合:
 {{"tool": "<tool_name>", "arguments": {{...}}}}
 
-完了した場合:
+完了した場合（final は Tool として呼ばず、この応答形式で返す）:
 {{"final": {{"summary": "何を実装し、テストがどうなったか"}}}}
 """
 
@@ -193,17 +215,33 @@ def _extract_json(text: str) -> object | None:
     return None
 
 
+def _final_summary_from_arguments(arguments: object) -> str:
+    if isinstance(arguments, str):
+        text = arguments.strip()
+        return text or "完了"
+    if isinstance(arguments, dict):
+        for key in ("summary", "message", "result"):
+            value = arguments.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return "完了"
+
+
 def _call_from_content(content: str) -> dict | None:
     parsed = _extract_json(content)
     if not isinstance(parsed, dict):
         return None
     if isinstance(parsed.get("tool"), str):
+        if parsed["tool"] == "final":
+            return None
         arguments = parsed.get("arguments")
         return {
             "name": parsed["tool"],
             "arguments": arguments if isinstance(arguments, dict) else {},
         }
     if isinstance(parsed.get("name"), str) and isinstance(parsed.get("arguments"), dict):
+        if parsed["name"] == "final":
+            return None
         return {"name": parsed["name"], "arguments": parsed["arguments"]}
     calls = parsed.get("tool_calls")
     if isinstance(calls, list) and calls:
@@ -211,6 +249,8 @@ def _call_from_content(content: str) -> dict | None:
         if isinstance(first, dict):
             function = first.get("function") if isinstance(first.get("function"), dict) else first
             if isinstance(function.get("name"), str):
+                if function["name"] == "final":
+                    return None
                 arguments = function.get("arguments")
                 if isinstance(arguments, str):
                     try:
@@ -237,6 +277,10 @@ def _final_from_content(content: str) -> str | None:
             if isinstance(summary, str) and summary.strip():
                 return summary.strip()
         return "完了"
+    if parsed.get("tool") == "final":
+        return _final_summary_from_arguments(parsed.get("arguments"))
+    if parsed.get("name") == "final":
+        return _final_summary_from_arguments(parsed.get("arguments"))
     return None
 
 
@@ -367,7 +411,9 @@ class LocalCodingAgent:
             f"{self.workspace}:{time.time()}".encode()
         ).hexdigest()[:12]
 
-    def run(self, task: str) -> CodingAgentResult:
+    def run(
+        self, task: str, *, acceptance_criteria: list[str] | None = None
+    ) -> CodingAgentResult:
         if not task.strip():
             raise CodingAgentRunError("タスクが空です")
         started = time.perf_counter()
@@ -415,8 +461,17 @@ class LocalCodingAgent:
                 )
         before_api = snapshot_public_api(self.workspace)
         before_tests = snapshot_test_files(self.workspace)
+        before_files = snapshot_workspace_files(self.workspace)
+        api_preservation_required = (
+            self.enforce_api_contract
+            if self.enforce_api_contract is not None
+            else task_requires_api_preservation(task)
+        )
+        budget = StepBudget(max_steps=self.max_steps)
+        result.step_budget = budget.as_dict()
         native_tools = _model_supports_native_tools(self.provider, self.model)
         seen: set[str] = set()
+        invalid_signatures: set[str] = set()
         state_version = 0
         tests_run = False
         tests_failed = False
@@ -429,6 +484,35 @@ class LocalCodingAgent:
 
         for step in range(1, self.max_steps + 1):
             result.steps = step
+            budget.enter_step(step)
+            result.step_budget = budget.as_dict()
+            latest_test_outcome = (
+                result.tests[-1].get("outcome")
+                if result.tests and isinstance(result.tests[-1], dict)
+                else None
+            )
+            checkpoint = budget.maybe_checkpoint(
+                step,
+                {
+                    "files_changed": result.files_changed,
+                    "latest_test_outcome": latest_test_outcome,
+                    "fixes": fixes,
+                },
+            )
+            if checkpoint is not None:
+                messages.append(
+                    {"role": "system", "content": checkpoint["prompt"]}
+                )
+                result.step_budget = budget.as_dict()
+            messages, compacted = compact_messages(
+                messages,
+                summary_text=build_progress_summary(
+                    result, remaining_steps=budget.remaining
+                ),
+            )
+            if compacted:
+                budget.note_context_summary()
+                result.step_budget = budget.as_dict()
             chat_options: dict = {
                 "options": {"temperature": 0.1, "num_predict": AGENT_MAX_TOKENS},
                 "timeout": self.timeout_sec,
@@ -440,7 +524,7 @@ class LocalCodingAgent:
             try:
                 reply: ChatResult = self.provider.chat(
                     self.model,
-                    _trim_messages(messages),
+                    messages,
                     **chat_options,
                 )
             except Exception as exc:
@@ -456,15 +540,33 @@ class LocalCodingAgent:
                 metrics.get("wall_ms") or metrics.get("total_duration_ms") or 0
             )
             messages.append({"role": "assistant", "content": reply.content})
-            calls = list(reply.tool_calls)
-            if not calls:
+            calls = []
+            final: str | None = None
+            for native_call in list(reply.tool_calls):
+                name = str(native_call.get("name") or "")
+                if name == "final":
+                    final = _final_summary_from_arguments(
+                        native_call.get("arguments")
+                    )
+                else:
+                    calls.append(native_call)
+            if not calls and final is None:
                 call = _call_from_content(reply.content)
                 if call:
                     calls = [call]
+            if not calls and final is None:
+                final = _final_from_content(reply.content)
+            if not calls and final is None and result.files_changed:
+                stripped = reply.content.strip()
+                if stripped:
+                    final = stripped
 
-            final = _final_from_content(reply.content) if not calls else None
             if final is not None:
                 summary = final
+                if result.approval_requests:
+                    result.status = "incomplete"
+                    result.errors.append("承認待ちの操作があるため完了できません")
+                    break
                 if not tests_run or dirty_since_test:
                     outcome, output = self._run_auto_test(context, result)
                     tests_run = True
@@ -484,6 +586,12 @@ class LocalCodingAgent:
                         analysis = self._record_test_failure(
                             result, output, fixes=fixes
                         )
+                        budget.note_replan(
+                            step=step,
+                            category="test_failure",
+                            message="失敗分析に基づき別の原因仮説で修正",
+                        )
+                        result.step_budget = budget.as_dict()
                         if fixes >= self.max_fixes:
                             result.status = "incomplete"
                             result.errors.append("テスト失敗の修正回数が上限に達しました")
@@ -497,6 +605,7 @@ class LocalCodingAgent:
                                     "同じ修正を繰り返さないでください。\n"
                                     f"{format_test_failure_analysis(analysis)}\n"
                                     f"修正回数: {fixes}/{self.max_fixes}\n"
+                                    f"残りステップ: {budget.remaining}/{self.max_steps}\n"
                                     f"```\n{_clip(str((output or {}).get('output', '')), MAX_TEST_OUTPUT_CHARS)}\n```"
                                 ),
                             }
@@ -506,14 +615,68 @@ class LocalCodingAgent:
                     result.status = "incomplete"
                     result.errors.append("テストが失敗したまま完了しようとしました")
                     break
+                contract = compare_public_api(
+                    before_api, snapshot_public_api(self.workspace)
+                )
+                integrity = compare_test_files(
+                    before_tests, snapshot_test_files(self.workspace)
+                )
+                result.api_contract = contract
+                result.test_integrity = integrity
+                verification = verify_task_completion(
+                    task=task,
+                    workspace=self.workspace,
+                    before_files=before_files,
+                    tests=result.tests,
+                    api_contract=contract,
+                    test_integrity=integrity,
+                    api_preservation_required=bool(api_preservation_required),
+                    acceptance_criteria=acceptance_criteria,
+                    test_command_detected=detect_test_command(self.workspace)
+                    is not None,
+                )
+                result.completion_verification = verification
+                if not integrity.get("unchanged", True) or (
+                    api_preservation_required and not contract.get("compatible", True)
+                ):
+                    result.status = "incomplete"
+                    break
+                if not verification["ok"]:
+                    rejection = {
+                        "attempt": len(result.completion_rejections) + 1,
+                        "step": step,
+                        "remaining_steps": budget.remaining,
+                        "reasons": list(verification.get("reasons") or []),
+                    }
+                    result.completion_rejections.append(rejection)
+                    budget.note_replan(
+                        step=step,
+                        category="completion_verification",
+                        message="完了検証の未達条件を修正",
+                    )
+                    result.step_budget = budget.as_dict()
+                    if step >= self.max_steps:
+                        result.status = "incomplete"
+                        result.errors.append(
+                            "完了検証に失敗しました: "
+                            + "; ".join(verification.get("reasons") or [])
+                        )
+                        break
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": build_completion_feedback(
+                                verification,
+                                remaining_steps=max(0, self.max_steps - step),
+                                max_steps=self.max_steps,
+                            ),
+                        }
+                    )
+                    continue
                 result.status = "completed"
                 break
 
             if not calls:
-                if result.files_changed:
-                    summary = reply.content.strip()
-                    result.status = "completed"
-                    break
                 messages.append(
                     {
                         "role": "system",
@@ -531,23 +694,36 @@ class LocalCodingAgent:
                 if not isinstance(arguments, dict):
                     arguments = {}
                 if name not in allowed_tool_names:
+                    invalid_key = _canonical(name, arguments)
+                    repeated_invalid = invalid_key in invalid_signatures
+                    invalid_signatures.add(invalid_key)
                     result.invalid_tool_calls += 1
                     result.unknown_tool_calls += 1
-                    result.tool_calls.append(
-                        {
+                    if repeated_invalid:
+                        result.repeated_invalid_calls += 1
+                        error = (
+                            "同一の未登録 Tool 呼び出しは再実行しません: "
+                            f"{name}"
+                        )
+                        entry = {
                             "tool": name,
                             "ok": False,
                             "output": None,
-                            "error": f"未登録のツールです: {name}",
-                            "error_code": "unknown_tool",
+                            "error": error,
+                            "error_code": "duplicate_invalid_call",
                             "duration_ms": 0,
                             "arguments": self._safe_arguments(arguments),
                         }
-                    )
-                    tool_result = self.registry.execute(name, arguments, context)
-                    entry = tool_result.to_dict()
-                    entry["arguments"] = self._safe_arguments(arguments)
-                    result.tool_calls[-1] = entry
+                        result.tool_calls.append(entry)
+                        error_code = "duplicate_invalid_call"
+                        error_message = error
+                    else:
+                        tool_result = self.registry.execute(name, arguments, context)
+                        entry = tool_result.to_dict()
+                        entry["arguments"] = self._safe_arguments(arguments)
+                        result.tool_calls.append(entry)
+                        error_code = tool_result.error_code
+                        error_message = str(tool_result.error or "")
                     messages.append(
                         {
                             "role": "tool",
@@ -561,10 +737,25 @@ class LocalCodingAgent:
                             "content": _safe_regeneration_prompt(
                                 self.registry,
                                 attempted_name=name,
-                                error_code=tool_result.error_code,
-                                error_message=str(tool_result.error or ""),
+                                error_code=error_code,
+                                error_message=error_message,
                             ),
                         }
+                    )
+                    recovery = error_recovery_guidance(
+                        error_code=error_code,
+                        error_message=error_message,
+                        remaining_steps=budget.remaining,
+                    )
+                    budget.note_replan(
+                        step=step,
+                        category=recovery["category"],
+                        message=error_message,
+                        error_code=error_code,
+                    )
+                    result.step_budget = budget.as_dict()
+                    messages.append(
+                        {"role": "system", "content": recovery["prompt"]}
                     )
                     if result.invalid_tool_calls >= MAX_INVALID_TOOL_RETRIES:
                         result.status = "incomplete"
@@ -608,12 +799,25 @@ class LocalCodingAgent:
                             ),
                         }
                     )
+                    recovery = error_recovery_guidance(
+                        error_code="repeated_fix",
+                        error_message=error,
+                        remaining_steps=budget.remaining,
+                    )
+                    budget.note_replan(
+                        step=step,
+                        category=recovery["category"],
+                        message=error,
+                        error_code="repeated_fix",
+                    )
+                    result.step_budget = budget.as_dict()
                     messages.append(
                         {
                             "role": "system",
                             "content": (
                                 f"{error}\n"
                                 f"修正回数: {result.fixes}/{self.max_fixes}\n"
+                                f"{recovery['prompt']}\n"
                                 + (
                                     format_test_failure_analysis(
                                         result.test_failure_analyses[-1]
@@ -627,6 +831,7 @@ class LocalCodingAgent:
                     continue
                 if dedupe_key in seen:
                     result.duplicate_calls += 1
+                    error = "同一ツール・同一引数の重複実行は禁止です"
                     messages.append(
                         {
                             "role": "tool",
@@ -635,12 +840,27 @@ class LocalCodingAgent:
                                 {
                                     "tool": name,
                                     "ok": False,
-                                    "error": "同一ツール・同一引数の重複実行は禁止です",
+                                    "error": error,
                                     "error_code": "duplicate_call",
                                 },
                                 ensure_ascii=False,
                             ),
                         }
+                    )
+                    recovery = error_recovery_guidance(
+                        error_code="duplicate_call",
+                        error_message=error,
+                        remaining_steps=budget.remaining,
+                    )
+                    budget.note_replan(
+                        step=step,
+                        category=recovery["category"],
+                        message=error,
+                        error_code="duplicate_call",
+                    )
+                    result.step_budget = budget.as_dict()
+                    messages.append(
+                        {"role": "system", "content": recovery["prompt"]}
                     )
                     continue
                 seen.add(dedupe_key)
@@ -678,13 +898,26 @@ class LocalCodingAgent:
                                 "content": json.dumps(entry, ensure_ascii=False),
                             }
                         )
+                        recovery = error_recovery_guidance(
+                            error_code="approval_required",
+                            error_message=error,
+                            remaining_steps=budget.remaining,
+                        )
+                        budget.note_replan(
+                            step=step,
+                            category=recovery["category"],
+                            message=error,
+                            error_code="approval_required",
+                        )
+                        result.step_budget = budget.as_dict()
                         messages.append(
                             {
                                 "role": "system",
                                 "content": (
                                     "既存テストは変更できません。テストを通すために実装側を修正し、"
                                     "どうしても既存テストの変更が必要な場合は理由を明示して"
-                                    "ユーザー承認を要求してください。"
+                                    "ユーザー承認を要求してください。\n"
+                                    f"{recovery['prompt']}"
                                 ),
                             }
                         )
@@ -719,6 +952,21 @@ class LocalCodingAgent:
                                 error_message=str(tool_result.error or ""),
                             ),
                         }
+                    )
+                    recovery = error_recovery_guidance(
+                        error_code=tool_result.error_code,
+                        error_message=str(tool_result.error or ""),
+                        remaining_steps=budget.remaining,
+                    )
+                    budget.note_replan(
+                        step=step,
+                        category=recovery["category"],
+                        message=str(tool_result.error or ""),
+                        error_code=tool_result.error_code,
+                    )
+                    result.step_budget = budget.as_dict()
+                    messages.append(
+                        {"role": "system", "content": recovery["prompt"]}
                     )
                     if result.invalid_tool_calls >= MAX_INVALID_TOOL_RETRIES:
                         result.status = "incomplete"
@@ -767,9 +1015,15 @@ class LocalCodingAgent:
                         analysis = self._record_test_failure(
                             result, output, fixes=fixes
                         )
+                        budget.note_replan(
+                            step=step,
+                            category="test_failure",
+                            message="失敗分析に基づき別の原因仮説で修正",
+                        )
                         if fixes >= self.max_fixes:
                             result.errors.append("テスト失敗の修正回数が上限に達しました")
                             result.status = "incomplete"
+                            result.step_budget = budget.as_dict()
                             self._apply_contract_checks(
                                 result, before_api, before_tests, task=task
                             )
@@ -784,6 +1038,7 @@ class LocalCodingAgent:
                                     "同じ修正を繰り返さないでください。\n"
                                     f"{format_test_failure_analysis(analysis)}\n"
                                     f"修正回数: {fixes}/{self.max_fixes}\n"
+                                    f"残りステップ: {budget.remaining}/{self.max_steps}\n"
                                     f"```\n{_clip(str((output or {}).get('output', '')), MAX_TEST_OUTPUT_CHARS)}\n```"
                                 ),
                             }
@@ -792,14 +1047,23 @@ class LocalCodingAgent:
             if invalid_limit_reached:
                 break
             result.fixes = fixes
-            messages = _trim_messages(messages)
+            result.step_budget = budget.as_dict()
 
         if result.status not in ("completed", "error"):
             if summary:
                 result.summary = summary
             result.status = "incomplete"
             if not result.errors:
-                result.errors.append("最大ステップ数に達しました")
+                if result.completion_rejections:
+                    result.errors.append(
+                        "完了検証に失敗しました: "
+                        + "; ".join(
+                            result.completion_rejections[-1].get("reasons") or []
+                        )
+                    )
+                else:
+                    result.errors.append("最大ステップ数に達しました")
+        result.step_budget = budget.as_dict()
         self._apply_contract_checks(result, before_api, before_tests, task=task)
         self._finish(result, summary, started, task=task)
         return result
@@ -1013,8 +1277,12 @@ class LocalCodingAgent:
             "unknown_tool_calls": result.unknown_tool_calls,
             "tool_prompt_profile": result.tool_prompt_profile,
             "repeated_fix_calls": result.repeated_fix_calls,
+            "repeated_invalid_calls": result.repeated_invalid_calls,
             "fix_history": result.fix_history,
             "test_failure_analyses": result.test_failure_analyses,
+            "completion_verification": result.completion_verification,
+            "completion_rejections": result.completion_rejections,
+            "step_budget": result.step_budget,
             "tool_calls": [
                 {
                     "tool": call.get("tool"),

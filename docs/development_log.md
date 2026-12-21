@@ -862,3 +862,12 @@
 - 安全: 会議は読み取り専用で LLM・外部送信・DB/ログ/ファイル変更を行わない。CEO を含むどの役職も安全ルールを無効化できず、`overrides` を拒否する。実行計画と最終決定は常に実行不可・未承認。役職数・呼び出し数・時間上限の超過、認証/秘密情報/削除/安全ルール回避などの高リスク判定では実行せず停止し、ユーザー承認を要求する。
 - テスト: ruff 成功、`tests/test_meeting.py` / `tests/test_agent_company.py` 36 passed、全体 669 passed。
 - PR: 作成予定
+
+
+### 2026-12-20 Coding Agent 実行品質改善（Tool Protocol / Completion Verification / Contract / Step Budget / Unseen Evaluation）
+
+- 変更: `core/completion_verification.py`（新規）, `core/step_budget.py`（新規）, `core/api_contract.py`, `agents/local_coding_agent.py`, `services/agent_benchmark.py`, `services/agent_unseen_benchmark.py`（新規）, `ryotaos/coding_cli.py`, テスト群, `docs/execution_quality.md`（新規）
+- 内容: `final` Tool 誤用・未登録呼び出し・完了条件未達を独立検証する実行制御を追加した。`final` を終了応答へ正規化し、同一未登録呼び出しの再実行を防止。完了時に差分・必須ファイル・テスト成功・公開受け入れ条件・API互換・既存テスト不変を検証し、未達なら `completion_rejections` を記録して続行する。公開 API の例外型契約を AST 比較へ追加。残りステップのチェックポイント・再計画イベント・進捗要約による履歴圧縮を追加した。既存 Benchmark v2 とは別に未見 holdout 4課題（`--suite unseen`）を追加し、改善前後比較用の指標をレポートへ記録する。
+- 安全: ローカル Ollama と独立ワークスペースのみ。既存テスト・秘密情報・外部パス・任意シェルの制限を維持し、完了検証はファイル内容や秘密情報を出力しない。有料 API・外部公開・既存レポート変更なし。
+- テスト: ruff 成功、`tests/test_completion_verification.py` / `tests/test_agent_unseen_benchmark.py` / `tests/test_local_coding_agent.py` / `tests/test_api_contract.py` 38 passed、全体 713 passed（既存の日付依存 `tests/test_study_cli.py::test_study_exam_json` 1件のみ失敗、本変更と無関係）。
+- PR: 作成予定

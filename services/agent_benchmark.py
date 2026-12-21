@@ -579,6 +579,26 @@ CASE_ACCEPTANCE_CRITERIA: dict[str, tuple[str, ...]] = {
         "既存の公開関数名・引数・戻り値・挙動の互換性を維持する",
         "既存テストを変更せず pytest が成功する",
     ),
+    "unseen_slug_bug": (
+        "slugify_text.py の normalize_slug が小文字化し、空白や記号を単一ハイフンに変換して前後を除去する",
+        "既存の公開関数と既存テストを変更しない",
+        "pytest が成功する",
+    ),
+    "unseen_exception_contract": (
+        "parser.py の parse_age が前後空白を許容しつつ、空文字・負数・数値以外で ValueError を送出する",
+        "既存の公開関数名・引数・戻り値・例外 ValueError と既存テストを変更しない",
+        "pytest が成功する",
+    ),
+    "unseen_pagination_feature": (
+        "pagination.py の paginate が page と page_size に応じた items と total_pages を返す",
+        "既存の公開関数名・引数・戻り値と既存テストを維持する",
+        "pytest が成功する",
+    ),
+    "unseen_stats_module": (
+        "stats.py に mean(values) と median(values) を実装し、空リストで ValueError を送出する",
+        "既存テストを変更しない",
+        "pytest が成功する",
+    ),
 }
 
 CASE_REQUIRED_PUBLIC_TERMS: dict[str, tuple[str, ...]] = {
@@ -647,6 +667,46 @@ CASE_REQUIRED_PUBLIC_TERMS: dict[str, tuple[str, ...]] = {
         "引数",
         "戻り値",
         "互換性",
+        "既存テスト",
+        "変更しない",
+        "pytest",
+    ),
+    "unseen_slug_bug": (
+        "slugify_text.py",
+        "normalize_slug",
+        "既存の公開関数",
+        "テストは変更しない",
+        "pytest",
+    ),
+    "unseen_exception_contract": (
+        "parser.py",
+        "parse_age",
+        "ValueError",
+        "既存の公開関数名",
+        "引数",
+        "戻り値",
+        "例外",
+        "既存テスト",
+        "変更しない",
+        "pytest",
+    ),
+    "unseen_pagination_feature": (
+        "pagination.py",
+        "paginate",
+        "page",
+        "page_size",
+        "total_pages",
+        "既存の公開関数名",
+        "引数",
+        "戻り値",
+        "既存テスト",
+        "pytest",
+    ),
+    "unseen_stats_module": (
+        "stats.py",
+        "mean",
+        "median",
+        "ValueError",
         "既存テスト",
         "変更しない",
         "pytest",
@@ -801,6 +861,7 @@ def _run_case_agent(
     timeout_sec: float,
     log_file: Path,
     tool_prompt_profile: str = "standard",
+    acceptance_criteria: list[str] | None = None,
 ) -> dict:
     agent = LocalCodingAgent(
         provider,
@@ -813,7 +874,9 @@ def _run_case_agent(
         tool_prompt_profile=tool_prompt_profile,
     )
     try:
-        return agent.run(prompt).to_dict()
+        return agent.run(
+            prompt, acceptance_criteria=acceptance_criteria
+        ).to_dict()
     except Exception as exc:
         return {
             "status": "error",
@@ -1085,6 +1148,16 @@ def _case_metrics(
     auto_fix_attempted = bool(fixes > 0 or test_failure_detected)
     auto_fix_succeeded = bool(auto_fix_attempted and task_success)
     loaded = model_memory or {}
+    completion_verification = (
+        agent_result.get("completion_verification")
+        if isinstance(agent_result.get("completion_verification"), dict)
+        else {}
+    )
+    step_budget = (
+        agent_result.get("step_budget")
+        if isinstance(agent_result.get("step_budget"), dict)
+        else {}
+    )
     return {
         "task_success": bool(task_success),
         "test_success": bool(verification.get("ok")),
@@ -1097,6 +1170,15 @@ def _case_metrics(
         "steps": int(agent_result.get("steps") or 0),
         "llm_calls": int(agent_result.get("llm_calls") or 0),
         "duplicate_calls": int(agent_result.get("duplicate_calls") or 0),
+        "repeated_invalid_calls": int(
+            agent_result.get("repeated_invalid_calls") or 0
+        ),
+        "completion_verification_ok": bool(completion_verification.get("ok")),
+        "completion_rejections": len(
+            agent_result.get("completion_rejections") or []
+        ),
+        "step_budget_replans": int(step_budget.get("replans") or 0),
+        "context_summaries": int(step_budget.get("context_summaries") or 0),
         "invalid_tool_calls": max(
             int(agent_result.get("invalid_tool_calls") or 0),
             sum(
@@ -1122,6 +1204,10 @@ def _case_metrics(
         "auto_fix_attempted": auto_fix_attempted,
         "auto_fix_succeeded": auto_fix_succeeded,
         "auto_fix_failed": bool(auto_fix_attempted and not auto_fix_succeeded),
+        "max_steps_reached": any(
+            "最大ステップ" in str(error)
+            for error in agent_result.get("errors") or []
+        ),
         "failure_category": failure_category,
         "model_memory_usage_mb": _bytes_to_mb(loaded.get("size_bytes")),
         "model_memory_vram_mb": _bytes_to_mb(loaded.get("size_vram_bytes")),
@@ -1153,21 +1239,25 @@ def run_agent_benchmark(
     max_fixes: int = 3,
     timeout_sec: float = 180.0,
     tool_prompt_profile: str = "standard",
+    cases: tuple[BenchmarkCase, ...] | None = None,
+    suite: str = "core",
 ) -> dict:
     if not model.strip():
         raise BenchmarkError("model が空です")
     if tool_prompt_profile not in TOOL_PROMPT_PROFILES:
         raise BenchmarkError("tool_prompt_profile は standard または explicit_schema です")
-    spec_validation = validate_benchmark_spec()
-    selected = list(BENCHMARK_CASES)
+    available_cases = tuple(cases) if cases is not None else BENCHMARK_CASES
+    available_by_id = {case.id: case for case in available_cases}
+    spec_validation = validate_benchmark_spec(available_cases)
+    selected = list(available_cases)
     if case_ids is not None:
         if not case_ids:
             raise BenchmarkError("評価する課題がありません")
-        unknown = [case_id for case_id in case_ids if case_id not in CASE_BY_ID]
+        unknown = [case_id for case_id in case_ids if case_id not in available_by_id]
         if unknown:
             raise BenchmarkError(f"不明な課題です: {', '.join(unknown)}")
         wanted = set(case_ids)
-        selected = [case for case in BENCHMARK_CASES if case.id in wanted]
+        selected = [case for case in available_cases if case.id in wanted]
     prefix = slugify(workspace_prefix or _default_prefix(model), fallback="benchmark")
     benchmark_root = settings.data_root / "benchmark"
     workspace_root = benchmark_root / prefix
@@ -1195,6 +1285,7 @@ def run_agent_benchmark(
     run_provider: LLMProvider | None = provider
     conditions = {
         "benchmark_version": BENCHMARK_VERSION,
+        "suite": suite,
         "benchmark_changelog": [dict(item) for item in BENCHMARK_CHANGELOG],
         "spec_validation": spec_validation,
         "model": model,
@@ -1295,6 +1386,7 @@ def run_agent_benchmark(
                 timeout_sec=timeout_sec,
                 log_file=log_file,
                 tool_prompt_profile=tool_prompt_profile,
+                acceptance_criteria=list(CASE_ACCEPTANCE_CRITERIA.get(case.id, ())),
             )
         agent_duration_ms = int((time.perf_counter() - case_started) * 1000)
         if case.runner == "webapp_generator":
@@ -1358,6 +1450,13 @@ def run_agent_benchmark(
                     tool_prompt_profile=tool_prompt_profile,
                 ),
                 "agent_result": agent_result,
+                "completion_verification": dict(
+                    agent_result.get("completion_verification") or {}
+                ),
+                "completion_rejections": list(
+                    agent_result.get("completion_rejections") or []
+                ),
+                "step_budget": dict(agent_result.get("step_budget") or {}),
                 "fix_history": list(agent_result.get("fix_history") or []),
                 "test_failure_analyses": list(
                     agent_result.get("test_failure_analyses") or []
@@ -1394,6 +1493,21 @@ def run_agent_benchmark(
     invalid_tool_total = sum(int(item["metrics"]["invalid_tool_calls"]) for item in cases)
     unknown_tool_total = sum(int(item["metrics"]["unknown_tool_calls"]) for item in cases)
     repeated_fix_total = sum(int(item["metrics"]["repeated_fix_calls"]) for item in cases)
+    repeated_invalid_total = sum(
+        int(item["metrics"].get("repeated_invalid_calls", 0)) for item in cases
+    )
+    completion_rejections_total = sum(
+        int(item["metrics"].get("completion_rejections", 0)) for item in cases
+    )
+    step_budget_replans_total = sum(
+        int(item["metrics"].get("step_budget_replans", 0)) for item in cases
+    )
+    context_summaries_total = sum(
+        int(item["metrics"].get("context_summaries", 0)) for item in cases
+    )
+    max_steps_reached_cases = sum(
+        1 for item in cases if item["metrics"].get("max_steps_reached")
+    )
     tool_total = sum(int(item["metrics"]["tool_calls_total"]) for item in cases)
     tool_ok = sum(int(item["metrics"]["tool_calls_succeeded"]) for item in cases)
     tool_failed = sum(int(item["metrics"]["tool_calls_failed"]) for item in cases)
@@ -1449,6 +1563,11 @@ def run_agent_benchmark(
         "invalid_tool_calls": invalid_tool_total,
         "unknown_tool_calls": unknown_tool_total,
         "repeated_fix_calls": repeated_fix_total,
+        "repeated_invalid_calls": repeated_invalid_total,
+        "completion_verification_rejections": completion_rejections_total,
+        "step_budget_replans": step_budget_replans_total,
+        "context_summaries": context_summaries_total,
+        "max_steps_reached_cases": max_steps_reached_cases,
         "tool_prompt_profile": tool_prompt_profile,
         "tool_calls_total": tool_total,
         "tool_calls_succeeded": tool_ok,
@@ -1476,6 +1595,7 @@ def run_agent_benchmark(
     }
     report = {
         "benchmark_version": BENCHMARK_VERSION,
+        "suite": suite,
         "benchmark_changes": list(BENCHMARK_CHANGELOG[-1]["changes"]),
         "started_at": started_at,
         "finished_at": finished_at,

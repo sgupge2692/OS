@@ -29,3 +29,13 @@ Coding Agent が未登録 Tool や不正な引数を呼び出した場合も安�
   `unknown_tool_calls` を保存する。
 - 未登録 Tool 呼び出しは Security 違反から分離して集計する。
 - `code benchmark --tool-prompt-profile explicit_schema` で比較実行できる。
+
+## Tool Protocol 改善（2026-12-20）
+
+- `final` は Tool Registry に登録せず、`{"tool": "final"}` や native `final` は
+  終了応答として正規化する（未登録 Tool として数えない）。
+- 同一の未登録 Tool 呼び出し（名前・引数）は Registry へ再実行せず、
+  `duplicate_invalid_call` として拒否し `repeated_invalid_calls` に記録する。
+- Tool エラー時はエラーコード別の再計画ガイダンス（protocol / path_security / stall /
+  approval / tool_error）と残りステップを返す。
+- `tool_calls` とログには `final` を実行 Tool として追加しない。

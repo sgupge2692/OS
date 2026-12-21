@@ -195,3 +195,15 @@ python -m pytest tests/test_tools.py tests/test_local_coding_agent.py tests/test
 - Multi-Agent Review 連携・危険変更の承認要求
 - PR 提案が未実行・承認必須であること
 - モデル比較の指標と順位付け
+
+## 11. 実行品質改善（2026-12-20）
+
+- Phase 1 Tool Protocol: `final` は Tool ではなく終了応答として正規化する。
+  Tool Registry の登録名だけを実行可能とし、同一の未登録 Tool 呼び出しは再実行しない。
+- Phase 2 Completion Verification: `final` 時にワークスペース差分・必須ファイル・
+  テスト成功・公開受け入れ条件を独立検証し、未達なら完了を拒否して不足条件を返す。
+- Phase 3 Contract Preservation: 公開関数/クラス/メソッドの引数・戻り値に加え、
+  送出する例外型も AST で比較し、既存テストの変更・削除を拒否する。
+- Phase 4 Step Budget: 残りステップ、進捗チェックポイント、再計画イベント、
+  履歴の進捗要約を記録し、上限を超える呼び出しを防ぐ。
+- 詳細は `docs/execution_quality.md`。Benchmark には `--suite unseen` の未見 holdout 課題がある。

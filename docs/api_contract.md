@@ -26,3 +26,12 @@ LLM の自己申告には依存せず、`core/api_contract.py` の AST 比較と
 - 結果に `api_contract`、`test_integrity`、`approval_requests` を含める。
 - Benchmark レポートのケースごとに同じ情報を保存し、API 互換性または既存テスト保護に
   違反した場合は `task_success = false` とする。
+
+## 例外契約と完了検証（2026-12-20）
+
+- 公開関数・公開メソッド（クラスでは `__init__` と公開メソッド）の本体から送出される
+  例外型を AST で抽出し、`raises` として比較する。直接 `raise` のほか、
+  `raise ValueError(...)` の呼び出し型を記録する。
+- 例外型の削除・変更はシグネチャ変更と同じ `breaking_changes` として扱う。
+- 完了検証でも API 互換性と既存テスト不変性を確認し、破壊時は完了を拒否して
+  承認要求を残す。検証結果は `completion_verification` に保存する。

@@ -67,6 +67,40 @@ def _function_signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     return f"{prefix}({arguments}) -> {returns}"
 
 
+def _raised_exception_types(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+    class Visitor(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.types: set[str] = set()
+
+        def visit_FunctionDef(self, child: ast.FunctionDef) -> None:
+            return
+
+        def visit_AsyncFunctionDef(self, child: ast.AsyncFunctionDef) -> None:
+            return
+
+        def visit_ClassDef(self, child: ast.ClassDef) -> None:
+            return
+
+        def visit_Lambda(self, child: ast.Lambda) -> None:
+            return
+
+        def visit_Raise(self, child: ast.Raise) -> None:
+            if child.exc is None:
+                self.types.add("reraise")
+                return
+            if isinstance(child.exc, ast.Call):
+                name = ast.unparse(child.exc.func)
+            else:
+                name = ast.unparse(child.exc)
+            if name:
+                self.types.add(name)
+
+    visitor = Visitor()
+    for statement in node.body:
+        visitor.visit(statement)
+    return sorted(visitor.types)
+
+
 def _public_symbols(path: Path) -> dict:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     symbols: dict[str, dict] = {}
@@ -77,6 +111,7 @@ def _public_symbols(path: Path) -> dict:
             symbols[node.name] = {
                 "kind": "async_function" if isinstance(node, ast.AsyncFunctionDef) else "function",
                 "signature": _function_signature(node),
+                "raises": _raised_exception_types(node),
             }
         elif isinstance(node, ast.ClassDef):
             if node.name.startswith("_"):
@@ -93,6 +128,7 @@ def _public_symbols(path: Path) -> dict:
                 symbols[f"{node.name}.{item.name}"] = {
                     "kind": "method",
                     "signature": _function_signature(item),
+                    "raises": _raised_exception_types(item),
                 }
     return symbols
 
