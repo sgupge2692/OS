@@ -10,6 +10,7 @@ from agents.explain import explain_result
 from agents.main_agent import EXAMPLES, RULES, AgentResult, MainAgent, RoutePlan
 from core.agent_control import control_center
 from core.config import Settings
+from core.failure_patterns import detect_failure_patterns
 from core.reliability_analytics import build_reliability_report
 from skills.registry import build_registry
 
@@ -54,6 +55,12 @@ def add_agent_parser(sub: argparse._SubParsersAction) -> None:
         "--days", type=int, choices=(7, 30), default=7, help="集計期間（日）"
     )
     reliability.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    patterns = agent_sub.add_parser(
+        "patterns", help="繰り返し失敗パターンを検出して表示する"
+    )
+    patterns.add_argument("--days", type=int, default=None, help="集計期間（日）")
+    patterns.add_argument("--json", action="store_true", help="JSON で出力する")
 
     propose = agent_sub.add_parser("propose", help="自然言語から書き込み操作案を作る（DB変更なし）")
     _add_common_options(propose, execute=False)
@@ -159,7 +166,30 @@ def _print_reliability(data: dict) -> None:
         print(f"傾向: {trend.get('reason') or '判定できません'}")
 
 
+def _print_patterns(data: dict) -> None:
+    print(
+        f"失敗パターン: {data.get('total_patterns', 0)} 種 / "
+        f"{data.get('total_occurrences', 0)} 件（読み取り専用）"
+    )
+    patterns = data.get("patterns") or []
+    if not patterns:
+        print("検出された失敗パターンはありません")
+        return
+    for item in patterns:
+        print(
+            f"  [{item.get('severity')}] {item.get('title')}: "
+            f"{item.get('count')} 件 / trace_id {len(item.get('trace_ids') or [])} 件"
+        )
+
+
 def run_agent(args: argparse.Namespace, settings: Settings) -> int:
+    if args.agent_command == "patterns":
+        data = detect_failure_patterns(settings, window_days=args.days)
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False))
+        else:
+            _print_patterns(data)
+        return 0
     if args.agent_command == "reliability":
         data = build_reliability_report(settings, window_days=args.days)
         if args.json:

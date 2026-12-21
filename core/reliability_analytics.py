@@ -123,6 +123,8 @@ def _summarize_trace(trace_id: str, events: list[dict]) -> dict:
     fix_attempts = 0
     completion_checks = 0
     completion_failures = 0
+    api_compatible_failures = 0
+    test_integrity_failures = 0
     step_limit_reached = False
     tool_calls: list[dict] = []
     for item in ordered:
@@ -188,6 +190,10 @@ def _summarize_trace(trace_id: str, events: list[dict]) -> dict:
             completion_checks += 1
             if not data.get("ok"):
                 completion_failures += 1
+            if data.get("api_compatible") is False:
+                api_compatible_failures += 1
+            if data.get("tests_unchanged") is False:
+                test_integrity_failures += 1
     for code in end_data.get("error_codes") or []:
         if code and code not in error_codes:
             error_codes.append(code)
@@ -247,6 +253,8 @@ def _summarize_trace(trace_id: str, events: list[dict]) -> dict:
         "fix_attempts": fix_attempts,
         "completion_checks": completion_checks,
         "completion_failures": completion_failures,
+        "api_compatible_failures": api_compatible_failures,
+        "test_integrity_failures": test_integrity_failures,
         "step_limit_reached": step_limit_reached,
         "failure_category": end_data.get("failure_category") or None,
         "ended_at": end.get("timestamp") if end is not None else None,
