@@ -17,6 +17,7 @@ from pathlib import Path
 from agents.coding_agent import CodingError, agent_status
 from core.config import Settings
 from core.execution_trace import TRACE_LOG_NAME, normalize_event
+from core.reliability_dashboard import build_reliability_dashboard
 from core.state import ACTIVE_STATUSES
 from core.state import STATUSES as JOB_STATUSES
 from services.downloads_watcher import watcher_status
@@ -1301,6 +1302,7 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
     benchmark = _benchmark_reports(settings)
     review_comparisons = _review_comparisons(settings)
     execution_trace = _execution_traces(settings)
+    reliability = build_reliability_dashboard(settings, now=moment)
     analytics_entries = _analytics_entries(settings)
     agent_analytics = _agent_analytics(analytics_entries)
     main_analytics = next(
@@ -1418,4 +1420,8 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
             "skipped": execution_trace.get("skipped", 0),
             "error": execution_trace.get("error"),
         },
+        "reliability": reliability,
+        "reliability_patterns": reliability.get("patterns", []),
+        "improvement_candidates": reliability.get("improvement_candidates", []),
+        "improvement_results": reliability.get("improvement_results", []),
     }
