@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 from core.config import Settings
 from core.skill import SkillContext
@@ -80,8 +81,9 @@ def test_study_task_lifecycle_json(tmp_path, capsys):
     assert tasks[0]["due_on"] == "2026-12-14"
 
 
-def test_study_exam_json(tmp_path, capsys):
+def test_study_exam_json(tmp_path, capsys, monkeypatch):
     cfg = settings(tmp_path)
+    monkeypatch.setattr("core.study._today", lambda: date(2026, 12, 20))
 
     rc = main(
         [
