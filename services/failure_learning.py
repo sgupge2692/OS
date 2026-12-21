@@ -319,6 +319,7 @@ def record_failure(
     ]
     record = {
         "timestamp": _utcnow(),
+        "trace_id": sanitize_text(data.get("trace_id") or "", limit=64),
         "task_type": task_type or detect_task_type(task),
         "category": resolved_category,
         "model": sanitize_text(model, limit=120),
@@ -367,6 +368,7 @@ def load_failure_records(
         records.append(
             {
                 "timestamp": str(item.get("timestamp") or ""),
+                "trace_id": sanitize_text(item.get("trace_id") or "", limit=64),
                 "task_type": sanitize_text(item.get("task_type") or "general", limit=40),
                 "category": category,
                 "model": sanitize_text(item.get("model") or "", limit=120),

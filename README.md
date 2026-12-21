@@ -444,11 +444,12 @@ python3 -m ryotaos code e2e --task "React + FastAPI + SQLiteで筋トレ管理We
 - `final` は Tool ではなく終了応答として正規化し、登録済み Tool のみ実行する。完了時は差分・必須ファイル・テスト成功・公開 API 互換・既存テスト不変を独立検証し、未達なら完了を拒否して不足条件を返す（`docs/execution_quality.md`）
 - 実行を一意な `trace_id` で `data/logs/execution_traces.jsonl` に記録し、Tool・ファイル変更・テスト・Auto-fix・max_steps・完了判定の根拠を `/control` の実行トレース節で読み取り専用表示する。生出力・ファイル本文・秘密情報・絶対パスは保存しない（`docs/execution_trace.md`）
 - Execution Trace と Failure Learning から 7日/30日単位の成功率・Tool成功率・未登録Tool率・max_steps到達率・Auto-fix成功率・完了検証失敗率・エラー分類・モデル別傾向・実行時間・トークンを `agent reliability` で読み取り専用集計する。サンプル不足時は傾向を断定しない（`docs/reliability_analytics.md`）
+- Execution Trace と Failure Learning から反復 Tool 呼び出し・final Tool 誤用・公開 API 互換性違反・max_steps 到達・ファイル未編集完了・テスト失敗後の修正未完了を `agent patterns` で読み取り専用検出する。関連 trace_id と件数を保持し、同じ trace の重複は数えない（`docs/failure_patterns.md`）
 - 残りステップ・進捗チェックポイント・再計画イベントを記録し、履歴が長い場合は進捗要約で圧縮する Step Budget を備える。同一の未登録 Tool 呼び出しは再実行しない
 - Coding Agent の失敗を分類・サニタイズ保存し、次回の同種タスクへ安全な固定ガイダンスだけを適用する Failure Learning（`code agent` / `code auto` で自動適用、`code failures` で確認）。安全ルール・承認は緩和しない
 - タスク種別・難易度・リスクから8役職の動的チームを選択し、選択/除外理由とリスク根拠を記録する `code team` / `code design --llm --team`。安全ルールは緩和せず、高リスク時は承認を追加する
 - 必要な役職だけを選んで会議を進行し、意見・不一致・CEO の最終決定・実行計画案を返す `code meeting`。役職数・呼び出し数・時間の上限と、高リスク時の停止・承認要求を備え、結果は常に未承認・実行不可
-- 詳細: `docs/local_coding_agent.md` / `docs/execution_quality.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/agent_benchmark.md` / `docs/execution_trace.md` / `docs/reliability_analytics.md` / `docs/failure_learning.md` / `docs/team_selection.md` / `docs/meeting_orchestrator.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
+- 詳細: `docs/local_coding_agent.md` / `docs/execution_quality.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/agent_benchmark.md` / `docs/execution_trace.md` / `docs/reliability_analytics.md` / `docs/failure_patterns.md` / `docs/failure_learning.md` / `docs/team_selection.md` / `docs/meeting_orchestrator.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
 
 ### Web App Generator (CLI)
 自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。筋トレ管理は複数ページ（記録 / 履歴 / 分析）、CRUD、フォーム検証、成長グラフ、API 接続、backend/frontend テスト、README、ローカル起動確認まで含む。
