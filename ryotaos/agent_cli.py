@@ -10,6 +10,7 @@ from agents.explain import explain_result
 from agents.main_agent import EXAMPLES, RULES, AgentResult, MainAgent, RoutePlan
 from core.agent_control import control_center
 from core.config import Settings
+from core.reliability_analytics import build_reliability_report
 from skills.registry import build_registry
 
 
@@ -45,6 +46,14 @@ def add_agent_parser(sub: argparse._SubParsersAction) -> None:
 
     control = agent_sub.add_parser("control", help="Agent Control Center の分析を表示する")
     control.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    reliability = agent_sub.add_parser(
+        "reliability", help="Agent 信頼性指標を 7日/30日単位で表示する"
+    )
+    reliability.add_argument(
+        "--days", type=int, choices=(7, 30), default=7, help="集計期間（日）"
+    )
+    reliability.add_argument("--json", action="store_true", help="JSON で出力する")
 
     propose = agent_sub.add_parser("propose", help="自然言語から書き込み操作案を作る（DB変更なし）")
     _add_common_options(propose, execute=False)
@@ -98,7 +107,66 @@ def _print_result(result: AgentResult) -> None:
         print(f"対象: {result.plan.skill} / {json.dumps(result.plan.payload, ensure_ascii=False)}")
 
 
+def _rate(value) -> str:
+    return f"{value:.1%}" if isinstance(value, (int, float)) else "-"
+
+
+def _print_reliability(data: dict) -> None:
+    metrics = data.get("metrics") or {}
+    sample = data.get("sample") or {}
+    print(f"期間: 直近 {data.get('window_days')} 日（読み取り専用）")
+    print(
+        f"サンプル: 実行 {sample.get('ended_traces', 0)} 件 / "
+        f"失敗記録 {sample.get('failure_records', 0)} 件"
+    )
+    print(f"タスク成功率: {_rate(metrics.get('task_success_rate'))}")
+    print(
+        f"Tool 成功率: {_rate(metrics.get('tool_success_rate'))} / "
+        f"未登録 Tool 率: {_rate(metrics.get('unknown_tool_rate'))}"
+    )
+    print(f"max_steps 到達率: {_rate(metrics.get('max_steps_rate'))}")
+    print(f"Auto-fix 成功率: {_rate(metrics.get('auto_fix_success_rate'))}")
+    print(
+        "完了検証失敗率: "
+        f"{_rate(metrics.get('completion_verification_failure_rate'))}"
+    )
+    print(
+        f"実行時間平均: {metrics.get('avg_execution_time_ms') or '-'} ms / "
+        f"トークン平均: {metrics.get('avg_tokens') or '-'}"
+    )
+    categories = metrics.get("error_categories") or {}
+    if categories:
+        print("エラー分類:")
+        for category, count in categories.items():
+            print(f"  {category}: {count} 件")
+    models = data.get("models") or []
+    if models:
+        print("モデル別:")
+        for item in models:
+            print(
+                f"  {item.get('model')}: 実行 {item.get('ended_traces', 0)} / "
+                f"成功率 {_rate(item.get('task_success_rate'))} / "
+                f"失敗 {item.get('failures', 0)}"
+            )
+    trend = data.get("trends") or {}
+    if trend.get("available"):
+        changes = trend.get("changes") or {}
+        print("前期間比:")
+        for key, value in changes.items():
+            if isinstance(value, (int, float)):
+                print(f"  {key}: {value:+.1%}")
+    else:
+        print(f"傾向: {trend.get('reason') or '判定できません'}")
+
+
 def run_agent(args: argparse.Namespace, settings: Settings) -> int:
+    if args.agent_command == "reliability":
+        data = build_reliability_report(settings, window_days=args.days)
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False))
+        else:
+            _print_reliability(data)
+        return 0
     if args.agent_command == "control":
         data = control_center(settings)
         if args.json:
