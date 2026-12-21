@@ -123,6 +123,20 @@ def run_agent(args: argparse.Namespace, settings: Settings) -> int:
             print(f"モデル {item['model']}: {item['runs']} 回 / エラー {item['errors']}")
         for item in data.get("error_categories") or []:
             print(f"エラー分類 {item['category']}: {item['count']} 件")
+        traces = data.get("execution_traces") or []
+        print(f"実行トレース: {len(traces)} 件")
+        for item in traces:
+            print(
+                f"  {item.get('trace_id')}: {item.get('status')} / "
+                f"{item.get('model') or '-'} / {item.get('duration_ms', 0)} ms / "
+                f"Tool {item.get('tool_calls', 0)} (失敗 {item.get('tool_failures', 0)}) / "
+                f"変更 {item.get('files_changed_count', 0)} / "
+                f"テスト {item.get('tests_passed', 0)}pass "
+                f"{item.get('tests_failed', 0)}fail / "
+                f"修正 {item.get('fix_attempts', 0)} / "
+                f"Security {item.get('security_violations', 0)} / "
+                f"失敗 {item.get('failure_category') or '-'}"
+            )
         return 0
     if args.agent_command == "intents":
         if args.json:

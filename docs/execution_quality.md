@@ -1,6 +1,6 @@
 # Coding Agent 実行品質改善（Tool Protocol / Completion Verification / Contract / Step Budget）
 
-最終更新: 2026-12-20
+最終更新: 2026-12-21
 
 LLM の自己申告に依存せず、Coding Agent の Tool 呼び出し・完了条件・公開契約・
 ステップ予算を決定的に検証する。新規の有料 API・外部送信・安全ルールの緩和は行わない。
@@ -60,3 +60,20 @@ LLM の自己申告に依存せず、Coding Agent の Tool 呼び出し・完了
 - Benchmark 版・suite が異なる結果は直接比較せず、版と suite を明示する。
 
 詳細な比較結果は `data/benchmark/` のレポートと `docs/benchmark_history.md` に追記する。
+
+## Phase 6: Execution Trace
+
+Coding Agent の実行過程を `trace_id` 単位で可視化し、失敗原因と完了判定の根拠を
+Agent Control Center で読み取り専用表示する（詳細は `docs/execution_trace.md`）。
+
+- `core/execution_trace.py` に allowlist 付きの `ExecutionTraceRecorder` を実装し、
+  `data/logs/execution_traces.jsonl` へ追記する。trace_id は実行ごとに uuid4 ベースで一意にする。
+- 記録イベントは `TASK_STARTED`, `TOOL_CALLED`, `TOOL_COMPLETED`, `FILE_CHANGED`,
+  `TEST_COMPLETED`, `AUTO_FIX_ATTEMPTED`, `STEP_LIMIT_REACHED`, `COMPLETION_VERIFIED`,
+  `TASK_COMPLETED`, `TASK_FAILED`。
+- Tool の生出力、ファイル本文、秘密情報、パスワード、絶対パスは保存しない。
+  読み取り時にも allowlist とサニタイズを再適用し、破損行はスキップする。
+- `control_center` に `execution_traces` / `execution_trace_models` / `execution_trace_meta` を追加し、
+  `/control` に実行トレース一覧、最新タイムライン、モデル使用量を表示する。
+- 既存 714 テストを維持し、正常・Tool 失敗・不正 Tool・Auto-fix 失敗・max_steps・完了未達・
+  同時実行・破損ログ・秘密情報混入防止・DB未作成時の読み取りを `tests/test_agent_execution_trace.py` で検証する。

@@ -1,6 +1,6 @@
 # RyotaOS 現状整理
 
-最終更新: 2026-12-20
+最終更新: 2026-12-21
 基準コミット: `d290843`（#218 GUI App Builder後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
@@ -10,7 +10,7 @@ RyotaOS は「講義動画を置くと、科目判定・音声化・文字起こ
 University System の中核パイプラインと常駐監視は実装済みで、テストと CI も動作している。
 
 次のボトルネックは「日々の情報を判断に変えること」と「安全な書き込みの実装判断」である。
-要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行・A/B 評価・実行品質改善: Tool Protocol / 完了検証 / Step Budget / 未見 holdout）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況・Multi-Agent 設計レビュー可視化・自律開発タスク/レビュー/承認可視化）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Multi-Agent × Coding Agent 連携（Phase 4、8役職の設計レビューと設計コンテキスト）・Multi-Agent Meeting Orchestrator（必要役職選択、会議進行、意見の相違、CEO 統合、上限・高リスク停止）・ローカル LLM 役職レビュー（Phase 3、JSON Schema 検証・timeout・安全フォールバック）・Local LLM Provider（Ollama）・Web App Generator（TODO / 筋トレ管理テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・Personal Insights（学習・集中・筋トレ・就活の横断分析）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Multi-Agent の GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
+要約・Markdown ノート・学習記録・学習計画・Anki 候補生成・期間別学習分析・日次/週次計画・フィットネス記録・就活管理・Main Agent の自然言語ルーティング・Knowledge Management・Coding Agent の dry-run・Local Coding Agent（Ollama Tool 実行・A/B 評価・実行品質改善: Tool Protocol / 完了検証 / Step Budget / 未見 holdout / Execution Trace）・読み取り専用 GUI・Daily Assistant・Smart Notifications・Exam Question Generator・Agent Control Center（Agent/Skill 実行分析・Tool 成功率・モデル使用状況・Multi-Agent 設計レビュー可視化・自律開発タスク/レビュー/承認可視化）・Multi-Agent Company の役職レジストリ（Phase 1）・Multi-Agent Review（Phase 2、決定論的役職別レビュー）・Multi-Agent × Coding Agent 連携（Phase 4、8役職の設計レビューと設計コンテキスト）・Multi-Agent Meeting Orchestrator（必要役職選択、会議進行、意見の相違、CEO 統合、上限・高リスク停止）・ローカル LLM 役職レビュー（Phase 3、JSON Schema 検証・timeout・安全フォールバック）・Local LLM Provider（Ollama）・Web App Generator（TODO / 筋トレ管理テンプレート、ローカル E2E 検証済み）・Focus & Behavior Optimization System（Phase 1〜4: GUI、Adaptive Focus、Experiment、Study 連携）・Personal Insights（学習・集中・筋トレ・就活の横断分析）・iPhone PWA 対応（manifest、Service Worker、レスポンシブ /focus）・Docker パッケージング・リリースバージョニングは実装済み。macOS の強制アプリ制限は調査・設計ゲートのみ（実装しない）。GUI から自然言語の読み取り操作、今日の横断サマリ、通知候補、ノート・過去問からの問題生成、Agent・ジョブ・承認待ち・実行履歴・エラーの横断確認を利用できる。Approval-first GUI Write は Phase 1（基盤）と Phase 2A〜2E（承認フロー、Dry-run、重複防止、通知、一括承認、自然言語操作案）を実装済み。本番ドメインDBへの書き込みは有効化していない。次は Multi-Agent の GUI 拡張、知識検索の強化、フィットネス分析の高度化である。
 
 ## 2. Git / CI
 
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR は #210 マージ済み（`44e6be4`） |
 | 未マージ PR | なし |
-| テスト | `pytest` 637 passed（#205 / #207 / #209 追加後） |
+| テスト | `pytest` 724 passed（#241 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -48,12 +48,13 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/knowledge.py` / `ryotaos/knowledge_cli.py`: 知識ソースの登録・抽出的要約・タグ・全文検索・出典付き抜粋回答・取り込み・Obsidian向け書き出し。`KnowledgeStore(readonly=True)` で検索・回答時にDBを作成・更新しない。
 - `core/gui_data.py` / `ryotaos/gui_cli.py`: 既存 SQLite を `mode=ro` で読み取り、GUI 用の集計・一覧・検索を返す。DB が無い場合は作成しない。
 - `core/gui_write.py`: 承認フローの基盤。操作DB、状態機械、原子的トークン消費、TOCTOU、監査ハッシュチェーン、Idempotency Key、セッション/CSRF。
-- `core/agent_control.py`: Agent 実行ログ、講義ジョブ、承認操作、Watcher、Coding Agent、自律開発タスク（`autonomous_development.jsonl`）の状態・レビュー・テスト・再試行・時間・トークン・承認状態を `mode=ro` で集約。DB・ログ・外部サービスを変更しない。
+- `core/agent_control.py`: Agent 実行ログ、講義ジョブ、承認操作、Watcher、Coding Agent、自律開発タスク（`autonomous_development.jsonl`）、実行トレース（`execution_traces.jsonl`）の状態・レビュー・テスト・再試行・時間・トークン・承認状態を `mode=ro` で集約。DB・ログ・外部サービスを変更しない。
 - `core/agent_roles.py`: Multi-Agent Company の8役職（責務・判断基準・Skill・権限・出力スキーマ・レビュー観点）とスキーマ検証。安全ルールを無効化できる役職を持たない。LLM・DB書き込みなし。
 - `core/llm.py` / `ryotaos/llm_cli.py`: Ollama 接続、モデル一覧・詳細・ライセンス、推論、Tool Calling、JSON、タイムアウト、推論時間・メモリ計測。loopback のみ、有料 API への自動フォールバックなし。
 - `core/focus.py` / `ryotaos/focus_cli.py`: 学習目標、集中セッション、中断、振り返り、同意ベースのアプリ使用ログを `data/focus.db` に保存し、期間分析とルールベースの Soft Focus 提案を生成。アプリ強制制限・外部送信・LLM は使わない。
 - `core/tools.py`: Coding Agent 向け Tool Registry。workspace 制限、読み/書き/実行権限、サイズ制限、秘密情報拒否、timeout、実行ログ、重複防止。
 - `agents/local_coding_agent.py` / `ryotaos/coding_cli.py code agent`: ローカル LLM による生成・編集・テスト・最大3回修正。`data/workspace` のみを操作し、commit/push/PR/merge は行わない。任意で Failure Learning を利用し、失敗分類を記録して次回の同種タスクへ安全な固定ガイダンスのみを追加する。
+- `core/execution_trace.py` / `agents/local_coding_agent.py`: Coding Agent の実行を一意な `trace_id` ごとに `data/logs/execution_traces.jsonl` へ記録する。Tool 呼び出し・ファイル変更・テスト・Auto-fix・max_steps・完了判定の根拠を allowlist 形式で保存し、生出力・ファイル本文・秘密情報・絶対パスは含めない。`/control` と `agent control` で読み取り専用表示する（`docs/execution_trace.md`）。
 - `services/failure_learning.py` / `ryotaos/coding_cli.py code failures`: Coding Agent の失敗を14分類（security_rejected / timeout / context_insufficient / git_error / file_path_error / invalid_code / llm_error / fix_limit / test_failure / repeated_operation / tool_error / max_steps / requirement_unclear / other）し、秘密情報をサニタイズして `data/logs/failure_learning.jsonl` に保存。同一タスク種別の上位2分類の固定ガイダンスだけを次回プロンプトへ適用し、生の過去内容は再利用しない。安全ルール・権限・承認ゲートは変更しない。`code failures` で集計・最近の失敗・適用予定対策を表示する。
 - `agents/meeting.py` / `ryotaos/coding_cli.py code meeting`: 動的チーム選択で必要な役職だけを選び、要件定義→技術設計→UI/UX→リスク評価→実装計画→テスト計画→CI/運用→CEO 統合の会議を決定論的に進行する。各役職の発言・懸念・代替案・根拠、意見の相違、最終決定、実行計画案（未承認・実行不可）を返し、CEO を含むどの役職も安全ルールを無効化できない。役職数・呼び出し数・時間の上限超過や高リスク判定では実行せず停止してユーザーへ報告する。DB・ログ・外部サービスを変更しない。
 - `services/team_selection.py` / `ryotaos/coding_cli.py code team`: タスク種別・難易度・リスクを決定論的に判定し、既存8役職から必須2役職（Engineer/QA）と条件付き追加役職（PM/CTO/Security/UI-UX/DevOps/CEO）を選択する。小規模修正は Engineer+QA、通常開発は PM+CTO+Engineer+QA、認証・DB・セキュリティは CTO+Security+Engineer+QA+DevOps を基本とし、高難易度Webアプリのみ全8役職を選択する。選択理由・除外理由・リスク根拠・独立検証でない旨を返し、`build_design_review` / `code design --llm --team` / `code auto` のレポート要約へ連携。高リスク時は承認要否を立てるのみで安全ルールを緩和しない。
@@ -114,6 +115,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 - `config/courses.json`: 科目名と判定パターン。現在はマルチメディア情報処理とオペレーティングシステムを登録。
 - `config/settings.example.json`: 設定例。`config/settings.json` は Git 管理外。
+- `data/logs/execution_traces.jsonl`: Coding Agent 実行トレース（allowlist のみ、読み取り専用表示）。
 - `data/jobs.db`: 講義処理ジョブ。`data/university/<slug>/{lectures,audio,transcripts,notes,assignments,anki,exams}`。
 - `data/study.db`: 学習記録・計画・レビュー（`user_version` 3）。`data/fitness.db`: 筋トレ・体重・体調（`user_version` 1）。`data/career.db`: 企業・応募・選考・面接・TODO（`user_version` 1）。`data/knowledge.db`: 知識ソース・タグ・検索（`user_version` 1）。`data/focus.db`: 学習目標・同意・集中セッション・中断・振り返り・アプリ使用ログ。
 - `data/`、`logs/*.log`、`.venv/`、`config/settings.json` は Git 管理外。
