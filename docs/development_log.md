@@ -1,6 +1,6 @@
 # RyotaOS 開発履歴
 
-最終更新: 2026-12-20
+最終更新: 2026-12-21
 
 この文書は、Issue ごとの変更・テスト・PR・マージ・運用影響を記録する。
 個人情報、絶対パス、実際の講義ファイル名は記載しない。
@@ -870,4 +870,13 @@
 - 内容: `final` Tool 誤用・未登録呼び出し・完了条件未達を独立検証する実行制御を追加した。`final` を終了応答へ正規化し、同一未登録呼び出しの再実行を防止。完了時に差分・必須ファイル・テスト成功・公開受け入れ条件・API互換・既存テスト不変を検証し、未達なら `completion_rejections` を記録して続行する。公開 API の例外型契約を AST 比較へ追加。残りステップのチェックポイント・再計画イベント・進捗要約による履歴圧縮を追加した。既存 Benchmark v2 とは別に未見 holdout 4課題（`--suite unseen`）を追加し、改善前後比較用の指標をレポートへ記録する。
 - 安全: ローカル Ollama と独立ワークスペースのみ。既存テスト・秘密情報・外部パス・任意シェルの制限を維持し、完了検証はファイル内容や秘密情報を出力しない。有料 API・外部公開・既存レポート変更なし。
 - テスト: ruff 成功、`tests/test_completion_verification.py` / `tests/test_agent_unseen_benchmark.py` / `tests/test_local_coding_agent.py` / `tests/test_api_contract.py` 38 passed、全体 713 passed（既存の日付依存 `tests/test_study_cli.py::test_study_exam_json` 1件のみ失敗、本変更と無関係）。
+- PR: 作成予定
+
+
+### 2026-12-21 #241 Coding Agent Execution Trace System
+
+- 変更: `core/execution_trace.py`（新規）, `agents/local_coding_agent.py`, `core/agent_control.py`, `services/gui_server.py`, `ryotaos/agent_cli.py`, `tests/test_agent_execution_trace.py`（新規）, `docs/execution_trace.md`（新規）, `docs/agent_control_center.md`, `docs/execution_quality.md`, `docs/current_status.md`, `README.md`
+- 内容: 1 実行ごとに uuid4 ベースの一意な `trace_id` を付与し、`TASK_STARTED` / `TOOL_CALLED` / `TOOL_COMPLETED` / `FILE_CHANGED` / `TEST_COMPLETED` / `AUTO_FIX_ATTEMPTED` / `STEP_LIMIT_REACHED` / `COMPLETION_VERIFIED` / `TASK_COMPLETED` / `TASK_FAILED` を `data/logs/execution_traces.jsonl` へ記録する。`control_center` に `execution_traces` / `execution_trace_models` / `execution_trace_meta` を追加し、`/control` と `agent control` で trace 一覧、最新タイムライン、モデル使用量、失敗原因、Security、完了判定を読み取り専用表示する。
+- 安全: イベントごとの allowlist のみ保存し、Tool の生出力・ファイル本文・プロンプト/応答本文・API キー・パスワード・秘密情報・絶対パスを保存しない。ワークスペースと絶対パスはハッシュ化し、読み取り時にも allowlist と秘密情報サニタイズを再適用する。破損 JSON・未知イベント・不正時刻はスキップし、存在しないログ・DB・ディレクトリを作成しない。GUI は既存のエスケープと loopback 制限を維持する。
+- テスト: ruff 成功、`pytest` 724 passed（`tests/test_agent_execution_trace.py` 10 件追加。正常・Tool 失敗・不正 Tool・Auto-fix 失敗・max_steps・完了未達・同時実行・同一Agent再実行・破損ログ・秘密情報混入防止・DB未作成を確認）。
 - PR: 作成予定

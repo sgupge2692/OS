@@ -442,11 +442,12 @@ python3 -m ryotaos code e2e --task "React + FastAPI + SQLiteで筋トレ管理We
 - 自然言語から TODO / 筋トレ管理 Web アプリの生成・テスト・修正・ローカル起動・Docker Compose・Multi-Agent レビュー保存まで検証する `code e2e`
 - 8 課題（バグ修正・pytest 調査・FastAPI・SQLite・React・TypeScript・Web アプリ生成・リファクタリング）を独立ワークスペースで実行し、成功率・時間・トークン・メモリ・セキュリティ違反を測る `code benchmark`。改善前後比較用の未見 holdout 4 課題は `code benchmark --suite unseen`
 - `final` は Tool ではなく終了応答として正規化し、登録済み Tool のみ実行する。完了時は差分・必須ファイル・テスト成功・公開 API 互換・既存テスト不変を独立検証し、未達なら完了を拒否して不足条件を返す（`docs/execution_quality.md`）
+- 実行を一意な `trace_id` で `data/logs/execution_traces.jsonl` に記録し、Tool・ファイル変更・テスト・Auto-fix・max_steps・完了判定の根拠を `/control` の実行トレース節で読み取り専用表示する。生出力・ファイル本文・秘密情報・絶対パスは保存しない（`docs/execution_trace.md`）
 - 残りステップ・進捗チェックポイント・再計画イベントを記録し、履歴が長い場合は進捗要約で圧縮する Step Budget を備える。同一の未登録 Tool 呼び出しは再実行しない
 - Coding Agent の失敗を分類・サニタイズ保存し、次回の同種タスクへ安全な固定ガイダンスだけを適用する Failure Learning（`code agent` / `code auto` で自動適用、`code failures` で確認）。安全ルール・承認は緩和しない
 - タスク種別・難易度・リスクから8役職の動的チームを選択し、選択/除外理由とリスク根拠を記録する `code team` / `code design --llm --team`。安全ルールは緩和せず、高リスク時は承認を追加する
 - 必要な役職だけを選んで会議を進行し、意見・不一致・CEO の最終決定・実行計画案を返す `code meeting`。役職数・呼び出し数・時間の上限と、高リスク時の停止・承認要求を備え、結果は常に未承認・実行不可
-- 詳細: `docs/local_coding_agent.md` / `docs/execution_quality.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/agent_benchmark.md` / `docs/failure_learning.md` / `docs/team_selection.md` / `docs/meeting_orchestrator.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
+- 詳細: `docs/local_coding_agent.md` / `docs/execution_quality.md` / `docs/model_evaluation.md` / `docs/agent_performance_evaluation.md` / `docs/agent_benchmark.md` / `docs/execution_trace.md` / `docs/failure_learning.md` / `docs/team_selection.md` / `docs/meeting_orchestrator.md` / `docs/autonomous_development.md` / `docs/coding_agent_e2e.md` / `docs/local_llm_role_review.md`
 
 ### Web App Generator (CLI)
 自然言語の仕様から、ローカルで起動できるフルスタック TODO アプリまたは筋トレ管理アプリ（FastAPI + SQLite + React/Vite + Docker Compose）を `data/workspace` 配下に生成する。筋トレ管理は複数ページ（記録 / 履歴 / 分析）、CRUD、フォーム検証、成長グラフ、API 接続、backend/frontend テスト、README、ローカル起動確認まで含む。
@@ -496,7 +497,7 @@ python3 -m ryotaos focus suggest --days 7
 - Adaptive Focus は `focus adaptive show` で時間帯・アプリ切り替え・休憩復帰を根拠付きで提案し、`focus adaptive apply --confirm` または GUI 承認フローでのみローカル設定を変更する（自動変更・強制制限なし）
 - Focus Experiment は `focus experiment create/record/compare` で条件 A/B の集中時間・中断・進捗・主観評価・疲労を比較する（自己記録の傾向であり結論を断定しない）
 - macOS のアプリ強制制限は未実装（調査結果と前提条件は `docs/macos_app_restriction.md`。OS 回避や強制終了は行わない）
-- Agent Control Center は `agent control` と `/control` で Agent 別実行履歴・Skill 履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況（トークン・推論時間）を表示する。`/control` ではタスクを入力して8役職の設計レビュー（意見・根拠・懸念・代替案・意見の相違・最終判断・承認待ち・最新テスト結果）に加え、自律開発タスクの状態・レビュー・意見の相違・テスト・再試行・工程別時間・トークン・高リスク承認状況も読み取り専用で確認できる（`docs/agent_control_center.md`）
+- Agent Control Center は `agent control` と `/control` で Agent 別実行履歴・Skill 履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況（トークン・推論時間）・Coding Agent 実行トレース（trace_id 単位のタイムライン、失敗原因、完了判定、Security）を表示する。`/control` ではタスクを入力して8役職の設計レビュー（意見・根拠・懸念・代替案・意見の相違・最終判断・承認待ち・最新テスト結果）に加え、自律開発タスクの状態・レビュー・意見の相違・テスト・再試行・工程別時間・トークン・高リスク承認状況も読み取り専用で確認できる（`docs/agent_control_center.md`）
 - Focus × Study 連携は `focus study tasks/start/review/finish` で学習タスクから集中を開始し、終了後のユーザー完了確認でのみ学習履歴を更新・未完了分を繰り越す（`docs/focus_study_integration.md`）
 - ローカル GUI は PWA manifest / Service Worker により iPhone のホーム画面に追加できる。`gui --readiness` で接続準備を確認でき、個人データはキャッシュせず、公開設定・認証は変更しない（`docs/pwa_iphone.md`）
 - LLM・有料 API・外部送信なし。全コマンドで `--json` 対応

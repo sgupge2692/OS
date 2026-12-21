@@ -1,7 +1,7 @@
 # Agent Control Center（読み取り専用）
 
-最終更新: 2026-12-19
-Issue: #150 / #186 / #194 / #216
+最終更新: 2026-12-21
+Issue: #150 / #186 / #194 / #216 / #241
 
 ## 1. 目的
 
@@ -19,6 +19,7 @@ Agent と講義ジョブの稼働状況、承認待ち操作、実行履歴、�
 | Skill 呼び出し履歴 | Skill ごとの呼び出し回数・エラー・平均時間・最終実行 | 同上 |
 | Tool Calling 成功率 | Tool ごとの呼び出し・成功・失敗・成功率・平均時間 | `data/logs/coding_agent.jsonl` |
 | モデル使用状況 | モデルごとの実行回数・エラー・平均時間・推論平均時間・トークン input/output/合計・最終状態 | `data/logs/coding_agent.jsonl` |
+| 実行トレース | trace_id ごとの Tool 呼び出し、ファイル変更、テスト、Auto-fix、max_steps、完了判定、失敗原因、Security、トークン、モデル使用量、最新タイムライン | `data/logs/execution_traces.jsonl` |
 | 実行中の自律開発タスク | 現在実行中・承認待ちのタスク、状態、工程、ブランチ、承認状態 | `data/logs/autonomous_development.jsonl`、`data/gui_operations.db` |
 | 自律開発タスク履歴 | タスクごとの状態・工程・テスト結果・コードレビュー・再試行回数・工程別時間・トークン・承認 ID | 同上 |
 | レビュー・意見の相違・Security | 設計/コードレビュー判定、承認要否、意見の相違観点、レビュー指摘、Security 指摘、merge 許可、承認状態 | 同上 |
@@ -63,6 +64,23 @@ Autonomous Development Loop（`docs/autonomous_development.md`）の状況を表
 
 承認・実行・停止は行わない。承認は既存の Approval Center または CLI `code auto-approve` で行う。
 
+### 実行トレース表示
+
+`data/logs/execution_traces.jsonl` を読み取り専用で集約し、Coding Agent の実行根拠を表示する
+（詳細は `docs/execution_trace.md`）。
+
+- 実行トレース一覧: Trace ID、開始時刻、状態、モデル、タスク種別、実行時間、Step、Tool 呼び出し/失敗、
+  変更ファイル数、テスト結果、Auto-fix 試行、Security 違反、トークン合計、失敗原因
+- 最新トレースのタイムライン: TASK_STARTED / TOOL_CALLED / TOOL_COMPLETED / FILE_CHANGED /
+  TEST_COMPLETED / AUTO_FIX_ATTEMPTED / STEP_LIMIT_REACHED / COMPLETION_VERIFIED /
+  TASK_COMPLETED / TASK_FAILED
+- 実行トレース モデル使用量: モデル別の実行数、失敗数、平均実行時間、トークン、推論時間、
+  LLM 呼び出し回数、Security 違反
+- ログが存在しない場合はファイルを作成せず空表示にする。破損 JSON・未知イベント・不正時刻は
+  スキップし、既存の読み取り専用制約を維持する。
+- Tool の生出力、ファイル本文、秘密情報、パスワード、絶対パスは保存・表示しない。
+  ワークスペースや絶対パスはハッシュへ置換し、パスワード等の秘密情報パターンは再サニタイズする。
+
 ## 3. 安全設計
 
 - 既存 SQLite は `mode=ro` と `PRAGMA query_only=ON` で読み取る。
@@ -105,13 +123,14 @@ Autonomous Development Loop（`docs/autonomous_development.md`）の状況を表
 ## 5.1 テスト
 
 ```bash
-python -m pytest tests/test_agent_control.py tests/test_gui_server.py tests/test_autonomous_control.py
+python -m pytest tests/test_agent_control.py tests/test_gui_server.py tests/test_autonomous_control.py tests/test_agent_execution_trace.py
 ```
 
 - `/control` の Multi-Agent セクション・未入力時の案内
 - タスク入力時の意見・根拠・懸念・代替案・意見の相違・最終判断・承認待ち・テスト結果
 - 読み取り専用・CSP・既存 Control Center 集計の維持
 - 自律開発タスク・レビュー・意見の相違・テスト・再試行・時間・トークン・高リスク承認状態の集約と表示
+- 実行トレースの正常・失敗・max_steps・完了未達・同時実行・破損ログ・秘密情報防止・DB未作成
 
 ## 6. 非目標
 

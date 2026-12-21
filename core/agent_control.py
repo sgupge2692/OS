@@ -16,6 +16,7 @@ from pathlib import Path
 
 from agents.coding_agent import CodingError, agent_status
 from core.config import Settings
+from core.execution_trace import TRACE_LOG_NAME, normalize_event
 from core.state import ACTIVE_STATUSES
 from core.state import STATUSES as JOB_STATUSES
 from services.downloads_watcher import watcher_status
@@ -29,6 +30,8 @@ PENDING_STATUSES = ("DRAFT", "PREVIEWED", "PREVIEW_STALE", "APPROVED", "EXECUTIN
 ERROR_STATUSES = ("FAILED", "EXECUTION_UNKNOWN")
 HISTORY_LIMIT = 20
 ANALYTICS_LIMIT = 500
+TRACE_EVENT_LIMIT = 5000
+TRACE_TIMELINE_LIMIT = 200
 RECENT_WINDOW_MINUTES = 5
 SUCCESS_STATUSES = ("ok", "completed")
 FAILURE_STATUSES = ("error", "failed", "incomplete")
@@ -407,6 +410,229 @@ def _coding_log(settings: Settings, *, limit: int = ANALYTICS_LIMIT) -> dict:
                 )
             )
     result["recent"] = list(reversed(entries))
+    return result
+
+
+def _trace_int(value: object) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _summarize_trace(trace_id: str, events: list[dict]) -> dict:
+    ordered = sorted(
+        events,
+        key=lambda item: (str(item.get("timestamp") or ""), _trace_int(item.get("seq"))),
+    )
+    start = next(
+        (item for item in ordered if item.get("event") == "TASK_STARTED"), None
+    )
+    end = next(
+        (
+            item
+            for item in reversed(ordered)
+            if item.get("event") in ("TASK_COMPLETED", "TASK_FAILED")
+        ),
+        None,
+    )
+    start_data = (start or {}).get("data") or {}
+    end_data = (end or {}).get("data") or {}
+    tool_counts: dict[str, int] = {}
+    tool_failures = 0
+    security_violations = 0
+    error_codes: list[str] = []
+    test_events: list[dict] = []
+    files_changed: list[str] = []
+    fix_attempts = 0
+    last_test: dict | None = None
+    completion: dict | None = None
+    step_limit: dict | None = None
+    for item in ordered:
+        event = item.get("event")
+        data = item.get("data") or {}
+        if event == "TOOL_CALLED":
+            tool = str(data.get("tool") or "")
+            tool_counts[tool] = tool_counts.get(tool, 0) + 1
+        elif event == "TOOL_COMPLETED":
+            if not data.get("ok"):
+                tool_failures += 1
+                code = str(data.get("error_code") or "")
+                if code and code not in error_codes:
+                    error_codes.append(code)
+            if data.get("security_violation"):
+                security_violations += 1
+        elif event == "FILE_CHANGED":
+            path = str(data.get("path") or "")
+            if path and path not in files_changed:
+                files_changed.append(path)
+        elif event == "TEST_COMPLETED":
+            last_test = {
+                "step": _trace_int(data.get("step")),
+                "auto": bool(data.get("auto")),
+                "ok": bool(data.get("ok")),
+                "outcome": str(data.get("outcome") or ""),
+                "returncode": data.get("returncode"),
+                "tests_passed": _trace_int(data.get("tests_passed")),
+                "tests_failed": _trace_int(data.get("tests_failed")),
+            }
+            test_events.append(last_test)
+        elif event == "AUTO_FIX_ATTEMPTED":
+            fix_attempts += 1
+        elif event == "COMPLETION_VERIFIED":
+            completion = {
+                "step": _trace_int(data.get("step")),
+                "ok": bool(data.get("ok")),
+                "reasons": list(data.get("reasons") or []),
+                "rejection_count": _trace_int(data.get("rejection_count")),
+                "api_compatible": bool(data.get("api_compatible")),
+                "tests_unchanged": bool(data.get("tests_unchanged")),
+                "remaining_steps": _trace_int(data.get("remaining_steps")),
+            }
+        elif event == "STEP_LIMIT_REACHED":
+            step_limit = {
+                "step": _trace_int(data.get("step")),
+                "max_steps": _trace_int(data.get("max_steps")),
+                "used_steps": _trace_int(data.get("used_steps")),
+                "remaining_steps": _trace_int(data.get("remaining_steps")),
+                "reason": str(data.get("reason") or ""),
+            }
+    end_tests_passed = _trace_int(end_data.get("tests_passed"))
+    end_tests_failed = _trace_int(end_data.get("tests_failed"))
+    if end is None and last_test is not None:
+        end_tests_passed = last_test["tests_passed"]
+        end_tests_failed = last_test["tests_failed"]
+    end_error_codes = list(end_data.get("error_codes") or [])
+    for code in end_error_codes:
+        if code not in error_codes:
+            error_codes.append(code)
+    status = str(end_data.get("status") or ("in_progress" if start else "unknown"))
+    started_at = ordered[0].get("timestamp") if ordered else ""
+    finished_at = ordered[-1].get("timestamp") if ordered else ""
+    return {
+        "trace_id": trace_id,
+        "started_at": started_at,
+        "finished_at": finished_at if end is not None else None,
+        "status": status,
+        "model": str(end_data.get("model") or start_data.get("model") or ""),
+        "task_type": str(start_data.get("task_type") or ""),
+        "workspace": str(start_data.get("workspace") or ""),
+        "duration_ms": _trace_int(end_data.get("duration_ms")),
+        "steps": _trace_int(end_data.get("steps") or start_data.get("max_steps")),
+        "max_steps": _trace_int(start_data.get("max_steps")),
+        "max_fixes": _trace_int(start_data.get("max_fixes")),
+        "tool_calls": sum(tool_counts.values()),
+        "tool_failures": tool_failures,
+        "tool_counts": tool_counts,
+        "files_changed": files_changed,
+        "files_changed_count": _trace_int(end_data.get("files_changed_count"))
+        or len(files_changed),
+        "test_runs": len(test_events),
+        "tests_passed": end_tests_passed,
+        "tests_failed": end_tests_failed,
+        "last_test": last_test,
+        "fixes": _trace_int(end_data.get("fixes")) or fix_attempts,
+        "fix_attempts": fix_attempts,
+        "step_limit": step_limit,
+        "completion": completion,
+        "failure_category": str(end_data.get("failure_category") or ""),
+        "error_codes": error_codes[:10],
+        "security_violations": max(
+            security_violations,
+            _trace_int(end_data.get("security_violations")),
+        ),
+        "invalid_tool_calls": _trace_int(end_data.get("invalid_tool_calls")),
+        "tokens_in": _trace_int(end_data.get("tokens_in")),
+        "tokens_out": _trace_int(end_data.get("tokens_out")),
+        "inference_ms": _trace_int(end_data.get("inference_ms")),
+        "llm_calls": _trace_int(end_data.get("llm_calls")),
+        "event_count": len(ordered),
+        "events": ordered[-TRACE_TIMELINE_LIMIT:],
+        "events_truncated": len(ordered) > TRACE_TIMELINE_LIMIT,
+    }
+
+
+def _execution_trace_models(traces: list[dict]) -> list[dict]:
+    stats: dict[str, dict] = {}
+    for trace in traces:
+        model = str(trace.get("model") or "")
+        if not model:
+            continue
+        item = stats.setdefault(
+            model,
+            {
+                "model": model,
+                "runs": 0,
+                "failures": 0,
+                "duration_ms": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "inference_ms": 0,
+                "llm_calls": 0,
+                "security_violations": 0,
+            },
+        )
+        item["runs"] += 1
+        if trace.get("status") != "completed":
+            item["failures"] += 1
+        item["duration_ms"] += _trace_int(trace.get("duration_ms"))
+        item["tokens_in"] += _trace_int(trace.get("tokens_in"))
+        item["tokens_out"] += _trace_int(trace.get("tokens_out"))
+        item["inference_ms"] += _trace_int(trace.get("inference_ms"))
+        item["llm_calls"] += _trace_int(trace.get("llm_calls"))
+        item["security_violations"] += _trace_int(
+            trace.get("security_violations")
+        )
+    models: list[dict] = []
+    for item in stats.values():
+        item["avg_duration_ms"] = round(item["duration_ms"] / item["runs"])
+        models.append(item)
+    models.sort(key=lambda item: (-item["runs"], item["model"]))
+    return models
+
+
+def _execution_traces(settings: Settings, *, limit: int = HISTORY_LIMIT) -> dict:
+    path = settings.data_root / "logs" / TRACE_LOG_NAME
+    result: dict = {
+        "available": path.exists(),
+        "traces": [],
+        "models": [],
+        "event_count": 0,
+        "skipped": 0,
+    }
+    if not path.exists():
+        return result
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            lines = deque(handle, maxlen=TRACE_EVENT_LIMIT)
+    except OSError as exc:
+        result["error"] = f"実行トレースを読み取れません: {type(exc).__name__}"
+        return result
+    grouped: dict[str, list[dict]] = {}
+    skipped = 0
+    for line in lines:
+        try:
+            raw = json.loads(line)
+        except (TypeError, ValueError):
+            skipped += 1
+            continue
+        entry = normalize_event(raw)
+        if entry is None:
+            skipped += 1
+            continue
+        grouped.setdefault(entry["trace_id"], []).append(entry)
+    traces = [
+        _summarize_trace(trace_id, events)
+        for trace_id, events in grouped.items()
+    ]
+    traces.sort(
+        key=lambda item: (str(item.get("started_at") or ""), item["trace_id"]),
+        reverse=True,
+    )
+    result["traces"] = traces[:limit]
+    result["models"] = _execution_trace_models(traces)
+    result["event_count"] = sum(item["event_count"] for item in traces)
+    result["skipped"] = skipped
     return result
 
 
@@ -1074,6 +1300,7 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
     autonomous = _autonomous_tasks(settings)
     benchmark = _benchmark_reports(settings)
     review_comparisons = _review_comparisons(settings)
+    execution_trace = _execution_traces(settings)
     analytics_entries = _analytics_entries(settings)
     agent_analytics = _agent_analytics(analytics_entries)
     main_analytics = next(
@@ -1183,4 +1410,12 @@ def control_center(settings: Settings, *, now: datetime | None = None) -> dict:
         "benchmark_latest": benchmark.get("latest"),
         "review_comparisons": review_comparisons.get("comparisons", []),
         "review_comparison_latest": review_comparisons.get("latest"),
+        "execution_traces": execution_trace.get("traces", []),
+        "execution_trace_models": execution_trace.get("models", []),
+        "execution_trace_meta": {
+            "available": execution_trace.get("available", False),
+            "event_count": execution_trace.get("event_count", 0),
+            "skipped": execution_trace.get("skipped", 0),
+            "error": execution_trace.get("error"),
+        },
     }

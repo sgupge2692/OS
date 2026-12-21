@@ -30,6 +30,18 @@ from core.exam_generator import (
     read_source,
     weakness_analysis,
 )
+from core.execution_trace import (
+    AUTO_FIX_ATTEMPTED,
+    COMPLETION_VERIFIED,
+    FILE_CHANGED,
+    STEP_LIMIT_REACHED,
+    TASK_COMPLETED,
+    TASK_FAILED,
+    TASK_STARTED,
+    TEST_COMPLETED,
+    TOOL_CALLED,
+    TOOL_COMPLETED,
+)
 from core.gui_data import (
     TIMEZONE,
     career_page,
@@ -399,6 +411,84 @@ TODO_STATUS_LABELS = {
 def _badge(value, tone: str = "") -> Html:
     css = f"badge {tone}".strip()
     return Html(f'<span class="{css}">{escape(str(value))}</span>')
+
+
+def _trace_event_detail(event: dict) -> str:
+    name = str(event.get("event") or "")
+    data = event.get("data") or {}
+    step = data.get("step")
+    prefix = f"step {step} / " if step not in (None, "") else ""
+    if name == TASK_STARTED:
+        return (
+            f"model={data.get('model') or '-'} / task={data.get('task_type') or '-'} / "
+            f"max_steps={data.get('max_steps') or '-'} / "
+            f"max_fixes={data.get('max_fixes') or '-'}"
+        )
+    if name == TOOL_CALLED:
+        return (
+            f"tool={data.get('tool') or '-'}"
+            + (" / 自動テスト" if data.get("auto") else "")
+        )
+    if name == TOOL_COMPLETED:
+        text = f"tool={data.get('tool') or '-'} / {'成功' if data.get('ok') else '失敗'}"
+        if data.get("error_code"):
+            text += f" / {data.get('error_code')}"
+        if data.get("error_category"):
+            text += f" ({data.get('error_category')})"
+        if data.get("security_violation"):
+            text += " / Security違反"
+        text += f" / {data.get('duration_ms') or 0}ms"
+        return text
+    if name == FILE_CHANGED:
+        return (
+            f"{data.get('path') or '-'} / tool={data.get('tool') or '-'} / "
+            f"変更 {data.get('changed_files_count') or 0} 件"
+        )
+    if name == TEST_COMPLETED:
+        return (
+            f"{'自動' if data.get('auto') else '手動'}テスト / "
+            f"{data.get('outcome') or '-'} / "
+            f"{data.get('tests_passed') or 0}pass "
+            f"{data.get('tests_failed') or 0}fail"
+            + (
+                f" / rc={data.get('returncode')}"
+                if data.get("returncode") is not None
+                else ""
+            )
+        )
+    if name == AUTO_FIX_ATTEMPTED:
+        return (
+            f"attempt {data.get('attempt') or 0}/{data.get('max_fixes') or 0} / "
+            f"failed_tests={data.get('failed_tests') or 0} / "
+            f"{data.get('outcome') or '-'}"
+        )
+    if name == STEP_LIMIT_REACHED:
+        return (
+            f"reason={data.get('reason') or '-'} / "
+            f"step {data.get('used_steps') or 0}/{data.get('max_steps') or 0} / "
+            f"残り {data.get('remaining_steps') or 0}"
+        )
+    if name == COMPLETION_VERIFIED:
+        reasons = (
+            " / ".join(str(item) for item in data.get("reasons") or [])
+            or "問題なし"
+        )
+        return (
+            f"{'OK' if data.get('ok') else '未達'} / {reasons} / "
+            f"却下 {data.get('rejection_count') or 0} 回"
+        )
+    if name in (TASK_COMPLETED, TASK_FAILED):
+        return (
+            f"status={data.get('status') or '-'} / model={data.get('model') or '-'} / "
+            f"{data.get('duration_ms') or 0}ms / steps={data.get('steps') or 0} / "
+            f"変更 {data.get('files_changed_count') or 0} / "
+            f"{data.get('tests_passed') or 0}pass {data.get('tests_failed') or 0}fail / "
+            f"fixes={data.get('fixes') or 0} / "
+            f"failure={data.get('failure_category') or '-'} / "
+            f"token {data.get('tokens_in') or 0}→{data.get('tokens_out') or 0} / "
+            f"security={data.get('security_violations') or 0}"
+        )
+    return prefix + " / ".join(f"{key}={value}" for key, value in data.items())
 
 
 def _progress(pct) -> Html:
@@ -1840,6 +1930,104 @@ def render_control(settings: Settings, review_task: str = "") -> str:
         ]
         for item in data.get("coding_history") or []
     ]
+    execution_traces = data.get("execution_traces") or []
+    execution_trace_models = data.get("execution_trace_models") or []
+    execution_trace_meta = data.get("execution_trace_meta") or {}
+    latest_trace = execution_traces[0] if execution_traces else {}
+    trace_status_tones = {
+        "completed": "ok",
+        "incomplete": "danger",
+        "error": "danger",
+        "in_progress": "warn",
+        "unknown": "",
+    }
+    trace_event_tones = {
+        TASK_COMPLETED: "ok",
+        TASK_FAILED: "danger",
+        STEP_LIMIT_REACHED: "danger",
+        AUTO_FIX_ATTEMPTED: "warn",
+    }
+    trace_cards = [
+        _card(
+            "実行トレース",
+            _num(len(execution_traces)),
+            f"イベント {execution_trace_meta.get('event_count', 0)} / "
+            f"破損スキップ {execution_trace_meta.get('skipped', 0)}",
+        ),
+        _card(
+            "最新トレース",
+            str(latest_trace.get("status") or "-"),
+            f"trace {latest_trace.get('trace_id') or '-'} / "
+            f"{latest_trace.get('model') or '-'} / "
+            f"{_ms_text(latest_trace.get('duration_ms'))}",
+        ),
+        _card(
+            "トレース対象モデル",
+            _num(len(execution_trace_models)),
+            "ローカル Ollama 実行",
+        ),
+        _card(
+            "Security違反（トレース）",
+            _num(sum(int(item.get("security_violations") or 0) for item in execution_traces)),
+            "ツール実行時の検出数",
+        ),
+    ]
+    execution_trace_rows = [
+        [
+            trace.get("trace_id"),
+            trace.get("started_at"),
+            _badge(
+                trace.get("status"),
+                trace_status_tones.get(str(trace.get("status")), ""),
+            ),
+            trace.get("model"),
+            trace.get("task_type"),
+            _ms_text(trace.get("duration_ms")),
+            f"{trace.get('steps', 0)}/{trace.get('max_steps', 0)}",
+            f"{trace.get('tool_calls', 0)} (失敗 {trace.get('tool_failures', 0)})",
+            trace.get("files_changed_count", 0),
+            f"{trace.get('tests_passed', 0)}pass/{trace.get('tests_failed', 0)}fail",
+            trace.get("fix_attempts", 0),
+            trace.get("security_violations", 0),
+            f"{int(trace.get('tokens_in') or 0) + int(trace.get('tokens_out') or 0):,}",
+            " / ".join(
+                part
+                for part in (
+                    str(trace.get("failure_category") or ""),
+                    ", ".join(str(code) for code in trace.get("error_codes") or []),
+                )
+                if part
+            )
+            or "-",
+        ]
+        for trace in execution_traces
+    ]
+    trace_timeline_rows = [
+        [
+            event.get("timestamp"),
+            _badge(
+                event.get("event"),
+                trace_event_tones.get(str(event.get("event")), ""),
+            ),
+            _trace_event_detail(event),
+        ]
+        for event in latest_trace.get("events") or []
+    ]
+    execution_trace_model_rows = [
+        [
+            item.get("model"),
+            item.get("runs"),
+            item.get("failures"),
+            _ms_text(item.get("avg_duration_ms")),
+            item.get("tokens_in", 0),
+            item.get("tokens_out", 0),
+            int(item.get("tokens_in") or 0) + int(item.get("tokens_out") or 0),
+            _ms_text(item.get("inference_ms")),
+            item.get("llm_calls", 0),
+            item.get("security_violations", 0),
+        ]
+        for item in execution_trace_models
+    ]
     agent_analytics_rows = [
         [
             item.get("agent"),
@@ -2370,6 +2558,49 @@ def render_control(settings: Settings, review_task: str = "") -> str:
 <div class="section">{_table(["分類", "件数", "例"], category_rows)}</div>
 <h2>Main Agent 実行履歴</h2>
 <div class="section">{_table(["日時", "Skill", "結果", "種別", "時間(ms)", "メッセージ"], history_rows)}</div>
+<h2>実行トレース（Execution Trace）</h2>
+<p class="muted">Coding Agent の Tool 呼び出し、ファイル変更、テスト、Auto-fix、
+max_steps、完了判定の根拠を trace_id 単位で表示します。
+allowlist の安全な項目のみで、生出力・ファイル本文・秘密情報は含みません。</p>
+<div class="grid">{"".join(trace_cards)}</div>
+<h3>直近の実行トレース</h3>
+<div class="section">{_table(
+  [
+    "Trace ID",
+    "開始",
+    "状態",
+    "モデル",
+    "タスク種別",
+    "実行時間",
+    "Step",
+    "Tool回数(失敗)",
+    "変更ファイル",
+    "テスト",
+    "Auto-fix試行",
+    "Security",
+    "トークン合計",
+    "失敗原因",
+  ],
+  execution_trace_rows,
+)}</div>
+<h3>最新トレースのタイムライン（{escape(str(latest_trace.get("trace_id") or "なし"))}）</h3>
+<div class="section">{_table(["時刻", "イベント", "詳細"], trace_timeline_rows)}</div>
+<h3>実行トレース モデル使用量</h3>
+<div class="section">{_table(
+  [
+    "モデル",
+    "実行",
+    "失敗",
+    "平均実行",
+    "トークン(input)",
+    "トークン(output)",
+    "トークン合計",
+    "推論合計",
+    "LLM呼び出し",
+    "Security違反",
+  ],
+  execution_trace_model_rows,
+)}</div>
 <h2>Local Coding Agent 実行履歴</h2>
 <div class="section">{_table(["日時", "結果", "モデル", "時間(ms)", "概要"], coding_history_rows)}</div>
 <h2>エラー</h2>

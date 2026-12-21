@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +26,26 @@ from core.completion_verification import (
     build_completion_feedback,
     snapshot_workspace_files,
     verify_task_completion,
+)
+from core.execution_trace import (
+    AUTO_FIX_ATTEMPTED,
+    COMPLETION_VERIFIED,
+    FILE_CHANGED,
+    STEP_LIMIT_REACHED,
+    TASK_COMPLETED,
+    TASK_FAILED,
+    TASK_STARTED,
+    TEST_COMPLETED,
+    TOOL_CALLED,
+    TOOL_COMPLETED,
+    TRACE_LOG_NAME,
+    ExecutionTraceRecorder,
+    classify_tool_error,
+    count_security_violations,
+    is_security_violation,
+    latest_test_counts,
+    test_counts_from_text,
+    unique_error_codes,
 )
 from core.llm import ChatResult, LLMProvider
 from core.step_budget import (
@@ -44,6 +65,7 @@ from core.tools import (
     build_tool_registry,
     detect_test_command,
 )
+from services.failure_learning import classify_failure, detect_task_type
 
 MAX_STEPS = 16
 MAX_FIX_ATTEMPTS = 3
@@ -108,6 +130,8 @@ class CodingAgentResult:
     completion_verification: dict = field(default_factory=dict)
     completion_rejections: list[dict] = field(default_factory=list)
     step_budget: dict = field(default_factory=dict)
+    trace_id: str = ""
+    execution_trace: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -142,6 +166,7 @@ class CodingAgentResult:
             "completion_verification": dict(self.completion_verification),
             "completion_rejections": list(self.completion_rejections),
             "step_budget": dict(self.step_budget),
+            "trace_id": self.trace_id,
         }
 
 
@@ -308,6 +333,51 @@ def _test_outcome(result: ToolResult) -> tuple[str, dict | None]:
     return "failed", output
 
 
+def _record_tool_trace(
+    recorder: ExecutionTraceRecorder,
+    *,
+    tool: str,
+    entry: dict,
+    step: int,
+    auto: bool = False,
+) -> None:
+    recorder.record(TOOL_CALLED, tool=tool, step=step, auto=auto)
+    error_code = entry.get("error_code")
+    raw_error = str(entry.get("error") or "")
+    recorder.record(
+        TOOL_COMPLETED,
+        tool=tool,
+        step=step,
+        auto=auto,
+        ok=bool(entry.get("ok")),
+        duration_ms=entry.get("duration_ms") or 0,
+        error_code=error_code or "",
+        error_category=classify_tool_error(error_code),
+        security_violation=is_security_violation(error_code, raw_error),
+    )
+
+
+def _record_test_trace(
+    recorder: ExecutionTraceRecorder,
+    *,
+    step: int,
+    auto: bool,
+    outcome: str,
+    output: dict | None,
+) -> None:
+    counts = test_counts_from_text(str((output or {}).get("output") or ""))
+    recorder.record(
+        TEST_COMPLETED,
+        step=step,
+        auto=auto,
+        ok=outcome in ("passed", "no_tests"),
+        outcome=outcome,
+        returncode=(output or {}).get("returncode"),
+        tests_passed=counts["passed"],
+        tests_failed=counts["failed"],
+    )
+
+
 def _trim_messages(messages: list[dict]) -> list[dict]:
     if len(messages) <= 24:
         return messages
@@ -383,6 +453,7 @@ class LocalCodingAgent:
         failure_learning_file: Path | None = None,
         enforce_api_contract: bool | None = None,
         tool_prompt_profile: str = "standard",
+        trace_file: Path | None = None,
     ) -> None:
         if max_steps < 1:
             raise CodingAgentRunError("max_steps は 1 以上です")
@@ -407,15 +478,20 @@ class LocalCodingAgent:
         self.failure_learning_file = failure_learning_file
         self.enforce_api_contract = enforce_api_contract
         self.tool_prompt_profile = tool_prompt_profile
-        self.trace_id = hashlib.sha256(
-            f"{self.workspace}:{time.time()}".encode()
-        ).hexdigest()[:12]
+        if trace_file is not None:
+            self.trace_file = Path(trace_file)
+        elif log_file is not None:
+            self.trace_file = Path(log_file).parent / TRACE_LOG_NAME
+        else:
+            self.trace_file = None
+        self.trace_id = uuid.uuid4().hex[:16]
 
     def run(
         self, task: str, *, acceptance_criteria: list[str] | None = None
     ) -> CodingAgentResult:
         if not task.strip():
             raise CodingAgentRunError("タスクが空です")
+        self.trace_id = uuid.uuid4().hex[:16]
         started = time.perf_counter()
         result = CodingAgentResult(
             status="incomplete",
@@ -423,7 +499,10 @@ class LocalCodingAgent:
             workspace=str(self.workspace),
             model=self.model,
             tool_prompt_profile=self.tool_prompt_profile,
+            trace_id=self.trace_id,
         )
+        trace = ExecutionTraceRecorder(self.trace_id, self.trace_file)
+        result.execution_trace = trace.events
         context = ToolContext(
             workspace=self.workspace,
             allow_write=True,
@@ -469,6 +548,16 @@ class LocalCodingAgent:
         )
         budget = StepBudget(max_steps=self.max_steps)
         result.step_budget = budget.as_dict()
+        trace.record(
+            TASK_STARTED,
+            model=self.model,
+            workspace=str(self.workspace),
+            task_type=detect_task_type(task),
+            max_steps=self.max_steps,
+            max_fixes=self.max_fixes,
+            tool_prompt_profile=self.tool_prompt_profile,
+            failure_learning_applied=result.failure_learning_applied,
+        )
         native_tools = _model_supports_native_tools(self.provider, self.model)
         seen: set[str] = set()
         invalid_signatures: set[str] = set()
@@ -568,7 +657,9 @@ class LocalCodingAgent:
                     result.errors.append("承認待ちの操作があるため完了できません")
                     break
                 if not tests_run or dirty_since_test:
-                    outcome, output = self._run_auto_test(context, result)
+                    outcome, output = self._run_auto_test(
+                        context, result, trace=trace, step=step
+                    )
                     tests_run = True
                     dirty_since_test = False
                     tests_failed = outcome == "failed"
@@ -585,6 +676,18 @@ class LocalCodingAgent:
                         result.fixes = fixes
                         analysis = self._record_test_failure(
                             result, output, fixes=fixes
+                        )
+                        trace.record(
+                            AUTO_FIX_ATTEMPTED,
+                            step=step,
+                            attempt=fixes,
+                            max_fixes=self.max_fixes,
+                            failed_tests=len(analysis.get("failed_tests", [])),
+                            outcome=(
+                                "limit_reached"
+                                if fixes >= self.max_fixes
+                                else "retry"
+                            ),
                         )
                         budget.note_replan(
                             step=step,
@@ -636,6 +739,16 @@ class LocalCodingAgent:
                     is not None,
                 )
                 result.completion_verification = verification
+                trace.record(
+                    COMPLETION_VERIFIED,
+                    step=step,
+                    ok=bool(verification.get("ok")),
+                    reasons=list(verification.get("reasons") or []),
+                    rejection_count=len(result.completion_rejections),
+                    api_compatible=bool(contract.get("compatible", True)),
+                    tests_unchanged=bool(integrity.get("unchanged", True)),
+                    remaining_steps=budget.remaining,
+                )
                 if not integrity.get("unchanged", True) or (
                     api_preservation_required and not contract.get("compatible", True)
                 ):
@@ -660,6 +773,14 @@ class LocalCodingAgent:
                         result.errors.append(
                             "完了検証に失敗しました: "
                             + "; ".join(verification.get("reasons") or [])
+                        )
+                        trace.record(
+                            STEP_LIMIT_REACHED,
+                            step=step,
+                            max_steps=self.max_steps,
+                            used_steps=step,
+                            remaining_steps=budget.remaining,
+                            reason="completion_verification",
                         )
                         break
                     messages.append(
@@ -724,6 +845,7 @@ class LocalCodingAgent:
                         result.tool_calls.append(entry)
                         error_code = tool_result.error_code
                         error_message = str(tool_result.error or "")
+                    _record_tool_trace(trace, tool=name, entry=entry, step=step)
                     messages.append(
                         {
                             "role": "tool",
@@ -784,6 +906,7 @@ class LocalCodingAgent:
                         "arguments": self._safe_arguments(arguments),
                     }
                     result.tool_calls.append(entry)
+                    _record_tool_trace(trace, tool=name, entry=entry, step=step)
                     messages.append(
                         {
                             "role": "tool",
@@ -832,6 +955,17 @@ class LocalCodingAgent:
                 if dedupe_key in seen:
                     result.duplicate_calls += 1
                     error = "同一ツール・同一引数の重複実行は禁止です"
+                    _record_tool_trace(
+                        trace,
+                        tool=name,
+                        entry={
+                            "ok": False,
+                            "error": error,
+                            "error_code": "duplicate_call",
+                            "duration_ms": 0,
+                        },
+                        step=step,
+                    )
                     messages.append(
                         {
                             "role": "tool",
@@ -882,6 +1016,9 @@ class LocalCodingAgent:
                             "arguments": self._safe_arguments(arguments),
                         }
                         result.tool_calls.append(entry)
+                        _record_tool_trace(
+                            trace, tool=name, entry=entry, step=step
+                        )
                         result.approval_requests.append(
                             {
                                 "type": "existing_test_modification",
@@ -927,6 +1064,7 @@ class LocalCodingAgent:
                 entry = tool_result.to_dict()
                 entry["arguments"] = self._safe_arguments(arguments)
                 result.tool_calls.append(entry)
+                _record_tool_trace(trace, tool=name, entry=entry, step=step)
                 messages.append(
                     {
                         "role": "tool",
@@ -982,6 +1120,14 @@ class LocalCodingAgent:
                     path = str((tool_result.output or {}).get("path", ""))
                     if path and path not in result.files_changed:
                         result.files_changed.append(path)
+                    if path:
+                        trace.record(
+                            FILE_CHANGED,
+                            path=path,
+                            tool=name,
+                            step=step,
+                            changed_files_count=len(result.files_changed),
+                        )
                     if result.fix_history and result.fix_history[-1].get("retest") is None:
                         result.fix_history[-1].setdefault("mutations", []).append(
                             {
@@ -994,6 +1140,13 @@ class LocalCodingAgent:
 
                 if name == "run_tests":
                     outcome, output = _test_outcome(tool_result)
+                    _record_test_trace(
+                        trace,
+                        step=step,
+                        auto=False,
+                        outcome=outcome,
+                        output=output,
+                    )
                     if outcome in ("passed", "failed", "no_tests"):
                         tests_run = True
                         dirty_since_test = False
@@ -1015,6 +1168,18 @@ class LocalCodingAgent:
                         analysis = self._record_test_failure(
                             result, output, fixes=fixes
                         )
+                        trace.record(
+                            AUTO_FIX_ATTEMPTED,
+                            step=step,
+                            attempt=fixes,
+                            max_fixes=self.max_fixes,
+                            failed_tests=len(analysis.get("failed_tests", [])),
+                            outcome=(
+                                "limit_reached"
+                                if fixes >= self.max_fixes
+                                else "retry"
+                            ),
+                        )
                         budget.note_replan(
                             step=step,
                             category="test_failure",
@@ -1027,7 +1192,9 @@ class LocalCodingAgent:
                             self._apply_contract_checks(
                                 result, before_api, before_tests, task=task
                             )
-                            self._finish(result, summary, started, task=task)
+                            self._finish(
+                                result, summary, started, task=task, trace=trace
+                            )
                             return result
                         messages.append(
                             {
@@ -1048,6 +1215,16 @@ class LocalCodingAgent:
                 break
             result.fixes = fixes
             result.step_budget = budget.as_dict()
+        else:
+            if result.status not in ("completed", "error"):
+                trace.record(
+                    STEP_LIMIT_REACHED,
+                    step=result.steps,
+                    max_steps=self.max_steps,
+                    used_steps=result.steps,
+                    remaining_steps=budget.remaining,
+                    reason="max_steps",
+                )
 
         if result.status not in ("completed", "error"):
             if summary:
@@ -1065,7 +1242,7 @@ class LocalCodingAgent:
                     result.errors.append("最大ステップ数に達しました")
         result.step_budget = budget.as_dict()
         self._apply_contract_checks(result, before_api, before_tests, task=task)
-        self._finish(result, summary, started, task=task)
+        self._finish(result, summary, started, task=task, trace=trace)
         return result
 
     def _record_test_failure(
@@ -1202,7 +1379,14 @@ class LocalCodingAgent:
                 safe[key] = value
         return safe
 
-    def _run_auto_test(self, context: ToolContext, result: CodingAgentResult) -> tuple[str, dict | None]:
+    def _run_auto_test(
+        self,
+        context: ToolContext,
+        result: CodingAgentResult,
+        *,
+        trace: ExecutionTraceRecorder | None = None,
+        step: int = 0,
+    ) -> tuple[str, dict | None]:
         if detect_test_command(self.workspace) is None:
             return "", None
         tool_result = self.registry.execute("run_tests", {}, context)
@@ -1210,6 +1394,17 @@ class LocalCodingAgent:
         entry["auto"] = True
         result.tool_calls.append(entry)
         outcome, output = _test_outcome(tool_result)
+        if trace is not None:
+            _record_tool_trace(
+                trace, tool="run_tests", entry=entry, step=step, auto=True
+            )
+            _record_test_trace(
+                trace,
+                step=step,
+                auto=True,
+                outcome=outcome,
+                output=output,
+            )
         if outcome in ("passed", "failed", "no_tests"):
             result.tests.append(
                 {
@@ -1228,6 +1423,7 @@ class LocalCodingAgent:
         started: float,
         *,
         task: str = "",
+        trace: ExecutionTraceRecorder | None = None,
     ) -> None:
         result.summary = result.summary or summary or "完了していません"
         result.duration_ms = int((time.perf_counter() - started) * 1000)
@@ -1245,6 +1441,38 @@ class LocalCodingAgent:
                     result.failure_category = str(record["category"])
             except Exception:
                 result.failure_category = None
+        if trace is not None:
+            tests_passed, tests_failed = latest_test_counts(result)
+            failure_category = result.failure_category
+            if failure_category is None and result.status != "completed":
+                try:
+                    failure_category = classify_failure(
+                        result.to_dict(), task=task
+                    )
+                except Exception:
+                    failure_category = None
+            event = (
+                TASK_COMPLETED if result.status == "completed" else TASK_FAILED
+            )
+            trace.record(
+                event,
+                status=result.status,
+                model=result.model,
+                duration_ms=result.duration_ms,
+                failure_category=failure_category or "",
+                steps=result.steps,
+                files_changed_count=len(result.files_changed),
+                tests_passed=tests_passed,
+                tests_failed=tests_failed,
+                fixes=result.fixes,
+                tokens_in=result.tokens_in,
+                tokens_out=result.tokens_out,
+                inference_ms=result.inference_ms,
+                llm_calls=result.llm_calls,
+                security_violations=count_security_violations(result.tool_calls),
+                invalid_tool_calls=result.invalid_tool_calls,
+                error_codes=unique_error_codes(result.tool_calls),
+            )
         self._write_log(result)
 
     def _write_log(self, result: CodingAgentResult) -> None:
