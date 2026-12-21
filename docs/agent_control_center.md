@@ -153,3 +153,17 @@ python -m pytest tests/test_agent_control.py tests/test_gui_server.py tests/test
 - 最新A/Bレポートの指標比較（A: Reviewなし / B: Reviewあり / 差分 B-A）
 
 レポートは `data/benchmark/*-report.json` と `data/workspace/*-ab-report.json` を新しい順に最大10件読み取る。ファイルが存在しない場合は「データはありません」を表示し、破損JSONはスキップしてエラー一覧に残す。値の推測補完や書き込みは行わない。
+
+## Agent Reliability Dashboard
+
+`/control` に Execution Trace と Failure Learning を統合した読み取り専用の
+Reliability Dashboard を表示する（`control_center` の `reliability` キー）。
+
+- 直近 7 日 / 30 日のタスク成功率・失敗率、Tool 成功率、未登録 Tool 率、
+  max_steps 到達率、Auto-fix 成功率、完了検証失敗率、平均実行時間、平均トークン
+- エラー分類別件数とモデル別比較
+- 失敗パターン検出結果
+- 改善 Issue 候補（下書きのみ、GitHub 自動作成は無効）
+- 過去の改善検証結果（`data/logs/improvement_verifications.jsonl` があれば表示）
+
+既存データは読み取り専用で、ログ・DB・外部サービスを作成または変更しない。

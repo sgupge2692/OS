@@ -1933,6 +1933,13 @@ def render_control(settings: Settings, review_task: str = "") -> str:
     execution_traces = data.get("execution_traces") or []
     execution_trace_models = data.get("execution_trace_models") or []
     execution_trace_meta = data.get("execution_trace_meta") or {}
+    reliability = data.get("reliability") or {}
+    reliability_report = reliability.get("report") or {}
+    reliability_metrics = reliability_report.get("metrics") or {}
+    reliability_models = reliability_report.get("models") or []
+    reliability_patterns = reliability.get("patterns") or []
+    improvement_candidates = reliability.get("improvement_candidates") or []
+    improvement_results = reliability.get("improvement_results") or []
     latest_trace = execution_traces[0] if execution_traces else {}
     trace_status_tones = {
         "completed": "ok",
@@ -1971,6 +1978,85 @@ def render_control(settings: Settings, review_task: str = "") -> str:
             _num(sum(int(item.get("security_violations") or 0) for item in execution_traces)),
             "ツール実行時の検出数",
         ),
+    ]
+    reliability_cards = [
+        _card(
+            "タスク成功率（30日）",
+            _rate_text(reliability_metrics.get("task_success_rate")),
+            f"成功 {reliability_metrics.get('tasks_succeeded', 0)} / "
+            f"失敗 {reliability_metrics.get('tasks_failed', 0)}",
+        ),
+        _card(
+            "タスク失敗率（30日）",
+            _rate_text(reliability_metrics.get("task_failure_rate")),
+            f"終了実行 {reliability_report.get('ended_traces', 0)} 件",
+        ),
+        _card(
+            "Tool成功率（30日）",
+            _rate_text(reliability_metrics.get("tool_success_rate")),
+            f"未登録Tool率 {_rate_text(reliability_metrics.get('unknown_tool_rate'))}",
+        ),
+        _card(
+            "失敗パターン",
+            _num(len(reliability_patterns)),
+            f"発生 {reliability.get('pattern_meta', {}).get('total_occurrences', 0)} 件",
+        ),
+        _card(
+            "改善Issue候補",
+            _num(len(improvement_candidates)),
+            "下書きのみ・GitHub自動作成無効",
+        ),
+    ]
+    reliability_model_rows = [
+        [
+            item.get("model"),
+            item.get("ended_traces", 0),
+            item.get("failures", 0),
+            _rate_text(item.get("task_success_rate")),
+            _rate_text(item.get("tool_success_rate")),
+            _ms_text(item.get("avg_duration_ms")),
+            item.get("avg_tokens"),
+        ]
+        for item in reliability_models
+    ]
+    reliability_category_rows = [
+        [category, count]
+        for category, count in (reliability_metrics.get("error_categories") or {}).items()
+    ]
+    reliability_pattern_rows = [
+        [
+            item.get("title"),
+            item.get("id"),
+            item.get("severity"),
+            item.get("count"),
+            len(item.get("trace_ids") or []),
+            item.get("description"),
+        ]
+        for item in reliability_patterns
+    ]
+    improvement_candidate_rows = [
+        [
+            item.get("priority"),
+            item.get("title"),
+            item.get("occurrence_count"),
+            ", ".join(str(value) for value in (item.get("trace_ids") or [])[:3]) or "-",
+            " / ".join(str(value) for value in (item.get("acceptance_criteria") or [])[:2]),
+            "重複: " + str(item.get("duplicate_of"))
+            if item.get("is_duplicate")
+            else "新規候補",
+        ]
+        for item in improvement_candidates
+    ]
+    improvement_result_rows = [
+        [
+            item.get("generated_at"),
+            item.get("improvement_id"),
+            item.get("effect") or "unknown",
+            "一致" if item.get("conditions_match") else "不一致/未確認",
+            item.get("benchmark_version") or "-",
+            item.get("summary") or "-",
+        ]
+        for item in improvement_results
     ]
     execution_trace_rows = [
         [
@@ -2558,6 +2644,51 @@ def render_control(settings: Settings, review_task: str = "") -> str:
 <div class="section">{_table(["分類", "件数", "例"], category_rows)}</div>
 <h2>Main Agent 実行履歴</h2>
 <div class="section">{_table(["日時", "Skill", "結果", "種別", "時間(ms)", "メッセージ"], history_rows)}</div>
+<h2>Agent Reliability Dashboard</h2>
+<p class="muted">Execution Trace と Failure Learning から直近30日の信頼性を読み取り専用表示します。
+成功率・失敗率・エラー分類・モデル別比較・改善Issue候補・過去の改善結果を確認できます。</p>
+<div class="grid">{"".join(reliability_cards)}</div>
+<h3>信頼性サマリー（直近30日）</h3>
+<div class="section">{_table(
+  ["指標", "値"],
+  [
+    ["タスク成功率", _rate_text(reliability_metrics.get("task_success_rate"))],
+    ["タスク失敗率", _rate_text(reliability_metrics.get("task_failure_rate"))],
+    ["Tool成功率", _rate_text(reliability_metrics.get("tool_success_rate"))],
+    ["未登録Tool率", _rate_text(reliability_metrics.get("unknown_tool_rate"))],
+    ["max_steps到達率", _rate_text(reliability_metrics.get("max_steps_rate"))],
+    ["Auto-fix成功率", _rate_text(reliability_metrics.get("auto_fix_success_rate"))],
+    [
+      "完了検証失敗率",
+      _rate_text(reliability_metrics.get("completion_verification_failure_rate")),
+    ],
+    ["平均実行時間", _ms_text(reliability_metrics.get("avg_execution_time_ms"))],
+    ["平均トークン", reliability_metrics.get("avg_tokens")],
+  ],
+)}</div>
+<h3>エラー分類別件数</h3>
+<div class="section">{_table(["分類", "件数"], reliability_category_rows)}</div>
+<h3>モデル別比較</h3>
+<div class="section">{_table(
+  ["モデル", "終了実行", "失敗", "タスク成功率", "Tool成功率", "平均実行", "平均トークン"],
+  reliability_model_rows,
+)}</div>
+<h3>失敗パターン</h3>
+<div class="section">{_table(
+  ["パターン", "ID", "重要度", "件数", "trace数", "説明"],
+  reliability_pattern_rows,
+)}</div>
+<h3>改善 Issue 候補（下書きのみ）</h3>
+<p class="muted">GitHub への自動作成は無効です。候補は概要・発生回数・trace_id・受け入れ条件を含みます。</p>
+<div class="section">{_table(
+  ["優先度", "タイトル", "発生回数", "trace_id例", "受け入れ条件例", "重複"],
+  improvement_candidate_rows,
+)}</div>
+<h3>過去の改善結果</h3>
+<div class="section">{_table(
+  ["日時", "改善ID", "効果", "条件一致", "Benchmark版", "概要"],
+  improvement_result_rows,
+)}</div>
 <h2>実行トレース（Execution Trace）</h2>
 <p class="muted">Coding Agent の Tool 呼び出し、ファイル変更、テスト、Auto-fix、
 max_steps、完了判定の根拠を trace_id 単位で表示します。

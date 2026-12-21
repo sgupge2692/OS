@@ -446,6 +446,7 @@ python3 -m ryotaos code e2e --task "React + FastAPI + SQLiteで筋トレ管理We
 - Execution Trace と Failure Learning から 7日/30日単位の成功率・Tool成功率・未登録Tool率・max_steps到達率・Auto-fix成功率・完了検証失敗率・エラー分類・モデル別傾向・実行時間・トークンを `agent reliability` で読み取り専用集計する。サンプル不足時は傾向を断定しない（`docs/reliability_analytics.md`）
 - Execution Trace と Failure Learning から反復 Tool 呼び出し・final Tool 誤用・公開 API 互換性違反・max_steps 到達・ファイル未編集完了・テスト失敗後の修正未完了を `agent patterns` で読み取り専用検出する。関連 trace_id と件数を保持し、同じ trace の重複は数えない（`docs/failure_patterns.md`）
 - 失敗パターンから概要・発生回数・trace_id・再現条件・想定原因・改善案・受け入れ条件・優先度を含む改善 Issue 下書きを `agent improvements` で生成する。重複候補を検出し、GitHub への自動作成は無効のまま（`docs/improvement_issue_generator.md`）
+- `/control` に読み取り専用の Agent Reliability Dashboard を追加し、直近30日の成功率・失敗率・エラー分類・モデル別比較・失敗パターン・改善 Issue 候補・過去の改善結果を表示する（`docs/agent_control_center.md`）
 - 残りステップ・進捗チェックポイント・再計画イベントを記録し、履歴が長い場合は進捗要約で圧縮する Step Budget を備える。同一の未登録 Tool 呼び出しは再実行しない
 - Coding Agent の失敗を分類・サニタイズ保存し、次回の同種タスクへ安全な固定ガイダンスだけを適用する Failure Learning（`code agent` / `code auto` で自動適用、`code failures` で確認）。安全ルール・承認は緩和しない
 - タスク種別・難易度・リスクから8役職の動的チームを選択し、選択/除外理由とリスク根拠を記録する `code team` / `code design --llm --team`。安全ルールは緩和せず、高リスク時は承認を追加する

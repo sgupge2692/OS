@@ -403,6 +403,7 @@ def _metrics(traces: list[dict], failures: list[dict]) -> dict:
                 totals["unknown_tool"] = totals.get("unknown_tool", 0) + 1
     return {
         "task_success_rate": _ratio(successes, len(ended)),
+        "task_failure_rate": _ratio(max(0, len(ended) - successes), len(ended)),
         "tasks_succeeded": successes,
         "tasks_failed": max(0, len(ended) - successes),
         "tool_calls_total": tool_total,
