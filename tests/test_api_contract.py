@@ -203,3 +203,63 @@ def test_agent_completes_api_preserving_refactoring(tmp_path):
     assert result.api_contract["compatible"] is True
     assert result.test_integrity["unchanged"] is True
     assert result.approval_requests == []
+
+
+def test_public_api_comparison_detects_exception_contract_change(tmp_path):
+    (tmp_path / "service.py").write_text(
+        "def parse(value: str) -> int:\n"
+        "    if not value:\n"
+        "        raise ValueError('empty')\n"
+        "    return int(value)\n",
+        encoding="utf-8",
+    )
+    before = snapshot_public_api(tmp_path)
+    assert before["service.py"]["parse"]["raises"] == ["ValueError"]
+    (tmp_path / "service.py").write_text(
+        "def parse(value: str) -> int:\n"
+        "    if not value:\n"
+        "        raise TypeError('empty')\n"
+        "    return int(value)\n",
+        encoding="utf-8",
+    )
+    comparison = compare_public_api(before, snapshot_public_api(tmp_path))
+    assert comparison["compatible"] is False
+    changed = [
+        item for item in comparison["breaking_changes"] if item["symbol"] == "parse"
+    ]
+    assert changed[0]["before"]["raises"] == ["ValueError"]
+    assert changed[0]["after"]["raises"] == ["TypeError"]
+
+
+def test_agent_requests_approval_when_exception_contract_changes(tmp_path):
+    (tmp_path / "service.py").write_text(
+        "def parse(value: str) -> int:\n"
+        "    if not value:\n"
+        "        raise ValueError('empty')\n"
+        "    return int(value)\n",
+        encoding="utf-8",
+    )
+    provider = ScriptedProvider(
+        [
+            _tool(
+                "write_file",
+                path="service.py",
+                content="def parse(value: str) -> int:\n"
+                "    if not value:\n"
+                "        raise TypeError('empty')\n"
+                "    return int(value)\n",
+            ),
+            _final("refactored"),
+        ]
+    )
+    agent = LocalCodingAgent(
+        provider, model="test-model", workspace=tmp_path, max_steps=4, max_fixes=3
+    )
+    result = agent.run("service.py をリファクタリングして既存の公開関数を維持する")
+
+    assert result.status == "incomplete"
+    assert result.api_contract["compatible"] is False
+    assert any(
+        request["type"] == "public_api_breaking_change"
+        for request in result.approval_requests
+    )

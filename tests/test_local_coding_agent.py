@@ -516,3 +516,126 @@ def test_agent_fix_history_failure_analysis_prevents_repeat_and_verifies_regress
         for message in call
         if message.get("role") == "system"
     )
+
+
+def test_agent_normalizes_final_tool_call_as_terminal_response(tmp_path):
+    provider = ScriptedProvider(
+        [
+            _tool("write_file", path="app.py", content="value = 1\n"),
+            {
+                "content": json.dumps(
+                    {"tool": "final", "arguments": {"summary": "finished"}}
+                )
+            },
+        ]
+    )
+    agent = LocalCodingAgent(provider, model="test-model", workspace=tmp_path)
+    result = agent.run("app.py を作る")
+
+    assert result.status == "completed"
+    assert result.summary == "finished"
+    assert result.unknown_tool_calls == 0
+    assert result.invalid_tool_calls == 0
+    assert all(call["tool"] != "final" for call in result.tool_calls)
+
+
+def test_agent_prevents_repeated_unknown_tool_execution(tmp_path):
+    unknown = _tool("python", code="print(1)")
+    provider = ScriptedProvider(
+        [
+            unknown,
+            unknown,
+            _tool("write_file", path="app.py", content="value = 1\n"),
+            _final("done"),
+        ]
+    )
+    tool_log = tmp_path / "logs" / "tools.jsonl"
+    agent = LocalCodingAgent(
+        provider,
+        model="test-model",
+        workspace=tmp_path,
+        log_file=tool_log,
+        max_steps=6,
+    )
+    result = agent.run("app.py を作る")
+
+    assert result.status == "completed"
+    assert result.repeated_invalid_calls == 1
+    assert [call["error_code"] for call in result.tool_calls if call["tool"] == "python"] == [
+        "unknown_tool",
+        "duplicate_invalid_call",
+    ]
+    entries = [
+        json.loads(line)
+        for line in tool_log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    unknown_logs = [entry for entry in entries if entry.get("tool") == "python"]
+    assert len(unknown_logs) == 1
+
+
+def test_agent_rejects_completion_without_diff_then_accepts_fixed_work(tmp_path):
+    provider = ScriptedProvider(
+        [
+            _final("done"),
+            _tool("write_file", path="app.py", content="value = 1\n"),
+            _final("done"),
+        ]
+    )
+    agent = LocalCodingAgent(
+        provider, model="test-model", workspace=tmp_path, max_steps=5
+    )
+    result = agent.run("app.py を作る")
+
+    assert result.status == "completed"
+    assert len(result.completion_rejections) == 1
+    assert result.completion_verification["ok"] is True
+    feedback = [
+        message["content"]
+        for call in provider.calls
+        for message in call
+        if message.get("role") == "system"
+        and "完了検証に失敗" in message.get("content", "")
+    ]
+    assert feedback
+    assert "差分がありません" in feedback[0]
+
+
+def test_agent_requires_tests_when_task_requests_pytest(tmp_path):
+    (tmp_path / "app.py").write_text("def value():\n    return 1\n", encoding="utf-8")
+    provider = ScriptedProvider(
+        [
+            _tool("write_file", path="app.py", content="def value():\n    return 2\n"),
+            _final("done"),
+        ]
+    )
+    agent = LocalCodingAgent(
+        provider, model="test-model", workspace=tmp_path, max_steps=2
+    )
+    result = agent.run("app.py を修正して pytest を成功させてください")
+
+    assert result.status == "incomplete"
+    assert result.completion_verification["ok"] is False
+    assert any(
+        "テスト" in reason for reason in result.completion_verification["reasons"]
+    )
+
+
+def test_agent_step_budget_records_checkpoints_and_replans(tmp_path):
+    call = _tool("write_file", path="app.py", content="value = 1\n")
+    provider = ScriptedProvider([call, call, _final("done")])
+    agent = LocalCodingAgent(
+        provider, model="test-model", workspace=tmp_path, max_steps=4
+    )
+    result = agent.run("app.py を作る")
+
+    assert result.status == "completed"
+    assert result.step_budget["max_steps"] == 4
+    assert result.step_budget["used_steps"] == 3
+    assert result.step_budget["remaining_steps"] == 1
+    assert result.step_budget["replans"] >= 1
+    assert any(
+        event.get("error_code") == "duplicate_call"
+        for event in result.step_budget["replan_events"]
+    )
+    assert result.step_budget["checkpoints"]

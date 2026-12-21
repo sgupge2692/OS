@@ -55,6 +55,10 @@ from services.agent_benchmark import (
     list_benchmark_cases,
     run_agent_benchmark,
 )
+from services.agent_unseen_benchmark import (
+    list_unseen_benchmark_cases,
+    run_unseen_benchmark,
+)
 from services.autonomous_development import (
     ApprovalRequiredError,
     AutonomousDevelopmentError,
@@ -245,7 +249,13 @@ def add_coding_parser(sub: argparse._SubParsersAction) -> None:
     benchmark.add_argument("--model", help="評価に使う Ollama モデル（既定: 設定値）")
     benchmark.add_argument("--workspace", help="ベンチマークワークスペースの接頭辞")
     benchmark.add_argument(
-        "--cases", help="実行する課題 ID のカンマ区切り（未指定なら全8課題）"
+        "--cases", help="実行する課題 ID のカンマ区切り（未指定なら全課題）"
+    )
+    benchmark.add_argument(
+        "--suite",
+        choices=("core", "unseen"),
+        default="core",
+        help="評価スイート（core: 既存8課題、unseen: 未見 holdout 課題）",
     )
     benchmark.add_argument("--max-steps", type=int, default=8, help="最大ステップ数")
     benchmark.add_argument("--max-fixes", type=int, default=3, help="テスト失敗の最大修正回数")
@@ -840,8 +850,13 @@ def _run_ab_evaluation(args, settings: Settings) -> int:
 
 
 def _run_benchmark(args: argparse.Namespace, settings: Settings) -> int:
+    suite = getattr(args, "suite", "core")
     if args.list:
-        cases = list_benchmark_cases()
+        cases = (
+            list_unseen_benchmark_cases()
+            if suite == "unseen"
+            else list_benchmark_cases()
+        )
         if args.json:
             print(json.dumps({"cases": cases}, ensure_ascii=False))
         else:
@@ -858,7 +873,8 @@ def _run_benchmark(args: argparse.Namespace, settings: Settings) -> int:
         else None
     )
     try:
-        report = run_agent_benchmark(
+        runner = run_unseen_benchmark if suite == "unseen" else run_agent_benchmark
+        report = runner(
             settings,
             model=args.model or settings.ollama_model,
             workspace_prefix=args.workspace,

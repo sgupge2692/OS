@@ -68,3 +68,21 @@ Ollama 接続不可または指定モデル未インストール時は、結果�
 ## 変更履歴
 
 詳細は `docs/benchmark_history.md`。v2 では React の数値入力と Refactoring の公開API/既存テスト保護を受け入れ条件へ明記し、仕様整合性検証とモデル詳細記録を追加した。v1 と v2 の結果は直接比較せず、版差を明示する。
+
+## 未見 holdout スイート（2026-12-20）
+
+既存 8 課題（`suite=core`）を維持したまま、改善前後の比較用に未見 4 課題を追加した。
+
+```bash
+python3 -m ryotaos code benchmark --suite unseen --list
+python3 -m ryotaos code benchmark --suite unseen --workspace unseen-qwen \
+  --model qwen2.5-coder:14b
+```
+
+- `services/agent_unseen_benchmark.py` に独立した seed・公開プロンプト・受け入れ条件・
+  hidden pytest を定義する。既存の core Benchmark v2 の一覧・集計は変更しない。
+- holdout レポートは `benchmark_version=2-holdout`、`suite=unseen` として保存し、
+  core の結果と版・suite を明示して比較する。
+- ケースごとの `completion_verification` / `completion_rejections` / `step_budget` と、
+  summary の `completion_verification_rejections` / `step_budget_replans` /
+  `context_summaries` / `repeated_invalid_calls` / `max_steps_reached_cases` を記録する。
