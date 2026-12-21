@@ -11,6 +11,7 @@ from agents.main_agent import EXAMPLES, RULES, AgentResult, MainAgent, RoutePlan
 from core.agent_control import control_center
 from core.config import Settings
 from core.failure_patterns import detect_failure_patterns
+from core.improvement_issues import generate_improvement_issues
 from core.reliability_analytics import build_reliability_report
 from skills.registry import build_registry
 
@@ -61,6 +62,12 @@ def add_agent_parser(sub: argparse._SubParsersAction) -> None:
     )
     patterns.add_argument("--days", type=int, default=None, help="集計期間（日）")
     patterns.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    improvements = agent_sub.add_parser(
+        "improvements", help="失敗パターンから改善 Issue の下書きを生成する"
+    )
+    improvements.add_argument("--days", type=int, default=None, help="集計期間（日）")
+    improvements.add_argument("--json", action="store_true", help="JSON で出力する")
 
     propose = agent_sub.add_parser("propose", help="自然言語から書き込み操作案を作る（DB変更なし）")
     _add_common_options(propose, execute=False)
@@ -182,7 +189,32 @@ def _print_patterns(data: dict) -> None:
         )
 
 
+def _print_improvements(data: dict) -> None:
+    print(
+        f"改善 Issue 下書き: {data.get('issue_count', 0)} 件 / "
+        f"重複候補 {data.get('duplicate_count', 0)} 件"
+    )
+    print("GitHub 自動作成: 無効（下書きのみ）")
+    for item in data.get("issues") or []:
+        duplicate = (
+            f" / 重複候補: {item.get('duplicate_of')}"
+            if item.get("is_duplicate")
+            else ""
+        )
+        print(
+            f"  [{item.get('priority')}] {item.get('title')}: "
+            f"{item.get('occurrence_count')} 件{duplicate}"
+        )
+
+
 def run_agent(args: argparse.Namespace, settings: Settings) -> int:
+    if args.agent_command == "improvements":
+        data = generate_improvement_issues(settings, window_days=args.days)
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False))
+        else:
+            _print_improvements(data)
+        return 0
     if args.agent_command == "patterns":
         data = detect_failure_patterns(settings, window_days=args.days)
         if args.json:
