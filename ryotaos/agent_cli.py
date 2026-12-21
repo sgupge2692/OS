@@ -12,6 +12,10 @@ from core.agent_control import control_center
 from core.config import Settings
 from core.failure_patterns import detect_failure_patterns
 from core.improvement_issues import generate_improvement_issues
+from core.improvement_verification import (
+    IMPROVEMENT_RESULTS_LOG_NAME,
+    verify_improvement,
+)
 from core.reliability_analytics import build_reliability_report
 from skills.registry import build_registry
 
@@ -68,6 +72,18 @@ def add_agent_parser(sub: argparse._SubParsersAction) -> None:
     )
     improvements.add_argument("--days", type=int, default=None, help="集計期間（日）")
     improvements.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    verify = agent_sub.add_parser(
+        "verify", help="改善前後の Benchmark を条件一致時のみ比較する"
+    )
+    verify.add_argument("--pre", required=True, help="改善前 Benchmark レポート JSON")
+    verify.add_argument("--post", required=True, help="改善後 Benchmark レポート JSON")
+    verify.add_argument("--improvement-id", default="", help="改善 Issue / 候補 ID")
+    verify.add_argument("--title", default="", help="改善タイトル")
+    verify.add_argument(
+        "--save", action="store_true", help="検証結果をローカルログへ追記する"
+    )
+    verify.add_argument("--json", action="store_true", help="JSON で出力する")
 
     propose = agent_sub.add_parser("propose", help="自然言語から書き込み操作案を作る（DB変更なし）")
     _add_common_options(propose, execute=False)
@@ -207,7 +223,49 @@ def _print_improvements(data: dict) -> None:
         )
 
 
+def _print_verification(data: dict) -> None:
+    print(
+        f"改善検証: {data.get('effect')} / "
+        f"条件一致: {'はい' if data.get('conditions_match') else 'いいえ'}"
+    )
+    print(f"概要: {data.get('summary')}")
+    if data.get("mismatches"):
+        for item in data["mismatches"]:
+            print(f"  不一致: {item.get('field')}")
+    delta = data.get("delta") or {}
+    if delta:
+        print(
+            "テスト成功率差: {test} / Security差: {security} / "
+            "トークン差: {tokens} / 実行時間差: {time}".format(
+                test=delta.get("test_success_rate"),
+                security=delta.get("security_violations"),
+                tokens=delta.get("total_tokens"),
+                time=delta.get("average_execution_time_ms"),
+            )
+        )
+    if data.get("saved"):
+        print("検証結果をローカルログへ保存しました")
+
+
 def run_agent(args: argparse.Namespace, settings: Settings) -> int:
+    if args.agent_command == "verify":
+        results_file = (
+            settings.data_root / "logs" / IMPROVEMENT_RESULTS_LOG_NAME
+            if args.save
+            else None
+        )
+        data = verify_improvement(
+            args.pre,
+            args.post,
+            improvement_id=args.improvement_id,
+            title=args.title,
+            results_file=results_file,
+        )
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False))
+        else:
+            _print_verification(data)
+        return 0
     if args.agent_command == "improvements":
         data = generate_improvement_issues(settings, window_days=args.days)
         if args.json:
