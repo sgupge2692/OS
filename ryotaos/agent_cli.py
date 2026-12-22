@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import date
 
 from agents.explain import explain_result
@@ -17,6 +18,11 @@ from core.improvement_verification import (
     verify_improvement,
 )
 from core.reliability_analytics import build_reliability_report
+from services.self_improvement import (
+    SelfImprovementError,
+    resume_self_improvement,
+    run_self_improvement,
+)
 from skills.registry import build_registry
 
 
@@ -84,6 +90,14 @@ def add_agent_parser(sub: argparse._SubParsersAction) -> None:
         "--save", action="store_true", help="検証結果をローカルログへ追記する"
     )
     verify.add_argument("--json", action="store_true", help="JSON で出力する")
+
+    self_improve = agent_sub.add_parser(
+        "self-improve", help="Self-Improvement Loop の分析・提案・承認待ち run を作成する"
+    )
+    self_improve.add_argument("--days", type=int, default=30, help="分析期間（日）")
+    self_improve.add_argument("--limit", type=int, default=10, help="最大 run 数")
+    self_improve.add_argument("--resume", help="保存済み run_id を安全に再開する")
+    self_improve.add_argument("--json", action="store_true", help="JSON で出力する")
 
     propose = agent_sub.add_parser("propose", help="自然言語から書き込み操作案を作る（DB変更なし）")
     _add_common_options(propose, execute=False)
@@ -247,7 +261,45 @@ def _print_verification(data: dict) -> None:
         print("検証結果をローカルログへ保存しました")
 
 
+def _print_self_improvement(data: dict) -> None:
+    if data.get("run_id"):
+        print(
+            f"Self-Improvement run: {data.get('run_id')} / "
+            f"状態: {data.get('status')} / stage: {data.get('stage')}"
+        )
+        proposal = data.get("proposal") or {}
+        print(f"改善提案: {proposal.get('title')} / 優先度: {proposal.get('priority')}")
+        return
+    print(
+        f"Self-Improvement: {data.get('run_count', 0)} run / "
+        f"承認待ち {data.get('awaiting_approval', 0)} 件（読み取り専用分析）"
+    )
+    for item in data.get("runs") or []:
+        proposal = item.get("proposal") or {}
+        print(
+            f"  {item.get('run_id')}: {item.get('status')} / "
+            f"{proposal.get('title')} / 優先度 {proposal.get('priority')}"
+        )
+    print("GitHub Issue 自動作成: 無効 / 採用にはユーザー承認が必要")
+
+
 def run_agent(args: argparse.Namespace, settings: Settings) -> int:
+    if args.agent_command == "self-improve":
+        try:
+            if args.resume:
+                data = resume_self_improvement(settings, args.resume)
+            else:
+                data = run_self_improvement(
+                    settings, window_days=args.days, limit=args.limit
+                )
+        except SelfImprovementError as exc:
+            print(f"エラー: {exc}", file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False))
+        else:
+            _print_self_improvement(data)
+        return 0
     if args.agent_command == "verify":
         results_file = (
             settings.data_root / "logs" / IMPROVEMENT_RESULTS_LOG_NAME
