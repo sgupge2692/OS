@@ -65,6 +65,65 @@ def _hidden(name: str, value: object) -> str:
     return f'<input type="hidden" name="{_esc(name)}" value="{_esc(value)}">'
 
 
+def _guard_value(value: object) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "はい" if value else "いいえ"
+    if isinstance(value, (dict, list)):
+        try:
+            text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        except (TypeError, ValueError):
+            text = str(value)
+        if len(text) > 260:
+            text = text[:260] + "…"
+        return _esc(text)
+    return _esc(value)
+
+
+def _render_regression_guard(guard: object) -> str:
+    if not isinstance(guard, dict):
+        return "<h2>Regression Guard</h2><p>回帰ガード: 未実行</p>"
+    status = str(guard.get("status") or "unknown").upper()
+    checks = [item for item in (guard.get("checks") or []) if isinstance(item, dict)]
+    rows = "".join(
+        "<tr>"
+        f"<td>{_esc(item.get('label') or item.get('name'))}</td>"
+        f"<td><strong>{_esc(str(item.get('status') or '').upper())}</strong></td>"
+        f"<td>{_guard_value(item.get('baseline'))}</td>"
+        f"<td>{_guard_value(item.get('candidate'))}</td>"
+        f"<td>{_esc(item.get('detail'))}</td>"
+        "</tr>"
+        for item in checks
+    )
+    table = (
+        "<table><thead><tr><th>検証項目</th><th>判定</th><th>Baseline</th>"
+        "<th>Candidate</th><th>詳細</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
+    failed = "".join(
+        f"<li>{_esc(item)}</li>" for item in (guard.get("failure_reasons") or [])
+    ) or "<li>なし</li>"
+    unknown = "".join(
+        f"<li>{_esc(item)}</li>" for item in (guard.get("unknown_reasons") or [])
+    ) or "<li>なし</li>"
+    merge_gate = guard.get("merge_gate") if isinstance(guard.get("merge_gate"), dict) else {}
+    gate_reasons = ", ".join(str(item) for item in (merge_gate.get("reasons") or [])) or "なし"
+    return (
+        "<h2>Regression Guard</h2>"
+        f"<p>判定: <strong>{_esc(status)}</strong> / {_esc(guard.get('summary'))}</p>"
+        f"<p>自動マージ: {_esc('許可' if merge_gate.get('eligible_for_auto_merge') else 'ブロック')} "
+        f"/ 実装有効: {_esc('はい' if merge_gate.get('auto_merge_enabled') else 'いいえ')} "
+        f"/ PR作成有効: {_esc('はい' if merge_gate.get('pr_creation_enabled') else 'いいえ')} "
+        f"/ 追加承認: {_esc('必要' if merge_gate.get('requires_additional_approval') else '不要')} "
+        f"/ ユーザー承認: {_esc('必要' if merge_gate.get('requires_user_approval') else '不要')} "
+        f"/ 理由: {_esc(gate_reasons)}</p>"
+        f"<h3>検証項目</h3>{table}"
+        f"<h3>失敗検証項目</h3><ul>{failed}</ul>"
+        f"<h3>比較不能・Baseline不足</h3><ul>{unknown}</ul>"
+    )
+
+
 class WriteGuiHandler(GuiHandler):
     settings: object
     approval_flow: ApprovalFlow
@@ -982,6 +1041,7 @@ class WriteGuiHandler(GuiHandler):
         <p>承認状態: {_esc((view.get('approval') or {}).get('status'))}
         / 追加承認: {_esc(additional.get('status') if additional else 'なし')}</p>
         <p>実装状態: {_esc(fix_execution_status)}</p>
+        {_render_regression_guard(view.get('regression_guard'))}
         <p class="empty">承認されるまで実装処理は開始されません。
         実装は隔離 worktree だけで行い、main の変更・自動 PR 作成・merge は行いません。</p>
         <div>{actions}</div>

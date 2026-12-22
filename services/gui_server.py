@@ -56,6 +56,7 @@ from core.gui_data import (
 from core.notifications import NotificationEngine
 from core.personal_insights import generate_personal_insights
 from services.gui_builder import GuiBuilderError, latest_builder_report, run_gui_builder
+from services.self_improvement import list_self_improvement_runs
 from skills.registry import build_registry
 
 LOGGER = logging.getLogger("ryotaos.gui")
@@ -2467,6 +2468,118 @@ def render_control(settings: Settings, review_task: str = "") -> str:
         latest_tests,
         len(approvals.get("pending") or []),
     )
+    guard_runs = []
+    for run in list_self_improvement_runs(settings, limit=10):
+        guard = run.get("regression_guard")
+        if not isinstance(guard, dict):
+            continue
+        checks = [item for item in (guard.get("checks") or []) if isinstance(item, dict)]
+        by_name = {str(item.get("name") or ""): item for item in checks}
+        failed_labels = [
+            str(item.get("label") or item.get("name") or "")
+            for item in checks
+            if item.get("status") == "fail"
+        ]
+        unknown_labels = [
+            str(item.get("label") or item.get("name") or "")
+            for item in checks
+            if item.get("status") == "unknown"
+        ]
+        baseline = guard.get("baseline_summary")
+        baseline = baseline if isinstance(baseline, dict) else {}
+        merge_gate = guard.get("merge_gate")
+        merge_gate = merge_gate if isinstance(merge_gate, dict) else {}
+        compare_parts = []
+        pytest_check = by_name.get("pytest") or {}
+        pytest_base = pytest_check.get("baseline") or {}
+        pytest_cand = pytest_check.get("candidate") or {}
+        if isinstance(pytest_base, dict) and isinstance(pytest_cand, dict):
+            compare_parts.append(
+                f"pytest {pytest_base.get('passed', 0)}→{pytest_cand.get('passed', 0)}"
+            )
+        for name, label in (
+            ("tool_success_rate", "Tool"),
+            ("auto_fix_success_rate", "Auto-fix"),
+            ("max_steps_rate", "max_steps"),
+        ):
+            item = by_name.get(name) or {}
+            base_value = item.get("baseline")
+            cand_value = item.get("candidate")
+            try:
+                base_rate = float(base_value) if base_value is not None else None
+                cand_rate = float(cand_value) if cand_value is not None else None
+            except (TypeError, ValueError):
+                base_rate, cand_rate = None, None
+            if base_rate is None or cand_rate is None:
+                compare_parts.append(f"{label} 比較不能")
+            else:
+                compare_parts.append(
+                    f"{label} {base_rate:.1%}→{cand_rate:.1%}"
+                )
+        guard_runs.append(
+            {
+                "run_id": run.get("run_id"),
+                "run_status": run.get("status"),
+                "status": guard.get("status"),
+                "failed": " / ".join(failed_labels) or "-",
+                "unknown": " / ".join(unknown_labels) or "-",
+                "baseline": (
+                    f"{baseline.get('window_days', 7)}日 / "
+                    f"終了実行 {baseline.get('ended_traces', 0)} / "
+                    f"十分={'はい' if baseline.get('sufficient') else 'いいえ'} / "
+                    + " / ".join(compare_parts)
+                ),
+                "api": str((by_name.get("public_api") or {}).get("status") or "-"),
+                "security": str((by_name.get("security") or {}).get("status") or "-"),
+                "approval": (
+                    "必要"
+                    if merge_gate.get("requires_additional_approval")
+                    or merge_gate.get("requires_user_approval")
+                    else "不要"
+                ),
+            }
+        )
+    guard_tones = {"pass": "ok", "fail": "danger", "unknown": "warn"}
+    guard_rows = [
+        [
+            item["run_id"],
+            _badge(str(item["status"] or "-").upper(), guard_tones.get(str(item["status"]), "")),
+            item["run_status"],
+            item["failed"],
+            item["unknown"],
+            item["baseline"],
+            item["api"],
+            item["security"],
+            item["approval"],
+        ]
+        for item in guard_runs
+    ]
+    guard_summary = (
+        f"PASS {sum(1 for item in guard_runs if item['status'] == 'pass')} / "
+        f"FAIL {sum(1 for item in guard_runs if item['status'] == 'fail')} / "
+        f"UNKNOWN {sum(1 for item in guard_runs if item['status'] == 'unknown')}"
+    )
+    guard_html = (
+        f'<p class="muted">{guard_summary}</p>'
+        '<div class="section">'
+        + _table(
+            [
+                "Run",
+                "Guard",
+                "Run状態",
+                "失敗検証項目",
+                "比較不能項目",
+                "Baseline比較",
+                "API互換性",
+                "Security",
+                "承認待ち",
+            ],
+            guard_rows,
+        )
+        + "</div>"
+        if guard_rows
+        else '<p class="empty">Regression Guard の実行結果はまだありません。</p>'
+    )
     content = f"""
 <div class="dash-hero">
   <div>
@@ -2604,6 +2717,10 @@ def render_control(settings: Settings, review_task: str = "") -> str:
   review_rows,
 )}</div>
 {review_html}
+<h2>Self-Improvement Regression Guard</h2>
+<p class="muted">改善前後を比較した回帰判定です。PASS / FAIL / UNKNOWN、失敗項目、
+Baseline不足、比較不能、API互換性、Security、追加承認の必要性を表示します。</p>
+{guard_html}
 <h2>Agent 状態</h2>
 <div class="section">{_table(["Agent", "役割", "状態", "最終実行", "Skill", "詳細"], agent_rows)}</div>
 <h2>実行中のジョブ</h2>
