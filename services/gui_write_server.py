@@ -29,6 +29,16 @@ from core.gui_write import (
 )
 from services.approval_flow import ApprovalError, ApprovalFlow
 from services.gui_server import GuiHandler, _page
+from services.self_improvement import (
+    SelfImprovementError,
+    build_improvement_approval_view,
+    list_self_improvement_runs,
+    load_self_improvement_run,
+)
+from services.self_improvement_approval import (
+    create_additional_approval_request,
+    create_decision_request,
+)
 from skills.registry import build_registry
 
 WRITE_COOKIE = "ryotaos_csrf"
@@ -278,6 +288,13 @@ class WriteGuiHandler(GuiHandler):
             self._batch_form(send_body=send_body)
         elif path.startswith("/write/undo/"):
             self._undo(path.removeprefix("/write/undo/"), send_body=send_body)
+        elif path == "/write/self-improve":
+            self._self_improve_list(send_body=send_body)
+        elif path.startswith("/write/self-improve/"):
+            run_id = path.removeprefix("/write/self-improve/").strip("/")
+            if not run_id or "/" in run_id:
+                raise WriteRouteError("ページが見つかりません", 404)
+            self._self_improve_detail(run_id, send_body=send_body)
         elif path.startswith("/write/operations/"):
             operation_id = path.removeprefix("/write/operations/").split("/")[0]
             self._detail(operation_id, send_body=send_body)
@@ -316,6 +333,16 @@ class WriteGuiHandler(GuiHandler):
             return
         if path == "/write/batch/approve":
             self._batch_approve(fields, send_body=send_body)
+            return
+        self_parts = path.strip("/").split("/")
+        if (
+            len(self_parts) == 4
+            and self_parts[1] == "self-improve"
+            and self_parts[3] == "request"
+        ):
+            self._self_improve_request(
+                self_parts[2], fields, send_body=send_body
+            )
             return
         parts = path.strip("/").split("/")
         if len(parts) != 4 or parts[1] != "operations":
@@ -405,7 +432,8 @@ class WriteGuiHandler(GuiHandler):
     def _nav(self, csrf: str) -> str:
         return (
             '<nav class="nav">'
-            '<a href="/write">承認待ち</a> <a href="/write/focus">Focus</a> '
+            '<a href="/write">承認待ち</a> <a href="/write/self-improve">自己改善</a> '
+            '<a href="/write/focus">Focus</a> '
             '<a href="/write/agent">自然言語</a> '
             '<a href="/write/new">操作案</a> '
             '<a href="/write/dry-run">Dry-run</a> '
@@ -419,6 +447,8 @@ class WriteGuiHandler(GuiHandler):
     def _write_mode_message(self) -> str:
         if self.approval_flow.mode == "improvement_write":
             return "改善提案書き込みモード: 承認・実行後に improvement.db のみ変更されます。"
+        if self.approval_flow.mode == "self_improvement_write":
+            return "自己改善承認モード: 承認・実行後に自己改善 run の状態のみ変更されます。"
         if self.approval_flow.mode == "focus_write":
             return "Focus 書き込みモード: 承認・実行後に focus.db のみ変更されます。"
         return "Dry-run モード: ドメインDBは変更されません。"
@@ -836,6 +866,164 @@ class WriteGuiHandler(GuiHandler):
             )
             self._respond_html(200, body, send_body=send_body, title="Dry-run 結果")
 
+    def _self_improve_list(self, *, send_body: bool) -> None:
+        views: list[dict] = []
+        for raw in list_self_improvement_runs(self.settings, limit=50):
+            try:
+                views.append(build_improvement_approval_view(raw))
+            except SelfImprovementError:
+                continue
+        csrf = self._csrf_token()
+        body = f"<h1>自己改善提案</h1>{self._nav(csrf)}"
+        body += f'<p class="empty">{_esc(self._write_mode_message())}</p>'
+        if not views:
+            body += '<p class="empty">自己改善の改善案はありません。</p>'
+        else:
+            body += (
+                "<table><tr><th>run</th><th>改善案</th><th>状態</th>"
+                "<th>優先度</th><th>リスク</th><th>詳細</th></tr>"
+            )
+            for view in views:
+                body += (
+                    "<tr>"
+                    f"<td>{_esc(view.get('run_id'))}</td>"
+                    f"<td>{_esc(view.get('title'))}</td>"
+                    f"<td>{_esc(view.get('status'))}</td>"
+                    f"<td>{_esc(view.get('priority'))}</td>"
+                    f"<td>{_esc((view.get('risk') or {}).get('level'))}</td>"
+                    f'<td><a href="/write/self-improve/{_esc(view.get("run_id"))}">'
+                    "詳細</a></td></tr>"
+                )
+            body += "</table>"
+        if self._json_requested():
+            self._respond_json(
+                200,
+                {
+                    "runs": views,
+                    "write_mode": self.approval_flow.mode,
+                    "requires_user_approval": True,
+                },
+                send_body=send_body,
+            )
+        else:
+            self._respond_html(
+                200, body, send_body=send_body, title="自己改善承認"
+            )
+
+    def _self_improve_detail(self, run_id: str, *, send_body: bool) -> None:
+        try:
+            state = load_self_improvement_run(self.settings, run_id)
+        except SelfImprovementError as exc:
+            raise WriteRouteError(str(exc), 404) from exc
+        view = build_improvement_approval_view(state)
+        csrf = self._csrf_token()
+        risk = view.get("risk") or {}
+        additional = view.get("additional_approval") or {}
+
+        def _items(values: object) -> str:
+            items = "".join(
+                f"<li>{_esc(item)}</li>" for item in (values or [])  # type: ignore[union-attr]
+            )
+            return items or "<li>なし</li>"
+
+        actions = ""
+        if view.get("status") == "awaiting_approval":
+            for action, label in (("accept", "採用"), ("reject", "拒否")):
+                actions += (
+                    '<form method="post" '
+                    f'action="/write/self-improve/{_esc(run_id)}/request" '
+                    'style="display:inline">'
+                    f'{_hidden("csrf_token", csrf)}{_hidden("action", action)}'
+                    f'<button type="submit">{label}</button></form> '
+                )
+        elif (
+            view.get("status") == "approved"
+            and additional.get("required")
+            and additional.get("status") == "pending"
+        ):
+            actions = (
+                '<form method="post" '
+                f'action="/write/self-improve/{_esc(run_id)}/request">'
+                f'{_hidden("csrf_token", csrf)}{_hidden("action", "additional")}'
+                '<button type="submit">高リスク追加承認を依頼</button></form>'
+            )
+        body = f"""
+        <h1>自己改善提案の確認</h1>{self._nav(csrf)}
+        <p>run: {_esc(run_id)} / 状態: {_esc(view.get('status'))}
+        / 優先度: {_esc(view.get('priority'))}</p>
+        <p class="empty">{_esc(self._write_mode_message())}</p>
+        <p><strong>{_esc(view.get('title'))}</strong></p>
+        <h2>問題概要</h2><p>{_esc(view.get('overview'))}</p>
+        <h2>発生回数</h2><p>{_esc(view.get('occurrence_count'))}</p>
+        <h2>関連 trace_id</h2><ul>{_items(view.get('trace_ids'))}</ul>
+        <h2>推定原因</h2><p>{_esc(view.get('suspected_cause'))}</p>
+        <h2>改善案</h2><p>{_esc(view.get('proposed_improvement'))}</p>
+        <h2>リスク</h2><p>{_esc(risk.get('level'))}
+        / {_esc(' / '.join(risk.get('reasons') or []))}</p>
+        <h2>受け入れ条件</h2><ul>{_items(view.get('acceptance_criteria'))}</ul>
+        <h2>想定変更範囲</h2><ul>{_items(view.get('expected_change_scope'))}</ul>
+        <p>承認状態: {_esc((view.get('approval') or {}).get('status'))}
+        / 追加承認: {_esc(additional.get('status') if additional else 'なし')}</p>
+        <p class="empty">承認されるまで実装処理は開始されません。</p>
+        <div>{actions}</div>
+        """
+        if self._json_requested():
+            self._respond_json(200, view, send_body=send_body)
+        else:
+            self._respond_html(
+                200, body, send_body=send_body, title="自己改善提案の確認"
+            )
+
+    def _self_improve_request(
+        self, run_id: str, fields: dict[str, str], *, send_body: bool
+    ) -> None:
+        action = (fields.get("action") or "").strip()
+        try:
+            if action in ("accept", "reject"):
+                result = create_decision_request(
+                    self.settings,
+                    run_id,
+                    action,
+                    session_hash=self._session_hash,
+                    request_id=uuid.uuid4().hex,
+                    flow=self.approval_flow,
+                )
+                if self._json_requested():
+                    self._respond_json(201, result, send_body=send_body)
+                else:
+                    self._redirect(f"/write/operations/{result['operation']['id']}")
+                return
+            if action == "additional":
+                result = create_additional_approval_request(
+                    self.settings,
+                    run_id,
+                    session_hash=self._session_hash,
+                    request_id=uuid.uuid4().hex,
+                    flow=self.approval_flow,
+                )
+                if self._json_requested():
+                    self._respond_json(201, result, send_body=send_body)
+                else:
+                    operation_id = result.get("operation_id") or result["operation"]["id"]
+                    body = (
+                        f"<h1>高リスク追加承認の依頼</h1>{self._nav(self._csrf_token())}"
+                        "<p>確認フレーズ（この画面に一度だけ表示されます）:</p>"
+                        f"<p><strong>{_esc(result.get('confirm_phrase'))}</strong></p>"
+                        f'<p><a href="/write/operations/{_esc(operation_id)}">'
+                        "承認画面へ進む</a></p>"
+                        '<p class="empty">操作詳細で確認フレーズ入力と再認証チェックを行ってください。</p>'
+                    )
+                    self._respond_html(
+                        200,
+                        body,
+                        send_body=send_body,
+                        title="高リスク追加承認の依頼",
+                    )
+                return
+            raise WriteRouteError("操作が見つかりません", 404)
+        except SelfImprovementError as exc:
+            raise WriteRouteError(str(exc), 400) from exc
+
     def _detail(self, operation_id: str, *, send_body: bool) -> None:
         csrf = self._csrf_token()
         detail = self.approval_flow.detail(operation_id, self._session_hash)
@@ -845,9 +1033,18 @@ class WriteGuiHandler(GuiHandler):
         preview = operation.get("preview") or {}
         actions = ""
         if operation["status"] == "PREVIEWED" and not detail["stale"]:
+            high_risk_fields = ""
+            if operation["risk"] == "high":
+                high_risk_fields = (
+                    '<label>確認フレーズ '
+                    '<input name="confirm_phrase" required></label>'
+                    '<label><input type="checkbox" name="reauth" value="1" required>'
+                    "再認証済み</label>"
+                )
             actions = (
                 f'<form method="post" action="/write/operations/{_esc(operation_id)}/approve">'
-                f"{_hidden('csrf_token', csrf)}<button type=\"submit\">承認</button></form>"
+                f"{_hidden('csrf_token', csrf)}{high_risk_fields}"
+                '<button type="submit">承認</button></form>'
                 f'<form method="post" action="/write/operations/{_esc(operation_id)}/reject">'
                 f"{_hidden('csrf_token', csrf)}<button type=\"submit\">拒否</button></form>"
             )
