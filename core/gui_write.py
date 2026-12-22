@@ -460,6 +460,28 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
         store="improvement",
         core_method="adaptive_planning.reject_plan_adjustment",
     ),
+    "self_improve.accept": OperationSpec(
+        kind="self_improve.accept",
+        risk="low",
+        fields={
+            "run_id": FieldSpec("str", required=True, max_length=120),
+            "proposal_id": FieldSpec("str", required=True, max_length=120),
+            "proposal_hash": FieldSpec("str", required=True, max_length=64),
+        },
+        store="self_improvement",
+        core_method="self_improvement.apply_self_improvement_operation",
+    ),
+    "self_improve.reject": OperationSpec(
+        kind="self_improve.reject",
+        risk="low",
+        fields={
+            "run_id": FieldSpec("str", required=True, max_length=120),
+            "proposal_id": FieldSpec("str", required=True, max_length=120),
+            "proposal_hash": FieldSpec("str", required=True, max_length=64),
+        },
+        store="self_improvement",
+        core_method="self_improvement.apply_self_improvement_operation",
+    ),
 }
 
 
@@ -486,8 +508,21 @@ HIGH_RISK_OPERATIONS: dict[str, OperationSpec] = {
         core_method="autonomous_development.deliver",
         requires_reauth=True,
     ),
+    "self_improve.additional_approve": OperationSpec(
+        kind="self_improve.additional_approve",
+        risk="high",
+        fields={
+            "run_id": FieldSpec("str", required=True, max_length=120),
+            "proposal_id": FieldSpec("str", required=True, max_length=120),
+            "proposal_hash": FieldSpec("str", required=True, max_length=64),
+        },
+        store="self_improvement",
+        core_method="self_improvement.apply_self_improvement_operation",
+        requires_reauth=True,
+    ),
 }
 STORE_TABLES["dev"] = ()
+STORE_TABLES["self_improvement"] = ()
 
 
 def available_operations() -> dict[str, OperationSpec]:

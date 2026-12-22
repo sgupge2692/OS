@@ -79,7 +79,8 @@ def approved(store, session):
 
 
 def test_registry_defines_low_operations_and_writes_are_disabled():
-    assert len(WRITE_OPERATIONS) == 21
+    assert len(WRITE_OPERATIONS) == 23
+    assert {"self_improve.accept", "self_improve.reject"} <= set(WRITE_OPERATIONS)
     assert all(spec.risk == "low" for spec in WRITE_OPERATIONS.values())
     assert all(spec.max_items == 1 for spec in WRITE_OPERATIONS.values())
     assert available_operations() == {}

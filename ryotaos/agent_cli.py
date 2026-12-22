@@ -12,16 +12,25 @@ from agents.main_agent import EXAMPLES, RULES, AgentResult, MainAgent, RoutePlan
 from core.agent_control import control_center
 from core.config import Settings
 from core.failure_patterns import detect_failure_patterns
+from core.gui_write import WriteError
 from core.improvement_issues import generate_improvement_issues
 from core.improvement_verification import (
     IMPROVEMENT_RESULTS_LOG_NAME,
     verify_improvement,
 )
 from core.reliability_analytics import build_reliability_report
+from services.approval_flow import ApprovalError
 from services.self_improvement import (
     SelfImprovementError,
+    build_improvement_approval_view,
+    load_self_improvement_run,
     resume_self_improvement,
     run_self_improvement,
+)
+from services.self_improvement_approval import (
+    additional_approve_run,
+    create_additional_approval_request,
+    decide_run,
 )
 from skills.registry import build_registry
 
@@ -97,6 +106,30 @@ def add_agent_parser(sub: argparse._SubParsersAction) -> None:
     self_improve.add_argument("--days", type=int, default=30, help="分析期間（日）")
     self_improve.add_argument("--limit", type=int, default=10, help="最大 run 数")
     self_improve.add_argument("--resume", help="保存済み run_id を安全に再開する")
+    self_improve.add_argument("--detail", help="run_id の改善案詳細を表示する")
+    self_improve.add_argument(
+        "--accept", help="run_id の改善案を採用する（--confirm で確定）"
+    )
+    self_improve.add_argument(
+        "--reject", help="run_id の改善案を拒否する（--confirm で確定）"
+    )
+    self_improve.add_argument(
+        "--additional-request",
+        help="高リスク追加承認を依頼し、確認フレーズを表示する",
+    )
+    self_improve.add_argument(
+        "--additional-approve",
+        help="高リスク追加承認の operation_id を承認・実行する",
+    )
+    self_improve.add_argument(
+        "--confirm-phrase", default="", help="高リスク追加承認の確認フレーズ"
+    )
+    self_improve.add_argument(
+        "--reauth", action="store_true", help="再認証済みとして承認する"
+    )
+    self_improve.add_argument(
+        "--confirm", action="store_true", help="採用・拒否・追加承認を確定する"
+    )
     self_improve.add_argument("--json", action="store_true", help="JSON で出力する")
 
     propose = agent_sub.add_parser("propose", help="自然言語から書き込み操作案を作る（DB変更なし）")
@@ -283,22 +316,121 @@ def _print_self_improvement(data: dict) -> None:
     print("GitHub Issue 自動作成: 無効 / 採用にはユーザー承認が必要")
 
 
+def _print_self_improvement_view(view: dict) -> None:
+    print(
+        f"Self-Improvement run: {view.get('run_id')} / 状態: {view.get('status')} "
+        f"/ 優先度: {view.get('priority')}"
+    )
+    print(f"問題概要: {view.get('overview')}")
+    print(f"発生回数: {view.get('occurrence_count')}")
+    trace_ids = ", ".join(view.get("trace_ids") or []) or "なし"
+    print(f"関連 trace_id: {trace_ids}")
+    print(f"推定原因: {view.get('suspected_cause')}")
+    print(f"改善案: {view.get('proposed_improvement')}")
+    risk = view.get("risk") or {}
+    print(f"リスク: {risk.get('level')} / {' / '.join(risk.get('reasons') or [])}")
+    print("受け入れ条件: " + " / ".join(view.get("acceptance_criteria") or []))
+    print("想定変更範囲: " + " / ".join(view.get("expected_change_scope") or []))
+    print("実装処理: 未開始（承認後にのみ ready_for_implementation へ遷移）")
+
+
+def _run_self_improve_command(args: argparse.Namespace, settings: Settings) -> tuple[dict, str]:
+    if args.detail:
+        state = load_self_improvement_run(settings, args.detail)
+        return build_improvement_approval_view(state), "view"
+    if args.accept or args.reject:
+        run_id = args.accept or args.reject
+        if not args.confirm:
+            view = build_improvement_approval_view(
+                load_self_improvement_run(settings, run_id)
+            )
+            return (
+                {
+                    "run_id": run_id,
+                    "decision": "accept" if args.accept else "reject",
+                    "confirmed": False,
+                    "requires_confirmation": True,
+                    "approval_view": view,
+                },
+                "preview",
+            )
+        decision = "accept" if args.accept else "reject"
+        data = decide_run(settings, run_id, decision)
+        state = load_self_improvement_run(settings, run_id)
+        data["run"] = state
+        data["approval_view"] = build_improvement_approval_view(state)
+        return data, "decision"
+    if args.additional_request:
+        data = create_additional_approval_request(
+            settings, args.additional_request
+        )
+        data["run"] = load_self_improvement_run(settings, args.additional_request)
+        return data, "additional_request"
+    if args.additional_approve:
+        if not args.confirm:
+            raise SelfImprovementError("高リスク追加承認には --confirm が必要です")
+        if not args.reauth:
+            raise SelfImprovementError("高リスク追加承認には --reauth が必要です")
+        data = additional_approve_run(
+            settings,
+            args.additional_approve,
+            args.confirm_phrase,
+            reauthenticated=args.reauth,
+        )
+        return data, "additional_approve"
+    if args.resume:
+        return resume_self_improvement(settings, args.resume), "resume"
+    return (
+        run_self_improvement(settings, window_days=args.days, limit=args.limit),
+        "run",
+    )
+
+
+def _print_self_improve_result(data: dict, mode: str) -> None:
+    if mode == "view":
+        _print_self_improvement_view(data)
+        return
+    if mode == "preview":
+        print("確認のみ（未確定）。確定するには --confirm を指定してください。")
+        _print_self_improvement_view(data.get("approval_view") or {})
+        return
+    if mode == "additional_request":
+        print(f"高リスク追加承認依頼: {data.get('operation_id')}")
+        print(f"確認フレーズ: {data.get('confirm_phrase')}")
+        print(f"承認画面: {data.get('approval_center')}")
+        print(
+            "承認・実行には --additional-approve <operation_id> "
+            "--confirm-phrase <phrase> --reauth --confirm が必要です"
+        )
+        return
+    if mode in {"decision", "additional_approve"}:
+        print(
+            f"承認操作: {data.get('operation_id')} / 結果: {data.get('operation_status')}"
+        )
+        run = data.get("run") or {}
+        if run:
+            print(
+                f"run 状態: {run.get('status')} / 承認: "
+                f"{(run.get('approval') or {}).get('status')}"
+            )
+            additional = run.get("additional_approval") or {}
+            if additional.get("required") and additional.get("status") == "pending":
+                print("高リスク操作のため追加承認が必要です（--additional-request で依頼）")
+        return
+    _print_self_improvement(data)
+
+
 def run_agent(args: argparse.Namespace, settings: Settings) -> int:
     if args.agent_command == "self-improve":
         try:
-            if args.resume:
-                data = resume_self_improvement(settings, args.resume)
-            else:
-                data = run_self_improvement(
-                    settings, window_days=args.days, limit=args.limit
-                )
-        except SelfImprovementError as exc:
+            data, mode = _run_self_improve_command(args, settings)
+        except (SelfImprovementError, ApprovalError, WriteError) as exc:
             print(f"エラー: {exc}", file=sys.stderr)
             return 2
         if args.json:
             print(json.dumps(data, ensure_ascii=False))
         else:
-            _print_self_improvement(data)
+            _print_self_improve_result(data, mode)
         return 0
     if args.agent_command == "verify":
         results_file = (

@@ -33,10 +33,16 @@ class ApprovalFlow:
         dry_run: bool = True,
         focus_write: bool = False,
         improvement_write: bool = False,
+        self_improvement_write: bool = False,
     ):
-        if not dry_run and not focus_write and not improvement_write:
+        if (
+            not dry_run
+            and not focus_write
+            and not improvement_write
+            and not self_improvement_write
+        ):
             raise ApprovalError(
-                "本番書き込みは Focus または改善提案の操作に限定して明示的に有効化してください"
+                "本番書き込みは Focus・改善提案・自己改善の操作に限定して明示的に有効化してください"
             )
         self.settings = settings
         self.store = store or GuiWriteStore(settings.data_root / "gui_operations.db")
@@ -45,6 +51,7 @@ class ApprovalFlow:
         self.dry_run = dry_run
         self.focus_write = focus_write
         self.improvement_write = improvement_write
+        self.self_improvement_write = self_improvement_write
 
     def _writes_focus(self, kind: str) -> bool:
         return self.focus_write and not self.dry_run and kind.startswith("focus.")
@@ -56,6 +63,13 @@ class ApprovalFlow:
             and kind.startswith("improvement.")
         )
 
+    def _writes_self_improvement(self, kind: str) -> bool:
+        return (
+            self.self_improvement_write
+            and not self.dry_run
+            and kind.startswith("self_improve.")
+        )
+
     @property
     def mode(self) -> str:
         if self.dry_run:
@@ -64,6 +78,8 @@ class ApprovalFlow:
             return "improvement_write"
         if self.focus_write:
             return "focus_write"
+        if self.self_improvement_write:
+            return "self_improvement_write"
         return "dry_run"
 
     def _improvement_target(self, kind: str, payload: dict) -> dict | None:
@@ -181,6 +197,47 @@ class ApprovalFlow:
         ):
             return None
 
+    def _self_improvement_target(self, kind: str, payload: dict) -> dict:
+        from services.self_improvement import (
+            SelfImprovementError,
+            approval_payload_for_run,
+            build_improvement_approval_view,
+            load_self_improvement_run,
+            validate_self_improvement_target,
+        )
+
+        try:
+            state = load_self_improvement_run(self.settings, payload["run_id"])
+            validate_self_improvement_target(state, payload, kind)
+        except (SelfImprovementError, KeyError, TypeError, ValueError) as exc:
+            raise ApprovalError(
+                f"自己改善の承認対象を確認できません: {exc}"
+            ) from exc
+        view = build_improvement_approval_view(state)
+        expected = approval_payload_for_run(state)
+        if expected["proposal_hash"] != payload["proposal_hash"]:
+            raise ApprovalError("承認対象の改善提案が変更されています")
+        risk = view.get("risk") or {}
+        details = [
+            f"問題概要: {view.get('overview')}",
+            f"発生回数: {view.get('occurrence_count')}",
+            f"関連 trace_id: {', '.join(view.get('trace_ids') or []) or 'なし'}",
+            f"推定原因: {view.get('suspected_cause')}",
+            f"改善案: {view.get('proposed_improvement')}",
+            f"リスク: {risk.get('level')} / {' / '.join(risk.get('reasons') or [])}",
+            "受け入れ条件: " + " / ".join(view.get("acceptance_criteria") or []),
+            "想定変更範囲: " + " / ".join(view.get("expected_change_scope") or []),
+        ]
+        return {
+            "type": "self_improvement",
+            "id": state["run_id"],
+            "title": f"自己改善提案を確認: {view.get('title')} ({kind.rsplit('.', 1)[-1]})",
+            "status": view.get("status"),
+            "priority": view.get("priority"),
+            "details": details,
+            "fields": view,
+        }
+
     def proposal(self, kind: str, raw_payload: dict) -> dict:
         spec = get_operation(kind)
         payload = normalize_payload(kind, raw_payload)
@@ -194,6 +251,12 @@ class ApprovalFlow:
             warnings = [
                 "承認・実行後に improvement.db へ書き込みます",
                 "提案の状態遷移を実行時に再検証します",
+            ]
+        elif self._writes_self_improvement(kind):
+            warnings = [
+                "承認・実行後に自己改善 run の状態のみ更新します",
+                "実行時に承認待ち状態と対象提案の指紋を再検証します",
+                "実装処理の開始・外部公開は行いません",
             ]
         else:
             warnings = [
@@ -215,6 +278,10 @@ class ApprovalFlow:
             if target:
                 preview["summary"] = target["title"]
                 preview["target"] = target
+        elif spec.store == "self_improvement":
+            target = self._self_improvement_target(kind, payload)
+            preview["summary"] = target["title"]
+            preview["target"] = target
         return {
             "kind": kind,
             "risk": spec.risk,
@@ -536,6 +603,9 @@ class ApprovalFlow:
         elif operation.kind.startswith("improvement."):
             if not self.improvement_write:
                 raise ApprovalError("このモードでは改善提案の操作のみ実行できます")
+        elif operation.kind.startswith("self_improve."):
+            if not self.self_improvement_write:
+                raise ApprovalError("このモードでは自己改善の操作を実行できません")
         else:
             if self.focus_write and not self.improvement_write:
                 raise ApprovalError("このモードでは Focus 操作のみ実行できます")
@@ -561,14 +631,27 @@ class ApprovalFlow:
         try:
             if operation.kind.startswith("focus."):
                 written = self._apply_focus(operation.kind, operation.payload)
+            elif operation.kind.startswith("self_improve."):
+                written = self._apply_self_improvement(
+                    operation.kind, operation.payload, operation_id=operation.id
+                )
             else:
                 written = self._apply_improvement(operation.kind, operation.payload)
         except Exception as exc:
             from core.adaptive_planning import AdaptivePlanningError
             from core.focus import FocusError
             from core.improvement_loop import ImprovementError
+            from services.self_improvement import SelfImprovementError
 
-            if isinstance(exc, (FocusError, ImprovementError, AdaptivePlanningError)):
+            if isinstance(
+                exc,
+                (
+                    FocusError,
+                    ImprovementError,
+                    AdaptivePlanningError,
+                    SelfImprovementError,
+                ),
+            ):
                 return self.store.finish_execution(
                     operation_id, session_hash, success=False, error=str(exc)
                 ).to_dict()
@@ -714,6 +797,16 @@ class ApprovalFlow:
                 note=payload.get("note"),
             )
         raise ApprovalError(f"未対応の改善操作です: {kind}")
+
+    def _apply_self_improvement(
+        self, kind: str, payload: dict, *, operation_id: str | None = None
+    ) -> dict:
+        from services.self_improvement import apply_self_improvement_operation
+
+        state = apply_self_improvement_operation(
+            self.settings, kind, payload, operation_id=operation_id
+        )
+        return {"run": state}
 
     def audit(self, operation_id: str | None = None) -> dict:
         if operation_id is not None:
