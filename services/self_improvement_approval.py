@@ -14,6 +14,7 @@ from services.approval_flow import ApprovalError, ApprovalFlow
 from services.self_improvement import (
     ACCEPT_KIND,
     ADDITIONAL_APPROVAL_KIND,
+    FIX_EXECUTE_KIND,
     REJECT_KIND,
     SelfImprovementError,
     approval_payload_for_run,
@@ -105,6 +106,133 @@ def create_additional_approval_request(
     detail["requires_reauth"] = True
     detail["approval_center"] = f"/write/operations/{operation_id}"
     return detail
+
+
+def create_fix_execution_request(
+    settings: Settings,
+    run_id: str,
+    *,
+    session_hash: str = DEFAULT_APPROVAL_SESSION,
+    request_id: str | None = None,
+    store: GuiWriteStore | None = None,
+    flow: ApprovalFlow | None = None,
+) -> dict:
+    store = store or (flow.store if flow is not None else _store(settings))
+    active = _flow(settings, store, flow)
+    state = load_self_improvement_run(settings, run_id)
+    payload = approval_payload_for_run(state)
+    detail = active.create(
+        FIX_EXECUTE_KIND,
+        payload,
+        session_hash,
+        request_id=request_id or uuid.uuid4().hex,
+    )
+    operation_id = detail["operation"]["id"]
+    phrase = store.set_confirm_phrase(operation_id, session_hash)
+    detail["operation_id"] = operation_id
+    detail["confirm_phrase"] = phrase
+    detail["requires_reauth"] = True
+    detail["approval_center"] = f"/write/operations/{operation_id}"
+    return detail
+
+
+def approve_fix_execution_request(
+    settings: Settings,
+    operation_id: str,
+    confirm_phrase_value: str,
+    *,
+    reauthenticated: bool = False,
+    session_hash: str = DEFAULT_APPROVAL_SESSION,
+    store: GuiWriteStore | None = None,
+) -> dict:
+    if not reauthenticated:
+        raise ApprovalError("高リスク操作は再認証が必要です")
+    store = store or _store(settings)
+    operation = store.get(operation_id, session_hash)
+    if operation is None:
+        raise ApprovalError("操作が見つかりません")
+    if operation.kind != FIX_EXECUTE_KIND:
+        raise ApprovalError("承認済み改善の実装操作ではありません")
+    return approve_operation(
+        settings,
+        operation_id,
+        session_hash=session_hash,
+        confirm_phrase_value=confirm_phrase_value,
+        reauthenticated=True,
+        store=store,
+    )
+
+
+def execute_fix_execution_request(
+    settings: Settings,
+    operation_id: str,
+    approval_token: str,
+    *,
+    session_hash: str = DEFAULT_APPROVAL_SESSION,
+    store: GuiWriteStore | None = None,
+) -> dict:
+    store = store or _store(settings)
+    operation = store.get(operation_id, session_hash)
+    if operation is None:
+        raise ApprovalError("操作が見つかりません")
+    if operation.kind != FIX_EXECUTE_KIND:
+        raise ApprovalError("承認済み改善の実装操作ではありません")
+    return execute_operation(
+        settings,
+        operation_id,
+        approval_token,
+        session_hash=session_hash,
+        store=store,
+    )
+
+
+def fix_approve_run(
+    settings: Settings,
+    operation_id: str,
+    confirm_phrase_value: str,
+    *,
+    session_hash: str = DEFAULT_APPROVAL_SESSION,
+    reauthenticated: bool = True,
+) -> dict:
+    if not reauthenticated:
+        raise ApprovalError("高リスク操作は再認証が必要です")
+    store = _store(settings)
+    operation = store.get(operation_id, session_hash)
+    if operation is None:
+        raise ApprovalError("操作が見つかりません")
+    if operation.kind != FIX_EXECUTE_KIND:
+        raise ApprovalError("承認済み改善の実装操作ではありません")
+    approved = approve_fix_execution_request(
+        settings,
+        operation_id,
+        confirm_phrase_value,
+        reauthenticated=True,
+        session_hash=session_hash,
+        store=store,
+    )
+    result = execute_fix_execution_request(
+        settings,
+        operation_id,
+        approved["approval_token"],
+        session_hash=session_hash,
+        store=store,
+    )
+    run_id = str((operation.payload or {}).get("run_id") or "")
+    run = _written_run(result)
+    if run is None and run_id:
+        try:
+            run = load_self_improvement_run(settings, run_id)
+        except SelfImprovementError:
+            run = None
+    return {
+        "operation_id": operation_id,
+        "kind": operation.kind,
+        "approved": True,
+        "approval_token_consumed": True,
+        "operation_status": result.get("status"),
+        "execution": result,
+        "run": run,
+    }
 
 
 def approve_operation(

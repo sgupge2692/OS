@@ -38,6 +38,7 @@ from services.self_improvement import (
 from services.self_improvement_approval import (
     create_additional_approval_request,
     create_decision_request,
+    create_fix_execution_request,
 )
 from skills.registry import build_registry
 
@@ -919,6 +920,12 @@ class WriteGuiHandler(GuiHandler):
         csrf = self._csrf_token()
         risk = view.get("risk") or {}
         additional = view.get("additional_approval") or {}
+        fix_execution = view.get("fix_execution")
+        fix_execution_status = (
+            fix_execution.get("implementation_status")
+            if isinstance(fix_execution, dict)
+            else "未開始"
+        )
 
         def _items(values: object) -> str:
             items = "".join(
@@ -947,6 +954,15 @@ class WriteGuiHandler(GuiHandler):
                 f'{_hidden("csrf_token", csrf)}{_hidden("action", "additional")}'
                 '<button type="submit">高リスク追加承認を依頼</button></form>'
             )
+        elif view.get("status") == "ready_for_implementation" and not view.get(
+            "fix_execution"
+        ):
+            actions = (
+                '<form method="post" '
+                f'action="/write/self-improve/{_esc(run_id)}/request">'
+                f'{_hidden("csrf_token", csrf)}{_hidden("action", "fix")}'
+                '<button type="submit">隔離 worktree で実装を依頼</button></form>'
+            )
         body = f"""
         <h1>自己改善提案の確認</h1>{self._nav(csrf)}
         <p>run: {_esc(run_id)} / 状態: {_esc(view.get('status'))}
@@ -962,9 +978,12 @@ class WriteGuiHandler(GuiHandler):
         / {_esc(' / '.join(risk.get('reasons') or []))}</p>
         <h2>受け入れ条件</h2><ul>{_items(view.get('acceptance_criteria'))}</ul>
         <h2>想定変更範囲</h2><ul>{_items(view.get('expected_change_scope'))}</ul>
+        <h2>変更可能パス</h2><ul>{_items(view.get('expected_change_paths'))}</ul>
         <p>承認状態: {_esc((view.get('approval') or {}).get('status'))}
         / 追加承認: {_esc(additional.get('status') if additional else 'なし')}</p>
-        <p class="empty">承認されるまで実装処理は開始されません。</p>
+        <p>実装状態: {_esc(fix_execution_status)}</p>
+        <p class="empty">承認されるまで実装処理は開始されません。
+        実装は隔離 worktree だけで行い、main の変更・自動 PR 作成・merge は行いません。</p>
         <div>{actions}</div>
         """
         if self._json_requested():
@@ -992,6 +1011,34 @@ class WriteGuiHandler(GuiHandler):
                     self._respond_json(201, result, send_body=send_body)
                 else:
                     self._redirect(f"/write/operations/{result['operation']['id']}")
+                return
+            if action == "fix":
+                result = create_fix_execution_request(
+                    self.settings,
+                    run_id,
+                    session_hash=self._session_hash,
+                    request_id=uuid.uuid4().hex,
+                    flow=self.approval_flow,
+                )
+                if self._json_requested():
+                    self._respond_json(201, result, send_body=send_body)
+                else:
+                    operation_id = result.get("operation_id") or result["operation"]["id"]
+                    body = (
+                        f"<h1>承認済み改善の実装依頼</h1>{self._nav(self._csrf_token())}"
+                        "<p>確認フレーズ（この画面に一度だけ表示されます）:</p>"
+                        f"<p><strong>{_esc(result.get('confirm_phrase'))}</strong></p>"
+                        f'<p><a href="/write/operations/{_esc(operation_id)}">'
+                        "承認画面へ進む</a></p>"
+                        '<p class="empty">高リスク操作です。'
+                        "操作詳細で確認フレーズ入力と再認証チェックを行ってください。</p>"
+                    )
+                    self._respond_html(
+                        200,
+                        body,
+                        send_body=send_body,
+                        title="承認済み改善の実装依頼",
+                    )
                 return
             if action == "additional":
                 result = create_additional_approval_request(

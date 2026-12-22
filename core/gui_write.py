@@ -520,6 +520,18 @@ HIGH_RISK_OPERATIONS: dict[str, OperationSpec] = {
         core_method="self_improvement.apply_self_improvement_operation",
         requires_reauth=True,
     ),
+    "self_improve.fix_execute": OperationSpec(
+        kind="self_improve.fix_execute",
+        risk="high",
+        fields={
+            "run_id": FieldSpec("str", required=True, max_length=120),
+            "proposal_id": FieldSpec("str", required=True, max_length=120),
+            "proposal_hash": FieldSpec("str", required=True, max_length=64),
+        },
+        store="self_improvement",
+        core_method="self_improvement_fix.execute_approved_fix",
+        requires_reauth=True,
+    ),
 }
 STORE_TABLES["dev"] = ()
 STORE_TABLES["self_improvement"] = ()

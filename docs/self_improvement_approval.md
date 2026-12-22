@@ -19,6 +19,7 @@ Approval Center と CLI 詳細表示では、改善 run から次の項目を確
 | 採用 | `self_improve.accept` | low | `awaiting_approval` の run |
 | 拒否 | `self_improve.reject` | low | `awaiting_approval` の run |
 | 高リスク追加承認 | `self_improve.additional_approve` | high | 高リスク採用後、再認証 + 確認フレーズ |
+| 承認済み実装 | `self_improve.fix_execute` | high | `ready_for_implementation`、追加承認完了、再認証 + 確認フレーズ |
 
 すべての操作はプレビュー後に承認トークンを発行し、トークンは一回限り・期限付きで消費する。
 承認操作の payload には `run_id`・`proposal_id`・`proposal_hash` を含め、実行時に
@@ -30,10 +31,11 @@ run 状態と提案指紋を再検証する（承認後の対象すり替えを�
 - 拒否: `awaiting_approval` → `rejected`（後続 stage は `blocked`）
 - 高リスク採用: `awaiting_approval` → `approved`（`additional_approval.status=pending`）
 - 高リスク追加承認: `approved` → `ready_for_implementation`
+- 承認済み実装: `ready_for_implementation` → `fix_running` → `fix_ready` / `fix_failed` / `fix_blocked`
 - 高リスク判定: 提案の優先度・パターン severity が high、または高リスク語を含む場合
 
-`--resume` は承認状態・判断・`additional_approval` を変更しない。run 状態の書き込みは
-`flock` と一時ファイル置換で排他・原子化し、破損 JSON は安全に失敗させる。
+`--resume` は承認状態・判断・`additional_approval`・実装状態を変更しない。run 状態の
+書き込みは `flock` と一時ファイル置換で排他・原子化し、破損 JSON は安全に失敗させる。
 
 ## CLI
 
@@ -49,6 +51,11 @@ run 状態と提案指紋を再検証する（承認後の対象すり替えを�
 .venv/bin/python -m ryotaos.cli agent self-improve --additional-request <run_id> --json
 .venv/bin/python -m ryotaos.cli agent self-improve \
   --additional-approve <operation_id> --confirm-phrase <phrase> --reauth --confirm --json
+
+# 承認済み改善の隔離 worktree 実装（確認フレーズを一度だけ表示）
+.venv/bin/python -m ryotaos.cli agent self-improve --fix-request <run_id> --json
+.venv/bin/python -m ryotaos.cli agent self-improve \
+  --fix-approve <operation_id> --confirm-phrase <phrase> --reauth --confirm --json
 ```
 
 ## GUI
@@ -58,7 +65,7 @@ run 状態と提案指紋を再検証する（承認後の対象すり替えを�
 ```
 
 - `/write/self-improve`: 改善提案一覧
-- `/write/self-improve/<run_id>`: 詳細確認、採用 / 拒否 / 高リスク追加承認依頼
+- `/write/self-improve/<run_id>`: 詳細確認、採用 / 拒否 / 高リスク追加承認依頼 / 承認済み実装依頼
 - 高リスク操作の承認画面では確認フレーズ入力と再認証チェックを必須とする
 - 書き込みモードは loopback 限定で、他の write フラグとは排他
 
@@ -67,3 +74,4 @@ run 状態と提案指紋を再検証する（承認後の対象すり替えを�
 - 承認トークン・確認フレーズのハッシュ以外は操作 DB・run JSON・ログへ保存しない
 - 拒否された run への採用・追加承認は拒否し、後続 stage を開始しない
 - 本番デプロイ・外部公開・GitHub Issue 自動作成・有料 API・リリースは行わない
+- 実装は隔離 worktree だけで行い、main の変更・commit / push / PR 作成 / merge は行わない

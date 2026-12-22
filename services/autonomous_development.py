@@ -274,6 +274,49 @@ def _review_findings(review: dict) -> dict:
     }
 
 
+def create_isolated_worktree(
+    repo: Path, *, branch: str, base: str, worktree_path: Path
+) -> dict:
+    return _create_worktree(repo, branch=branch, base=base, worktree_path=worktree_path)
+
+
+def run_isolated_agent(
+    settings: Settings,
+    *,
+    workspace: Path,
+    task: str,
+    model: str | None,
+    provider: LLMProvider | None,
+    max_steps: int,
+    max_fixes: int,
+    timeout_sec: float,
+) -> dict:
+    return _run_agent(
+        settings,
+        workspace=workspace,
+        task=task,
+        model=model,
+        provider=provider,
+        max_steps=max_steps,
+        max_fixes=max_fixes,
+        timeout_sec=timeout_sec,
+    )
+
+
+def run_workspace_tests(workspace: Path, test_command: list[str] | None) -> dict:
+    return _run_tests(workspace, test_command)
+
+
+def review_workspace_changes(
+    workspace: Path, agent_result: dict, design: dict | None
+) -> dict:
+    return _code_review(workspace, agent_result, design)
+
+
+def review_findings(review: dict) -> dict:
+    return _review_findings(review)
+
+
 def _merge_decision(
     *,
     agent_result: dict | None,

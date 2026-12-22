@@ -227,6 +227,13 @@ class ApprovalFlow:
             f"リスク: {risk.get('level')} / {' / '.join(risk.get('reasons') or [])}",
             "受け入れ条件: " + " / ".join(view.get("acceptance_criteria") or []),
             "想定変更範囲: " + " / ".join(view.get("expected_change_scope") or []),
+            "変更可能パス: " + " / ".join(view.get("expected_change_paths") or []),
+            "実装状態: "
+            + str(
+                (view.get("fix_execution") or {}).get("implementation_status")
+                if isinstance(view.get("fix_execution"), dict)
+                else "未実行"
+            ),
         ]
         return {
             "type": "self_improvement",
@@ -251,6 +258,12 @@ class ApprovalFlow:
             warnings = [
                 "承認・実行後に improvement.db へ書き込みます",
                 "提案の状態遷移を実行時に再検証します",
+            ]
+        elif kind == "self_improve.fix_execute":
+            warnings = [
+                "承認・実行後に隔離 worktree で実装・テスト・レビューを行います",
+                "承認済みの変更範囲外は拒否し、結果だけを自己改善 run に保存します",
+                "main の変更、commit、push、PR 作成、merge、外部公開は行いません",
             ]
         elif self._writes_self_improvement(kind):
             warnings = [
@@ -801,8 +814,18 @@ class ApprovalFlow:
     def _apply_self_improvement(
         self, kind: str, payload: dict, *, operation_id: str | None = None
     ) -> dict:
-        from services.self_improvement import apply_self_improvement_operation
+        from services.self_improvement import (
+            FIX_EXECUTE_KIND,
+            apply_self_improvement_operation,
+        )
 
+        if kind == FIX_EXECUTE_KIND:
+            from services.self_improvement_fix import execute_approved_fix
+
+            state = execute_approved_fix(
+                self.settings, payload, operation_id=operation_id
+            )
+            return {"run": state}
         state = apply_self_improvement_operation(
             self.settings, kind, payload, operation_id=operation_id
         )
