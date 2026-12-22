@@ -30,7 +30,9 @@ from services.self_improvement import (
 from services.self_improvement_approval import (
     additional_approve_run,
     create_additional_approval_request,
+    create_fix_execution_request,
     decide_run,
+    fix_approve_run,
 )
 from skills.registry import build_registry
 
@@ -122,7 +124,15 @@ def add_agent_parser(sub: argparse._SubParsersAction) -> None:
         help="高リスク追加承認の operation_id を承認・実行する",
     )
     self_improve.add_argument(
-        "--confirm-phrase", default="", help="高リスク追加承認の確認フレーズ"
+        "--fix-request",
+        help="承認済み改善案の隔離 worktree 実装を依頼し、確認フレーズを表示する",
+    )
+    self_improve.add_argument(
+        "--fix-approve",
+        help="承認済み改善案の実装操作 operation_id を承認・実行する",
+    )
+    self_improve.add_argument(
+        "--confirm-phrase", default="", help="高リスク承認の確認フレーズ"
     )
     self_improve.add_argument(
         "--reauth", action="store_true", help="再認証済みとして承認する"
@@ -331,7 +341,17 @@ def _print_self_improvement_view(view: dict) -> None:
     print(f"リスク: {risk.get('level')} / {' / '.join(risk.get('reasons') or [])}")
     print("受け入れ条件: " + " / ".join(view.get("acceptance_criteria") or []))
     print("想定変更範囲: " + " / ".join(view.get("expected_change_scope") or []))
-    print("実装処理: 未開始（承認後にのみ ready_for_implementation へ遷移）")
+    print("変更可能パス: " + " / ".join(view.get("expected_change_paths") or []))
+    fix_execution = view.get("fix_execution")
+    if isinstance(fix_execution, dict):
+        print(
+            "実装状態: "
+            f"{fix_execution.get('implementation_status')} / "
+            f"変更ファイル: {len(fix_execution.get('changed_files') or [])} / "
+            f"失敗理由: {', '.join(fix_execution.get('failure_reasons') or []) or 'なし'}"
+        )
+    else:
+        print("実装処理: 未開始（承認後にのみ ready_for_implementation へ遷移）")
 
 
 def _run_self_improve_command(args: argparse.Namespace, settings: Settings) -> tuple[dict, str]:
@@ -378,6 +398,24 @@ def _run_self_improve_command(args: argparse.Namespace, settings: Settings) -> t
             reauthenticated=args.reauth,
         )
         return data, "additional_approve"
+    if args.fix_request:
+        data = create_fix_execution_request(settings, args.fix_request)
+        data["run"] = load_self_improvement_run(settings, args.fix_request)
+        return data, "fix_request"
+    if args.fix_approve:
+        if not args.confirm:
+            raise SelfImprovementError("承認済み改善の実装には --confirm が必要です")
+        if not args.reauth:
+            raise SelfImprovementError("承認済み改善の実装には --reauth が必要です")
+        if not args.confirm_phrase:
+            raise SelfImprovementError("確認フレーズを指定してください")
+        data = fix_approve_run(
+            settings,
+            args.fix_approve,
+            args.confirm_phrase,
+            reauthenticated=args.reauth,
+        )
+        return data, "fix_approve"
     if args.resume:
         return resume_self_improvement(settings, args.resume), "resume"
     return (
@@ -402,6 +440,43 @@ def _print_self_improve_result(data: dict, mode: str) -> None:
             "承認・実行には --additional-approve <operation_id> "
             "--confirm-phrase <phrase> --reauth --confirm が必要です"
         )
+        return
+    if mode == "fix_request":
+        print(f"承認済み改善の実装依頼: {data.get('operation_id')}")
+        print(f"確認フレーズ: {data.get('confirm_phrase')}")
+        print(f"承認画面: {data.get('approval_center')}")
+        print(
+            "承認・実行には --fix-approve <operation_id> "
+            "--confirm-phrase <phrase> --reauth --confirm が必要です"
+        )
+        return
+    if mode == "fix_approve":
+        print(
+            f"承認済み改善の実装: {data.get('operation_id')} / "
+            f"操作結果: {data.get('operation_status')}"
+        )
+        run = data.get("run") or {}
+        fix = run.get("fix_execution") or {}
+        if run:
+            print(f"run 状態: {run.get('status')}")
+        if fix:
+            print(
+                f"実装状態: {fix.get('implementation_status')} / "
+                f"変更ファイル: {', '.join(fix.get('changed_files') or []) or 'なし'}"
+            )
+            tests = fix.get("tests") or {}
+            if tests:
+                print(
+                    f"テスト: passed={tests.get('passed')} failed={tests.get('failed')} "
+                    f"errors={tests.get('errors')}"
+                )
+            review = fix.get("review") or {}
+            if review:
+                print(f"レビュー: {review.get('decision')} / {review.get('summary')}")
+            print(
+                "失敗理由: "
+                + (" / ".join(fix.get("failure_reasons") or []) or "なし")
+            )
         return
     if mode in {"decision", "additional_approve"}:
         print(

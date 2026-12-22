@@ -39,10 +39,27 @@ STATE_VERSION = 1
 ACCEPT_KIND = "self_improve.accept"
 REJECT_KIND = "self_improve.reject"
 ADDITIONAL_APPROVAL_KIND = "self_improve.additional_approve"
-SELF_IMPROVEMENT_KINDS = (ACCEPT_KIND, REJECT_KIND, ADDITIONAL_APPROVAL_KIND)
+FIX_EXECUTE_KIND = "self_improve.fix_execute"
+SELF_IMPROVEMENT_KINDS = (
+    ACCEPT_KIND,
+    REJECT_KIND,
+    ADDITIONAL_APPROVAL_KIND,
+    FIX_EXECUTE_KIND,
+)
 APPROVED_STATUS = "approved"
 READY_STATUS = "ready_for_implementation"
 REJECTED_STATUS = "rejected"
+FIX_RUNNING_STATUS = "fix_running"
+FIX_READY_STATUS = "fix_ready"
+FIX_FAILED_STATUS = "fix_failed"
+FIX_BLOCKED_STATUS = "fix_blocked"
+FIX_STATUSES = (
+    FIX_RUNNING_STATUS,
+    FIX_READY_STATUS,
+    FIX_FAILED_STATUS,
+    FIX_BLOCKED_STATUS,
+)
+FIX_TERMINAL_STATUSES = (FIX_READY_STATUS, FIX_FAILED_STATUS, FIX_BLOCKED_STATUS)
 HIGH_RISK_KEYWORDS = (
     "deploy",
     "production",
@@ -89,6 +106,50 @@ CHANGE_SCOPES: dict[str, list[str]] = {
         "回帰テスト",
     ],
 }
+CHANGE_SCOPE_PATHS: dict[str, tuple[str, ...]] = {
+    "repeated_tool_call": (
+        "agents/local_coding_agent.py",
+        "core/tools.py",
+        "core/completion_verification.py",
+        "tests/",
+    ),
+    "final_tool_misuse": (
+        "agents/local_coding_agent.py",
+        "core/tools.py",
+        "core/completion_verification.py",
+        "tests/",
+    ),
+    "api_compatibility_violation": (
+        "agents/local_coding_agent.py",
+        "core/api_contract.py",
+        "core/completion_verification.py",
+        "tests/",
+    ),
+    "max_steps_reached": (
+        "agents/local_coding_agent.py",
+        "core/step_budget.py",
+        "tests/",
+    ),
+    "completion_without_file_edit": (
+        "agents/local_coding_agent.py",
+        "core/completion_verification.py",
+        "tests/",
+    ),
+    "test_failure_incomplete_fix": (
+        "agents/local_coding_agent.py",
+        "core/completion_verification.py",
+        "core/test_failure_analysis.py",
+        "tests/",
+    ),
+}
+DEFAULT_CHANGE_SCOPE_PATHS = (
+    "agents/",
+    "core/",
+    "services/",
+    "skills/",
+    "ryotaos/",
+    "tests/",
+)
 
 
 class SelfImprovementError(Exception):
@@ -307,6 +368,7 @@ def _new_state(
         "review": None,
         "pr": None,
         "benchmark_comparison": None,
+        "fix_execution": None,
         "regression_guard": None,
         "history": None,
         "safety": {
@@ -386,6 +448,44 @@ def expected_change_scope(state: dict) -> list[str]:
     ]
 
 
+def expected_change_paths(state: dict) -> list[str]:
+    """承認済み改善案で変更を許可するリポジトリ相対パス。"""
+    proposal = state.get("proposal") or {}
+    pattern_id = str(
+        proposal.get("pattern_id") or (state.get("pattern") or {}).get("id") or ""
+    )
+    paths = CHANGE_SCOPE_PATHS.get(pattern_id, DEFAULT_CHANGE_SCOPE_PATHS)
+    return list(paths)
+
+
+def path_in_change_scope(relative_path: str, allowed_paths: list[str] | tuple[str, ...]) -> bool:
+    """変更パスが承認済み範囲内かを検証する。"""
+    value = str(relative_path or "").strip()
+    if not value or value.startswith("/") or "\\" in value:
+        return False
+    parts = value.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return False
+    for allowed in allowed_paths:
+        prefix = str(allowed or "")
+        if prefix.endswith("/"):
+            if value.startswith(prefix):
+                return True
+        elif value == prefix:
+            return True
+    return False
+
+
+def out_of_scope_changes(
+    changed_files: list[str] | tuple[str, ...], allowed_paths: list[str] | tuple[str, ...]
+) -> list[str]:
+    return sorted(
+        str(item)
+        for item in changed_files
+        if not path_in_change_scope(str(item), allowed_paths)
+    )
+
+
 def build_improvement_approval_view(state: dict) -> dict:
     """Approval Center で確認する改善案の表示項目を返す。"""
     proposal = state.get("proposal") or {}
@@ -412,8 +512,10 @@ def build_improvement_approval_view(state: dict) -> dict:
         "risk": risk,
         "acceptance_criteria": list(proposal.get("acceptance_criteria") or []),
         "expected_change_scope": expected_change_scope(state),
+        "expected_change_paths": expected_change_paths(state),
         "approval": dict(state.get("approval") or {}),
         "additional_approval": state.get("additional_approval"),
+        "fix_execution": state.get("fix_execution"),
         "safety": dict(state.get("safety") or {}),
     }
 
@@ -461,6 +563,17 @@ def validate_self_improvement_target(state: dict, payload: dict, kind: str) -> N
     if str(payload.get("proposal_hash") or "") != proposal_fingerprint(proposal):
         raise SelfImprovementError("承認対象の改善提案が変更されています")
     status = str(state.get("status") or "")
+    if kind == FIX_EXECUTE_KIND:
+        if status in FIX_TERMINAL_STATUSES or state.get("fix_execution"):
+            raise SelfImprovementError("この改善案は既に実行済みです")
+        if status == FIX_RUNNING_STATUS:
+            raise SelfImprovementError("この改善案は既に実行中です")
+        if status != READY_STATUS:
+            raise SelfImprovementError(f"実装可能な承認済み状態ではありません: {status}")
+        additional = state.get("additional_approval") or {}
+        if additional.get("required") and additional.get("status") != "approved":
+            raise SelfImprovementError("高リスク追加承認が完了していません")
+        return
     if kind in (ACCEPT_KIND, REJECT_KIND):
         if status != "awaiting_approval":
             raise SelfImprovementError(f"承認待ちではありません: {status}")
@@ -483,6 +596,10 @@ def apply_self_improvement_operation(
     """採用・拒否・高リスク追加承認を run 状態へ安全に反映する。"""
     if kind not in SELF_IMPROVEMENT_KINDS:
         raise SelfImprovementError(f"未対応の自己改善操作です: {kind}")
+    if kind == FIX_EXECUTE_KIND:
+        raise SelfImprovementError(
+            "承認済み改善の実装は fix pipeline から実行してください"
+        )
     run_id = str(payload.get("run_id") or "")
     if not run_id:
         raise SelfImprovementError("run_id が指定されていません")
@@ -616,6 +733,197 @@ def apply_self_improvement_operation(
         return state
 
 
+FIX_EXECUTION_FIELDS = (
+    "run_id",
+    "proposal_id",
+    "trace_id",
+    "implementation_status",
+    "changed_files",
+    "tests",
+    "review",
+    "security",
+    "failure_reasons",
+    "duration_ms",
+)
+
+
+def start_self_improvement_fix(
+    settings: Settings,
+    payload: dict,
+    *,
+    operation_id: str | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """承認済み改善案の実装を開始し、run を排他的に fix_running へ遷移する。"""
+    run_id = str(payload.get("run_id") or "")
+    if not run_id:
+        raise SelfImprovementError("run_id が指定されていません")
+    if not _run_path(settings, run_id).is_file():
+        raise SelfImprovementError(f"Self-Improvement run が見つかりません: {run_id}")
+    moment = (now or datetime.now(UTC)).astimezone(UTC)
+    stamp = moment.isoformat(timespec="seconds")
+    with _run_lock(settings, run_id):
+        state = load_self_improvement_run(settings, run_id)
+        validate_self_improvement_target(state, payload, FIX_EXECUTE_KIND)
+        proposal = state.get("proposal") or {}
+        state["fix_execution"] = {
+            "run_id": run_id,
+            "proposal_id": str(proposal.get("id") or ""),
+            "trace_id": None,
+            "implementation_status": "running",
+            "changed_files": [],
+            "tests": None,
+            "review": None,
+            "security": None,
+            "failure_reasons": [],
+            "duration_ms": None,
+        }
+        state["status"] = FIX_RUNNING_STATUS
+        state["stage"] = "coding_agent"
+        stage = _stage_entry(state, "coding_agent")
+        if stage is not None:
+            stage["status"] = "running"
+            stage["started_at"] = stamp
+            stage["finished_at"] = None
+            stage["detail"] = {
+                "operation_id": operation_id,
+                "phase": "implementation_plan",
+            }
+        _append_transition(
+            state,
+            READY_STATUS,
+            FIX_RUNNING_STATUS,
+            decision="fix_started",
+            operation_id=operation_id,
+            at=stamp,
+        )
+        _save_state(settings, state)
+        return state
+
+
+def finish_self_improvement_fix(
+    settings: Settings,
+    run_id: str,
+    result: dict,
+    *,
+    operation_id: str | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """実装・テスト・レビュー結果をサニタイズ済みフィールドだけ保存する。"""
+    moment = (now or datetime.now(UTC)).astimezone(UTC)
+    stamp = moment.isoformat(timespec="seconds")
+    with _run_lock(settings, run_id):
+        state = load_self_improvement_run(settings, run_id)
+        if state.get("status") != FIX_RUNNING_STATUS:
+            raise SelfImprovementError(
+                f"実装実行中の run ではありません: {state.get('status')}"
+            )
+        proposal = state.get("proposal") or {}
+        fix = {
+            key: result.get(key)
+            for key in FIX_EXECUTION_FIELDS
+        }
+        fix["run_id"] = run_id
+        fix["proposal_id"] = str(proposal.get("id") or "")
+        fix["changed_files"] = sorted(str(item) for item in (fix.get("changed_files") or []))
+        fix["failure_reasons"] = [str(item) for item in (fix.get("failure_reasons") or [])]
+        implementation_status = str(fix.get("implementation_status") or "failed")
+        if implementation_status not in ("completed", "failed", "blocked"):
+            implementation_status = "failed"
+        fix["implementation_status"] = implementation_status
+        final_status = {
+            "completed": FIX_READY_STATUS,
+            "blocked": FIX_BLOCKED_STATUS,
+            "failed": FIX_FAILED_STATUS,
+        }[implementation_status]
+        decision = {
+            "completed": "fix_completed",
+            "blocked": "fix_blocked",
+            "failed": "fix_failed",
+        }[implementation_status]
+        state["fix_execution"] = fix
+        state["status"] = final_status
+        tests = fix.get("tests") if isinstance(fix.get("tests"), dict) else None
+        review = fix.get("review") if isinstance(fix.get("review"), dict) else None
+        security = fix.get("security") if isinstance(fix.get("security"), dict) else None
+        if implementation_status == "failed" and tests is None:
+            final_stage = "coding_agent"
+        elif implementation_status == "failed" and tests is not None and not tests.get("ok"):
+            final_stage = "tests"
+        else:
+            final_stage = "review"
+        state["stage"] = final_stage
+        coding_stage = _stage_entry(state, "coding_agent")
+        if coding_stage is not None:
+            coding_stage["status"] = (
+                "ok" if implementation_status == "completed" else (
+                    "blocked" if implementation_status == "blocked" else "failed"
+                )
+            )
+            coding_stage["finished_at"] = stamp
+            coding_stage["detail"] = {
+                "operation_id": operation_id,
+                "trace_id": fix.get("trace_id"),
+                "implementation_status": implementation_status,
+                "changed_files_count": len(fix["changed_files"]),
+            }
+        tests_stage = _stage_entry(state, "tests")
+        if tests_stage is not None:
+            if tests is None:
+                tests_stage["status"] = "skipped"
+                tests_stage["finished_at"] = stamp
+                tests_stage["detail"] = {"reason": "tests_not_run"}
+            else:
+                tests_stage["status"] = "ok" if tests.get("ok") else "failed"
+                tests_stage["started_at"] = tests_stage.get("started_at") or stamp
+                tests_stage["finished_at"] = stamp
+                tests_stage["detail"] = {
+                    "passed": tests.get("passed", 0),
+                    "failed": tests.get("failed", 0),
+                    "errors": tests.get("errors", 0),
+                    "returncode": tests.get("returncode"),
+                }
+        review_stage = _stage_entry(state, "review")
+        if review_stage is not None:
+            if review is None:
+                review_stage["status"] = "skipped"
+                review_stage["finished_at"] = stamp
+                review_stage["detail"] = {"reason": "review_not_run"}
+            else:
+                review_ok = (
+                    str(review.get("decision") or "") in {"approve", "approve_with_comments"}
+                    and not review.get("requires_user_approval")
+                    and not (security or {}).get("findings")
+                )
+                review_stage["status"] = "ok" if review_ok else "blocked"
+                review_stage["started_at"] = review_stage.get("started_at") or stamp
+                review_stage["finished_at"] = stamp
+                review_stage["detail"] = {
+                    "decision": review.get("decision"),
+                    "requires_user_approval": bool(review.get("requires_user_approval")),
+                    "security_findings": (security or {}).get("findings", 0),
+                }
+        for name, reason in (
+            ("pr", "automatic_pr_creation_not_enabled"),
+            ("benchmark_comparison", "not_in_scope"),
+        ):
+            item = _stage_entry(state, name)
+            if item is not None:
+                item["status"] = "skipped"
+                item["finished_at"] = stamp
+                item["detail"] = {"reason": reason}
+        _append_transition(
+            state,
+            FIX_RUNNING_STATUS,
+            final_status,
+            decision=decision,
+            operation_id=operation_id,
+            at=stamp,
+        )
+        _save_state(settings, state)
+        return state
+
+
 def run_self_improvement(
     settings: Settings,
     *,
@@ -693,7 +1001,9 @@ def resume_self_improvement(
         raise SelfImprovementError(f"Self-Improvement run が見つかりません: {run_id}")
     with _run_lock(settings, run_id):
         state = load_self_improvement_run(settings, run_id)
-        if state.get("status") in {"rejected", "cancelled", "completed"}:
+        if state.get("status") in {"rejected", "cancelled", "completed"} or state.get(
+            "status"
+        ) in FIX_STATUSES:
             return state
         proposal = state.get("proposal") or {}
         if not proposal.get("id"):
