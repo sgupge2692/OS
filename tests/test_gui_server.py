@@ -3,6 +3,7 @@ from __future__ import annotations
 import http.client
 import json
 import threading
+from datetime import date
 from urllib.parse import urlencode
 
 import pytest
@@ -209,24 +210,25 @@ def test_focus_page_shows_active_goal_analytics_and_history(tmp_path):
     store.set_goal(
         daily_minutes=60, weekly_minutes=300, subject="OS", default_session_minutes=45
     )
+    today = date.today().isoformat()
     store.start_session(
         "OS",
         45,
-        started_on="2026-12-16",
-        started_at="2026-12-16T09:00:00+00:00",
+        started_on=today,
+        started_at=f"{today}T09:00:00+00:00",
     )
     store.end_session(
-        actual_minutes=40, ended_at="2026-12-16T09:40:00+00:00"
+        actual_minutes=40, ended_at=f"{today}T09:40:00+00:00"
     )
     store.start_session(
         "DB",
         45,
-        started_on="2026-12-16",
-        started_at="2026-12-16T10:00:00+00:00",
+        started_on=today,
+        started_at=f"{today}T10:00:00+00:00",
     )
     experiment = store.create_experiment("朝 vs 夜", variant_a="朝", variant_b="夜")
     store.record_experiment_run(
-        experiment.id, "a", focus_minutes=30, occurred_on="2026-12-16"
+        experiment.id, "a", focus_minutes=30, occurred_on=today
     )
     gui = create_server(cfg, "127.0.0.1", 0)
     thread = threading.Thread(target=gui.serve_forever, daemon=True)
