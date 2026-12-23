@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import http.client
 import json
+import shutil
 import struct
+import subprocess
+import textwrap
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -90,6 +94,9 @@ def test_service_worker_never_caches_personal_pages(server):
     assert "caches.open" not in script
     assert "cache.put" not in script
     assert "addAll" not in script
+    assert "localStorage" not in script
+    assert "sessionStorage" not in script
+    assert "indexedDB" not in script
     assert "https://" not in script
     assert "http://" not in script
 
@@ -132,3 +139,194 @@ def test_assets_support_head_and_reject_missing(server):
 
     status, _, _ = request(server, "/static/missing.js")
     assert status == 404
+
+
+def _run_service_worker(scenario):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node が必要です")
+    script = Path(__file__).resolve().parents[1] / "services" / "gui_assets" / "sw.js"
+    harness = textwrap.dedent(
+        """
+        const fs = require("fs");
+        const vm = require("vm");
+        const scriptPath = process.argv[1];
+        const scenario = process.argv[2];
+        const listeners = {};
+        const fetchCalls = [];
+        let cacheAccess = 0;
+        const sandbox = {
+          URL,
+          Response,
+          Promise,
+          fetch(request) {
+            fetchCalls.push({ url: request.url, method: request.method, mode: request.mode });
+            if (scenario === "offline") {
+              return Promise.reject(new TypeError("Load failed"));
+            }
+            return Promise.resolve(
+              new Response("network-body", {
+                status: 200,
+                headers: { "Content-Type": "text/plain; charset=utf-8" },
+              })
+            );
+          },
+          caches: {
+            keys() { cacheAccess += 1; return Promise.resolve([]); },
+            delete() { cacheAccess += 1; return Promise.resolve(true); },
+            open() { throw new Error("caches.open must not be used"); },
+          },
+          self: {
+            location: { origin: "http://127.0.0.1:8765" },
+            addEventListener(type, fn) { listeners[type] = fn; },
+            skipWaiting() { return Promise.resolve(); },
+            clients: { claim() { return Promise.resolve(); } },
+          },
+        };
+        vm.createContext(sandbox);
+        vm.runInContext(fs.readFileSync(scriptPath, "utf8"), sandbox);
+
+        async function runFetchEvent(request) {
+          let responded = null;
+          listeners.fetch({
+            request,
+            respondWith(promise) { responded = promise; },
+            waitUntil(promise) { return promise; },
+          });
+          if (responded === null) {
+            return { intercepted: false };
+          }
+          const response = await responded;
+          return {
+            intercepted: true,
+            status: response.status,
+            contentType: response.headers.get("content-type") || "",
+            cacheControl: response.headers.get("cache-control") || "",
+            csp: response.headers.get("content-security-policy") || "",
+            body: await response.text(),
+          };
+        }
+
+        (async () => {
+          const results = {};
+          if (scenario === "api") {
+            results.api = await runFetchEvent({
+              method: "GET",
+              url: "http://127.0.0.1:8765/healthz",
+              mode: "cors",
+              headers: { get: () => "application/json" },
+            });
+            results.post = await runFetchEvent({
+              method: "POST",
+              url: "http://127.0.0.1:8765/write/preview",
+              mode: "cors",
+              headers: { get: () => "application/x-www-form-urlencoded" },
+            });
+            results.crossOrigin = await runFetchEvent({
+              method: "GET",
+              url: "https://example.com/",
+              mode: "navigate",
+              headers: { get: () => "text/html" },
+            });
+          } else {
+            results.navigation = await runFetchEvent({
+              method: "GET",
+              url: "http://127.0.0.1:8765/",
+              mode: "navigate",
+              headers: { get: () => "text/html" },
+            });
+          }
+          console.log(JSON.stringify({ results, fetchCalls, cacheAccess }));
+        })().catch((error) => {
+          console.error(error);
+          process.exit(1);
+        });
+        """
+    )
+    completed = subprocess.run(
+        [node, "-e", harness, str(script), scenario],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return json.loads(completed.stdout)
+
+
+def test_service_worker_navigation_passes_through_when_online():
+    result = _run_service_worker("online")
+    navigation = result["results"]["navigation"]
+    assert navigation["intercepted"] is True
+    assert navigation["status"] == 200
+    assert navigation["body"] == "network-body"
+    assert len(result["fetchCalls"]) == 1
+    assert result["cacheAccess"] == 0
+
+
+def test_service_worker_returns_offline_guidance_when_network_fails():
+    result = _run_service_worker("offline")
+    navigation = result["results"]["navigation"]
+    assert navigation["intercepted"] is True
+    assert navigation["status"] == 503
+    assert navigation["contentType"].startswith("text/html")
+    assert navigation["cacheControl"] == "no-store"
+    assert "default-src 'none'" in navigation["csp"]
+    assert "RyotaOS に接続できません" in navigation["body"]
+    assert "--enable-domain-write" in navigation["body"]
+    assert navigation["body"].count("http://") == 0
+    assert "https://" not in navigation["body"]
+    assert result["cacheAccess"] == 0
+
+
+def test_service_worker_does_not_interfere_with_api_post_or_cross_origin():
+    result = _run_service_worker("api")
+    assert result["results"] == {
+        "api": {"intercepted": False},
+        "post": {"intercepted": False},
+        "crossOrigin": {"intercepted": False},
+    }
+    assert result["fetchCalls"] == []
+    assert result["cacheAccess"] == 0
+
+
+def test_gui_serves_http_and_restarts_after_stop(tmp_path):
+    cfg = settings(tmp_path)
+    (tmp_path / "data").mkdir()
+    first = create_server(cfg, "127.0.0.1", 0)
+    port = first.server_address[1]
+    thread = threading.Thread(target=first.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, _, body = request(first, "/healthz")
+        assert status == 200
+        assert body == b"ok\n"
+        status, _, page = request(first, "/")
+        assert status == 200
+        assert "RyotaOS" in page.decode("utf-8")
+    finally:
+        first.shutdown()
+        first.server_close()
+        thread.join(timeout=5)
+
+    with pytest.raises(OSError):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        try:
+            connection.request("GET", "/healthz")
+            connection.getresponse()
+        finally:
+            connection.close()
+
+    second = create_server(cfg, "127.0.0.1", port)
+    thread2 = threading.Thread(target=second.serve_forever, daemon=True)
+    thread2.start()
+    try:
+        status, _, body = request(second, "/healthz")
+        assert status == 200
+        assert body == b"ok\n"
+        status, _, page = request(second, "/")
+        assert status == 200
+        assert "RyotaOS" in page.decode("utf-8")
+    finally:
+        second.shutdown()
+        second.server_close()
+        thread2.join(timeout=5)

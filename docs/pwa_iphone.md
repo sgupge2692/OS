@@ -10,7 +10,7 @@ RyotaOS のローカル GUI を iPhone のホーム画面に追加し、Safari �
 ## 追加したもの
 
 - `/manifest.webmanifest`: アプリ名、`standalone` 表示、theme color、192/512 PNG アイコン
-- `/sw.js`: Service Worker。GET をネットワークへそのまま流し、**いかなるページもキャッシュしない**。アクティベート時に既存キャッシュを削除する
+- `/sw.js`: Service Worker。同一オリジンのナビゲーション GET のみを扱い、**いかなるページ・API・認証情報もキャッシュしない**。アクティベート時に既存キャッシュを削除する。ネットワーク失敗時は 503 のローカル案内ページ（再起動コマンドと再読み込みリンク）を返し、`TypeError: Load failed` の未処理エラーを表示しない。GET 以外・API・クロスオリジンには介入しない
 - `/static/pwa.js`: `/sw.js` を scope `/` で登録するだけのスクリプト。失敗しても通常の Web 画面として動作する
 - `/static/icon-192.png`, `/static/icon-512.png`, `/static/apple-touch-icon.png`: ローカル生成のアイコン
 - 全ページの `<head>`: manifest、theme-color、apple-touch-icon、viewport-fit=cover、PWA 登録スクリプト（defer）
@@ -77,7 +77,7 @@ python3 -m ryotaos gui --readiness --json
 ### Mac のスリープ・オフライン
 
 - Mac がスリープすると GUI に到達できない。スリープ解除後に再接続する。
-- オフライン閲覧用のキャッシュは持たない。到達できない場合は Safari のエラー画面になる。
+- オフライン閲覧用のキャッシュは持たない。GUI が到達できない場合、最近の Safari では Service Worker が再起動を案内するページを表示する。表示されない場合は GUI を起動して再読み込みする。
 - バックグラウンド同期・プッシュ通知・ネイティブアプリ化は対象外。
 
 ## 外部公開・認証変更のゲート

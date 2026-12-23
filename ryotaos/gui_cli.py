@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import sys
 
@@ -139,6 +140,11 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
             approval_flow=flow,
         )
     except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            raise GuiError(
+                f"ポート {args.port} は既に使用されています（{host}）。"
+                "既存の RyotaOS GUI または別プロセスを確認してから起動してください"
+            ) from exc
         raise GuiError(f"GUI を起動できません: {exc}") from exc
     actual_host, actual_port = server.server_address[:2]
     if args.enable_dry_run:
