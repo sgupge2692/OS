@@ -11,6 +11,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def test_defaults(tmp_path):
     settings = load_settings(env={}, repo_root=tmp_path)
     assert settings.data_root == (tmp_path / "data").resolve()
+    assert settings.university_root == (tmp_path / "data" / "university").resolve()
+    assert settings.watcher_auto_move is False
     assert settings.downloads_dir == (Path.home() / "Downloads").resolve()
     assert settings.courses_file == (tmp_path / "config" / "courses.json").resolve()
     assert settings.database == (tmp_path / "data" / "jobs.db").resolve()
@@ -31,6 +33,7 @@ def test_settings_file_and_env_override(tmp_path):
         json.dumps(
             {
                 "data_root": "mydata",
+                "university_root": "my_university",
                 "downloads_dir": "~/DL",
                 "courses_file": "my_courses.json",
                 "database": "db/jobs.db",
@@ -40,6 +43,7 @@ def test_settings_file_and_env_override(tmp_path):
                     "stable_checks": 5,
                     "quiet_sec": 7,
                 },
+                "watcher": {"auto_move": True},
                 "llm": {
                     "enabled": False,
                     "base_url": "http://127.0.0.1:11500",
@@ -54,10 +58,15 @@ def test_settings_file_and_env_override(tmp_path):
 
     settings = load_settings(
         config,
-        env={"RYOTAOS_DATA_ROOT": str(tmp_path / "override")},
+        env={
+            "RYOTAOS_DATA_ROOT": str(tmp_path / "override"),
+            "RYOTAOS_UNIVERSITY_ROOT": str(tmp_path / "university_override"),
+        },
         repo_root=tmp_path,
     )
     assert settings.data_root == (tmp_path / "override").resolve()
+    assert settings.university_root == (tmp_path / "university_override").resolve()
+    assert settings.watcher_auto_move is True
     assert settings.downloads_dir == (Path.home() / "DL").resolve()
     assert settings.courses_file == (tmp_path / "my_courses.json").resolve()
     assert settings.database == (tmp_path / "db" / "jobs.db").resolve()
@@ -96,4 +105,20 @@ def test_example_settings_loads(tmp_path):
     )
     settings = load_settings(example, env={}, repo_root=tmp_path)
     assert settings.data_root == (tmp_path / "data").resolve()
+    assert settings.university_root == (tmp_path / "data" / "university").resolve()
+    assert settings.watcher_auto_move is False
     assert settings.database == (tmp_path / "data" / "jobs.db").resolve()
+
+
+def test_university_root_env_overrides_settings_file(tmp_path):
+    config = tmp_path / "settings.json"
+    config.write_text(
+        json.dumps({"university_root": "from_file"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    settings = load_settings(
+        config,
+        env={"RYOTAOS_UNIVERSITY_ROOT": str(tmp_path / "from_env")},
+        repo_root=tmp_path,
+    )
+    assert settings.university_root == (tmp_path / "from_env").resolve()

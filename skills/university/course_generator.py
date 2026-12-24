@@ -23,8 +23,19 @@ import json
 import re
 import sys
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from core.config import ConfigError, load_settings  # noqa: E402
+from core.university_paths import (  # noqa: E402
+    UniversityLayoutError,
+    course_dir_for,
+    course_subdirs_for,
+)
 
 SUBDIRS = [
     "lectures",
@@ -198,10 +209,23 @@ def _add_patterns(course: dict, patterns: list[str] | None) -> list[str]:
     return added
 
 
+def _configured_course_paths(slug: str) -> tuple[Path, dict[str, Path]] | None:
+    try:
+        settings = load_settings()
+    except (ConfigError, UniversityLayoutError):
+        return None
+    return (
+        course_dir_for(settings, slug),
+        course_subdirs_for(settings, slug),
+    )
+
+
 def create_course(
     name: str,
     slug_arg: str | None = None,
     patterns: list[str] | None = None,
+    *,
+    course_paths_resolver: Callable[[str], tuple[Path, dict[str, Path]] | None] | None = None,
 ) -> tuple[Path, list[str], bool, list[str]]:
     """科目フォルダを作り、未登録なら courses.json に登録する。
 
@@ -211,10 +235,16 @@ def create_course(
     courses = load_courses()
     slug, registered = decide_slug(name, courses, slug_arg)
 
-    course_dir = BASE_DIR / slug
+    resolved = course_paths_resolver(slug) if course_paths_resolver else None
+    if resolved is None:
+        course_dir = BASE_DIR / slug
+        subdirs = {sub: course_dir / sub for sub in SUBDIRS}
+    else:
+        course_dir, subdirs = resolved
+
     created = []
     for sub in SUBDIRS:
-        d = course_dir / sub
+        d = subdirs[sub]
         if not d.exists():
             d.mkdir(parents=True)
             # 空フォルダもGitで追跡できるようにする
@@ -281,9 +311,12 @@ def main() -> int:
 
     try:
         course_dir, created, newly_registered, added_patterns = create_course(
-            args.name, args.slug, args.pattern
+            args.name,
+            args.slug,
+            args.pattern,
+            course_paths_resolver=_configured_course_paths,
         )
-    except ValueError as e:
+    except (ValueError, UniversityLayoutError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 1
 

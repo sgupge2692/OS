@@ -1,0 +1,18 @@
+{
+  "courses": {
+    "operating_system": {
+      "relative_dir": "3年後期の資料とか課題/OS"
+    },
+    "multimedia_info_processing": {
+      "relative_dir": "3年後期の資料とか課題/マルチメディア情報処理",
+      "subdirs": {
+        "lectures": "授業動画",
+        "audio": "音声",
+        "transcripts": "文字起こし"
+      }
+    },
+    "database": {
+      "relative_dir": "3年後期の資料とか課題/データベース"
+    }
+  }
+}

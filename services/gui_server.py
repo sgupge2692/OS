@@ -56,6 +56,11 @@ from core.gui_data import (
 from core.notifications import NotificationEngine
 from core.personal_insights import generate_personal_insights
 from services.gui_builder import GuiBuilderError, latest_builder_report, run_gui_builder
+from services.university_organization import (
+    UniversityOrganizationError,
+    build_university_report,
+    load_saved_report,
+)
 from skills.registry import build_registry
 
 LOGGER = logging.getLogger("ryotaos.gui")
@@ -81,6 +86,7 @@ NAV = (
     ("/notifications", "通知"),
     ("/assistant", "アシスタント"),
     ("/exam", "試験問題"),
+    ("/university", "大学整理"),
     ("/study", "学習"),
     ("/focus", "集中"),
     ("/fitness", "フィットネス"),
@@ -1555,6 +1561,90 @@ def render_assistant(settings: Settings, query: str) -> str:
 {raw_html}
 """
     return _page("アシスタント", "/assistant", content)
+
+
+def render_university(settings: Settings) -> str:
+    report = load_saved_report(settings)
+    mode = "保存済み計画"
+    if report is None:
+        mode = "ライブ計画（未保存・読み取り専用）"
+        try:
+            report = build_university_report(settings)
+        except UniversityOrganizationError as e:
+            content = _error_box(str(e))
+            return _page("大学整理", "/university", content)
+
+    plan = report.get("plan", {})
+    manifest = report.get("manifest", {})
+    duplicates = report.get("duplicates", {})
+    manifest_summary = manifest.get("summary", {}) if isinstance(manifest, dict) else {}
+    dup_summary = duplicates.get("summary", {}) if isinstance(duplicates, dict) else {}
+    counts = plan.get("counts", {}) if isinstance(plan, dict) else {}
+
+    roots = f"""
+<div class="section">
+  <p>大学ルート: <code>{escape(str(manifest.get("university_root") or plan.get("university_root") or "-"))}</code></p>
+  <p>Downloads: <code>{escape(str(manifest.get("downloads_dir") or plan.get("downloads_dir") or "-"))}</code></p>
+  <p>旧保存: <code>{escape(str(manifest.get("legacy_root") or plan.get("legacy_root") or "-"))}</code></p>
+  <p class="muted">表示: {escape(mode)}</p>
+  <p class="muted">生成: {escape(str(plan.get("generated_at") or manifest.get("generated_at") or "-"))}</p>
+  <p class="muted">JSON を更新するには <code>python -m ryotaos university scan</code> を実行してください。</p>
+</div>
+"""
+    reclaim = dup_summary.get("potential_reclaim_bytes")
+    reclaim_note = (
+        f"潜在的削減 {reclaim / (1024 * 1024):.1f} MB"
+        if isinstance(reclaim, (int, float)) and not isinstance(reclaim, bool)
+        else ""
+    )
+    cards = (
+        '<div class="grid">'
+        + _card("移動候補", counts.get("move", 0))
+        + _card("要確認", counts.get("review", 0))
+        + _card("重複スキップ", counts.get("skip_duplicate", 0))
+        + _card("スキャン済みファイル", manifest_summary.get("files", "-"))
+        + _card("重複グループ", dup_summary.get("groups", "-"), note=reclaim_note)
+        + "</div>"
+    )
+
+    actions = plan.get("actions", []) if isinstance(plan, dict) else []
+    labels = {"move": "移動", "review": "要確認", "skip_duplicate": "重複スキップ"}
+    rows = []
+    for action in actions[:300]:
+        rows.append(
+            [
+                labels.get(action.get("action"), action.get("action") or "-"),
+                action.get("course") or "-",
+                f"{action.get('source_root', '-')}:{action.get('relative_source', '-')}",
+                action.get("destination") or "-",
+                action.get("reason") or "-",
+            ]
+        )
+    limit_note = (
+        f'<p class="muted">先頭 300 件を表示しています（全 {len(actions)} 件）。</p>'
+        if len(actions) > 300
+        else ""
+    )
+    table = _table(["操作", "科目", "変更元", "変更先", "理由"], rows)
+    skipped = manifest_summary.get("skipped_git_repos") or []
+    skipped_html = (
+        f'<p class="muted">除外したネスト Git: {escape(", ".join(str(x) for x in skipped))}</p>'
+        if skipped
+        else ""
+    )
+    content = f"""
+<div class="notice">この画面は読み取り専用です。移動計画の表示のみで、ファイルの移動・削除・リネームは
+実行しません。</div>
+{roots}
+{cards}
+<h2>移動計画プレビュー</h2>
+<div class="section">
+{table}
+{limit_note}
+{skipped_html}
+</div>
+"""
+    return _page("大学整理", "/university", content)
 
 
 def render_exam(settings: Settings, course: str) -> str:
@@ -3225,6 +3315,8 @@ def dispatch(settings: Settings, target: str) -> tuple[int, str, str | bytes]:
     if path == "/exam":
         course = (query.get("course") or [""])[0][:100]
         return 200, "text/html; charset=utf-8", render_exam(settings, course)
+    if path == "/university":
+        return 200, "text/html; charset=utf-8", render_university(settings)
     if path == "/study":
         return 200, "text/html; charset=utf-8", render_study(study_page(settings))
     if path == "/focus":

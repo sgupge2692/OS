@@ -341,3 +341,47 @@ def test_batch_continues_after_unknown(settings):
 def test_batch_rejects_missing_directory(settings):
     with pytest.raises(lp.PipelineError):
         lp.process_batch(settings.downloads_dir / "nope", settings=settings)
+
+
+def test_university_root_and_layout_mapping_are_used(tmp_path):
+    from dataclasses import replace
+
+    base = make_settings(tmp_path)
+    layout_file = tmp_path / "config" / "university_layout.json"
+    layout_file.write_text(
+        json.dumps(
+            {
+                "courses": {
+                    "operating_system": {
+                        "relative_dir": "既存/OS",
+                        "subdirs": {
+                            "lectures": "講義動画",
+                            "audio": "音声",
+                            "transcripts": "文字起こし",
+                        },
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    settings = replace(base, university_root=tmp_path / "02_University")
+    settings.downloads_dir.mkdir(parents=True)
+    source = settings.downloads_dir / "Tp9-2026-3.mp4"
+    source.write_bytes(b"video")
+    convert_fn, transcribe_fn, _ = make_fakes()
+
+    result = lp.process_lecture(
+        source,
+        settings=settings,
+        convert_fn=convert_fn,
+        transcribe_fn=transcribe_fn,
+    )
+
+    course = settings.university_root / "既存" / "OS"
+    assert result.status == "DONE"
+    assert (course / "講義動画" / source.name).read_bytes() == b"video"
+    assert (course / "音声" / "Tp9-2026-3.m4a").exists()
+    assert (course / "文字起こし" / "Tp9-2026-3.txt").exists()
+    assert not (settings.data_root / "university" / "operating_system").exists()

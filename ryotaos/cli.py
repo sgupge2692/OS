@@ -67,6 +67,7 @@ from ryotaos.notify_cli import add_notify_parser, run_notify
 from ryotaos.planning_cli import add_planning_parser, run_planning
 from ryotaos.review_cli import add_review_parser, run_review
 from ryotaos.study_cli import add_study_parser, run_study
+from ryotaos.university_cli import add_university_parser, run_university
 from services.lecture_pipeline import (
     PipelineError,
     PipelineResult,
@@ -154,6 +155,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_focus_parser(sub)
     add_planning_parser(sub)
     add_fitness_parser(sub)
+    add_university_parser(sub)
     add_career_parser(sub)
 
     return parser
@@ -358,6 +360,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return _cmd_jobs_retry(args, settings)
         if args.command == "watcher":
             return _cmd_watcher(args, settings)
+        if args.command == "university":
+            return run_university(args, settings)
         if args.command == "skills" and args.skills_command == "list":
             return _cmd_skills_list(args, settings)
         if args.command == "skills" and args.skills_command == "specs":
