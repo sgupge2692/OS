@@ -25,10 +25,16 @@ from services.autonomous_development import (
 from services.failure_learning import sanitize_text
 from services.self_improvement import (
     SelfImprovementError,
+    assess_self_improvement_risk,
     expected_change_paths,
     finish_self_improvement_fix,
     out_of_scope_changes,
     start_self_improvement_fix,
+)
+from services.self_improvement_regression import (
+    capture_baseline,
+    capture_candidate_snapshot,
+    evaluate_regression_guard,
 )
 
 
@@ -75,6 +81,16 @@ def _agent_task(task: str, plan: dict) -> str:
     return "\n".join(lines)
 
 
+RUNTIME_ARTIFACT_PARTS = {".pytest_cache", ".ruff_cache", "__pycache__"}
+
+
+def _is_runtime_artifact(relative: str) -> bool:
+    parts = Path(relative).parts
+    if any(part in RUNTIME_ARTIFACT_PARTS for part in parts):
+        return True
+    return relative.endswith((".pyc", ".pyo"))
+
+
 def _changed_files(workspace: Path) -> list[str]:
     try:
         completed = subprocess.run(
@@ -98,9 +114,10 @@ def _changed_files(workspace: Path) -> list[str]:
         if not entry or len(entry) < 4:
             continue
         status = entry[:2]
-        files.add(entry[3:])
+        if not _is_runtime_artifact(entry[3:]):
+            files.add(entry[3:])
         if ("R" in status or "C" in status) and index < len(entries):
-            if entries[index]:
+            if entries[index] and not _is_runtime_artifact(entries[index]):
                 files.add(entries[index])
             index += 1
     return sorted(item for item in files if item)
@@ -186,8 +203,11 @@ def execute_approved_fix(
         "security": None,
         "failure_reasons": [],
         "duration_ms": 0,
+        "regression_guard": None,
     }
     worktree: Path | None = None
+    baseline: dict | None = None
+    candidate_snapshot: dict | None = None
     try:
         if not allowed_paths:
             raise FixPipelineError("承認済みの変更可能パスがありません")
@@ -200,6 +220,9 @@ def execute_approved_fix(
         create_isolated_worktree(
             repo, branch=branch, base="main", worktree_path=worktree
         )
+        baseline = capture_baseline(
+            settings, worktree, test_command=test_command, now=now
+        )
         agent_result = run_isolated_agent(
             settings,
             workspace=worktree,
@@ -210,6 +233,7 @@ def execute_approved_fix(
             max_fixes=max_fixes,
             timeout_sec=timeout_sec,
         )
+        candidate_snapshot = capture_candidate_snapshot(worktree)
         trace_id = sanitize_text(agent_result.get("trace_id") or "", limit=80)
         result["trace_id"] = trace_id or None
         changed_files = _changed_files(worktree)
@@ -240,6 +264,27 @@ def execute_approved_fix(
             security = _security_result(review, findings)
             result["review"] = review
             result["security"] = security
+            guard = evaluate_regression_guard(
+                workspace=worktree,
+                task=task,
+                acceptance_criteria=list(proposal.get("acceptance_criteria") or []),
+                baseline=baseline or {},
+                candidate_snapshot=candidate_snapshot or {},
+                tests=tests,
+                actual_tests=raw_tests,
+                agent_result=agent_result,
+                review=review,
+                security=security,
+                changed_files=changed_files,
+                allowed_paths=allowed_paths,
+                max_steps=max_steps,
+                high_risk=bool(
+                    assess_self_improvement_risk(state).get(
+                        "requires_additional_approval"
+                    )
+                ),
+            )
+            result["regression_guard"] = guard
             if not tests["ok"]:
                 result["implementation_status"] = "failed"
             elif not _review_ok(review, security):
@@ -256,6 +301,13 @@ def execute_approved_fix(
                     result["failure_reasons"].append("Security 判定が承認ではありません")
             else:
                 result["implementation_status"] = "completed"
+            if guard.get("status") == "fail":
+                if result["implementation_status"] != "failed":
+                    result["implementation_status"] = "blocked"
+                for reason in guard.get("failure_reasons") or []:
+                    detail = sanitize_text(str(reason), limit=200)
+                    if detail:
+                        result["failure_reasons"].append(f"回帰ガード: {detail}")
     except (FixPipelineError, SelfImprovementError) as exc:
         result["implementation_status"] = "failed"
         result["failure_reasons"].append(

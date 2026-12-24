@@ -326,6 +326,33 @@ def _print_self_improvement(data: dict) -> None:
     print("GitHub Issue 自動作成: 無効 / 採用にはユーザー承認が必要")
 
 
+def _print_regression_guard(guard: object) -> None:
+    if not isinstance(guard, dict):
+        return
+    print(
+        f"回帰ガード: {str(guard.get('status') or 'unknown').upper()} / "
+        f"{guard.get('summary') or ''}"
+    )
+    for item in guard.get("checks") or []:
+        if not isinstance(item, dict):
+            continue
+        print(
+            f"  - {item.get('label') or item.get('name')}: "
+            f"{str(item.get('status') or '').upper()} / {item.get('detail') or ''}"
+        )
+    merge_gate = guard.get("merge_gate") if isinstance(guard.get("merge_gate"), dict) else {}
+    print(
+        "  自動マージ: "
+        f"{'許可' if merge_gate.get('eligible_for_auto_merge') else 'ブロック'} / "
+        f"追加承認: {'必要' if merge_gate.get('requires_additional_approval') else '不要'} / "
+        f"ユーザー承認: {'必要' if merge_gate.get('requires_user_approval') else '不要'}"
+    )
+    for reason in guard.get("failure_reasons") or []:
+        print(f"  失敗: {reason}")
+    for reason in guard.get("unknown_reasons") or []:
+        print(f"  比較不能: {reason}")
+
+
 def _print_self_improvement_view(view: dict) -> None:
     print(
         f"Self-Improvement run: {view.get('run_id')} / 状態: {view.get('status')} "
@@ -352,6 +379,7 @@ def _print_self_improvement_view(view: dict) -> None:
         )
     else:
         print("実装処理: 未開始（承認後にのみ ready_for_implementation へ遷移）")
+    _print_regression_guard(view.get("regression_guard"))
 
 
 def _run_self_improve_command(args: argparse.Namespace, settings: Settings) -> tuple[dict, str]:
@@ -477,6 +505,7 @@ def _print_self_improve_result(data: dict, mode: str) -> None:
                 "失敗理由: "
                 + (" / ".join(fix.get("failure_reasons") or []) or "なし")
             )
+        _print_regression_guard(run.get("regression_guard"))
         return
     if mode in {"decision", "additional_approve"}:
         print(

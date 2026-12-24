@@ -12,7 +12,14 @@ import hashlib
 import re
 from pathlib import Path
 
-SKIP_PARTS = {".git", ".venv", "node_modules", "__pycache__"}
+SKIP_PARTS = {
+    ".git",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+}
 EXCLUDED_FILES = {"benchmark_hidden_test.py"}
 SECRET_SUFFIXES = (".pem", ".key")
 SECRET_NAMES = {".env", ".env.local", "id_rsa", "id_ed25519", "credentials.json"}

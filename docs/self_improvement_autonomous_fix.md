@@ -25,7 +25,8 @@
 6. 変更ファイルが承認済みパス範囲内かを検証
 7. 対象 worktree でテストを再実行
 8. Multi-Agent Review と Security 判定を実行
-9. サニタイズした結果だけを run に保存し、状態を遷移
+9. Regression Guard で変更前後のテスト・ruff・公開API・既存テスト・Security・変更範囲・完了条件・信頼性指標を比較
+10. サニタイズした結果だけを run に保存し、状態を遷移
 
 ## 状態と結果
 

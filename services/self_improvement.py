@@ -18,6 +18,7 @@ from core.config import Settings
 from core.failure_patterns import detect_failure_patterns
 from core.improvement_issues import generate_improvement_issues
 from core.reliability_analytics import build_reliability_report
+from services.failure_learning import sanitize_text
 
 STAGE_NAMES = (
     "execution_trace",
@@ -516,6 +517,7 @@ def build_improvement_approval_view(state: dict) -> dict:
         "approval": dict(state.get("approval") or {}),
         "additional_approval": state.get("additional_approval"),
         "fix_execution": state.get("fix_execution"),
+        "regression_guard": safe_regression_guard(state.get("regression_guard")),
         "safety": dict(state.get("safety") or {}),
     }
 
@@ -745,6 +747,114 @@ FIX_EXECUTION_FIELDS = (
     "failure_reasons",
     "duration_ms",
 )
+REGRESSION_GUARD_FIELDS = (
+    "status",
+    "summary",
+    "checks",
+    "failure_reasons",
+    "unknown_reasons",
+    "requires_user_approval",
+    "baseline_summary",
+    "merge_gate",
+)
+REGRESSION_GUARD_CHECK_FIELDS = (
+    "name",
+    "label",
+    "status",
+    "detail",
+    "baseline",
+    "candidate",
+    "comparable",
+    "requires_user_approval",
+)
+REGRESSION_GUARD_BASELINE_FIELDS = (
+    "available",
+    "window_days",
+    "traces",
+    "ended_traces",
+    "sufficient",
+    "model",
+)
+REGRESSION_GUARD_MERGE_FIELDS = (
+    "eligible_for_auto_merge",
+    "blocked",
+    "auto_merge_enabled",
+    "pr_creation_enabled",
+    "requires_additional_approval",
+    "requires_user_approval",
+    "reasons",
+)
+
+
+def _safe_guard_value(value, *, depth: int = 0):
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return sanitize_text(value, limit=240)
+    if depth >= 4:
+        return sanitize_text(str(value), limit=240)
+    if isinstance(value, list):
+        return [
+            _safe_guard_value(item, depth=depth + 1)
+            for item in value[:20]
+        ]
+    if isinstance(value, dict):
+        result = {}
+        for key, item in list(value.items())[:20]:
+            if not isinstance(key, str):
+                continue
+            cleaned_key = sanitize_text(key, limit=60)
+            if cleaned_key:
+                result[cleaned_key] = _safe_guard_value(item, depth=depth + 1)
+        return result
+    return sanitize_text(str(value), limit=240)
+
+
+def _safe_guard_subset(raw: object, fields: tuple[str, ...]) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        key: _safe_guard_value(raw[key])
+        for key in fields
+        if key in raw
+    }
+
+
+def safe_regression_guard(raw: object) -> dict | None:
+    """Regression Guard の保存結果を許可フィールドと安全な値だけに限定する。"""
+    if not isinstance(raw, dict):
+        return None
+    status = str(raw.get("status") or "")
+    if status not in ("pass", "fail", "unknown"):
+        status = "unknown"
+    guard: dict = {
+        "status": status,
+        "summary": _safe_guard_value(raw.get("summary") or ""),
+    }
+    checks = raw.get("checks")
+    guard["checks"] = [
+        _safe_guard_subset(item, REGRESSION_GUARD_CHECK_FIELDS)
+        for item in (checks if isinstance(checks, list) else [])[:20]
+        if isinstance(item, dict)
+    ]
+    reasons = raw.get("failure_reasons")
+    guard["failure_reasons"] = (
+        _safe_guard_value(reasons) if isinstance(reasons, list) else []
+    )
+    unknown = raw.get("unknown_reasons")
+    guard["unknown_reasons"] = (
+        _safe_guard_value(unknown) if isinstance(unknown, list) else []
+    )
+    guard["requires_user_approval"] = bool(raw.get("requires_user_approval"))
+    guard["baseline_summary"] = _safe_guard_subset(
+        raw.get("baseline_summary"),
+        REGRESSION_GUARD_BASELINE_FIELDS,
+    )
+    guard["merge_gate"] = _safe_guard_subset(
+        raw.get("merge_gate"),
+        REGRESSION_GUARD_MERGE_FIELDS,
+    )
+    return guard
 
 
 def start_self_improvement_fix(
@@ -766,6 +876,7 @@ def start_self_improvement_fix(
         state = load_self_improvement_run(settings, run_id)
         validate_self_improvement_target(state, payload, FIX_EXECUTE_KIND)
         proposal = state.get("proposal") or {}
+        state["regression_guard"] = None
         state["fix_execution"] = {
             "run_id": run_id,
             "proposal_id": str(proposal.get("id") or ""),
@@ -842,6 +953,9 @@ def finish_self_improvement_fix(
             "failed": "fix_failed",
         }[implementation_status]
         state["fix_execution"] = fix
+        state["regression_guard"] = safe_regression_guard(
+            result.get("regression_guard")
+        )
         state["status"] = final_status
         tests = fix.get("tests") if isinstance(fix.get("tests"), dict) else None
         review = fix.get("review") if isinstance(fix.get("review"), dict) else None

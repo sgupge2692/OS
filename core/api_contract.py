@@ -12,7 +12,14 @@ import hashlib
 import json
 from pathlib import Path
 
-SKIP_PARTS = {".git", ".venv", "node_modules", "__pycache__"}
+SKIP_PARTS = {
+    ".git",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+}
 EXCLUDED_PYTHON_FILES = {"benchmark_hidden_test.py"}
 PRESERVATION_KEYWORDS = (
     "リファクタ",
