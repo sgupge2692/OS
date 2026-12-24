@@ -5,6 +5,7 @@
 
 環境変数:
     RYOTAOS_DATA_ROOT
+    RYOTAOS_UNIVERSITY_ROOT
     RYOTAOS_DOWNLOADS_DIR
     RYOTAOS_COURSES_FILE
     RYOTAOS_DATABASE
@@ -33,6 +34,8 @@ class Settings:
     courses_file: Path
     database: Path
     log_file: Path
+    university_root: Path | None = None
+    watcher_auto_move: bool = False
     poll_interval_sec: float = 10.0
     stable_checks: int = 3
     quiet_sec: float = 30.0
@@ -41,6 +44,10 @@ class Settings:
     ollama_model: str = "qwen2.5-coder:14b"
     llm_timeout_sec: float = 120.0
     llm_max_tokens: int = 2048
+
+    def __post_init__(self) -> None:
+        if self.university_root is None:
+            object.__setattr__(self, "university_root", self.data_root / "university")
 
 
 def _expand(value: str | Path, base: Path) -> Path:
@@ -95,6 +102,12 @@ def load_settings(
             raise ConfigError(f"設定ファイルの形式が不正です: {config_path}")
 
     data_root = _expand(environ.get("RYOTAOS_DATA_ROOT", data.get("data_root", "data")), root)
+    university_raw = environ.get("RYOTAOS_UNIVERSITY_ROOT", data.get("university_root"))
+    university_root = (
+        data_root / "university"
+        if university_raw is None
+        else _expand(university_raw, root)
+    )
     downloads = environ.get(
         "RYOTAOS_DOWNLOADS_DIR", data.get("downloads_dir", "~/Downloads")
     )
@@ -106,6 +119,7 @@ def load_settings(
 
     stability = data.get("stability") if isinstance(data.get("stability"), dict) else {}
     llm = data.get("llm") if isinstance(data.get("llm"), dict) else {}
+    watcher = data.get("watcher") if isinstance(data.get("watcher"), dict) else {}
 
     return Settings(
         repo_root=root,
@@ -114,6 +128,8 @@ def load_settings(
         courses_file=_expand(courses, root),
         database=_expand(database, root),
         log_file=_expand(log_file, root),
+        university_root=university_root,
+        watcher_auto_move=_as_bool(watcher.get("auto_move"), False),
         poll_interval_sec=_as_float(stability.get("poll_interval_sec"), 10.0),
         stable_checks=_as_int(stability.get("stable_checks"), 3),
         quiet_sec=_as_float(stability.get("quiet_sec"), 30.0),

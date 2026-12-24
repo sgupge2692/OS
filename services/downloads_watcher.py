@@ -17,6 +17,7 @@ Downloads 直下の講義動画を検知し、完了を確認してから Lectur
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -35,6 +36,35 @@ VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".m4v", ".webm"}
 TEMP_SUFFIXES = {".crdownload", ".download", ".part", ".tmp"}
 WATCHER_LABEL = "com.ryotaos.downloads-watcher"
 WATCHER_LOG_NAME = "downloads_watcher.log"
+WATCHER_STATE_NAME = "watcher_state.json"
+
+
+def _load_suppressed(path: Path) -> dict[str, str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    suppressed = data.get("suppressed") if isinstance(data, dict) else None
+    if not isinstance(suppressed, dict):
+        return {}
+    return {
+        str(source): str(fingerprint)
+        for source, fingerprint in suppressed.items()
+        if isinstance(source, str) and isinstance(fingerprint, str)
+    }
+
+
+def _save_suppressed(path: Path, suppressed: dict[str, str]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".part")
+        tmp.write_text(
+            json.dumps({"suppressed": suppressed}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        tmp.replace(path)
+    except OSError as e:
+        logger.warning("Watcher 状態を保存できません: %s (%s)", path, e)
 
 
 def watcher_status(
@@ -178,6 +208,7 @@ class DownloadsWatcher:
         quiet_sec: float | None = None,
         pipeline_fn: Callable[..., PipelineResult] | None = None,
         stable_fn: Callable[..., bool] | None = None,
+        auto_move: bool | None = None,
     ):
         self.settings = settings
         self.dry_run = dry_run
@@ -187,8 +218,12 @@ class DownloadsWatcher:
         self.quiet_sec = settings.quiet_sec if quiet_sec is None else quiet_sec
         self.pipeline_fn = pipeline_fn or process_lecture
         self.stable_fn = stable_fn or wait_until_stable
+        # 原本の自動移動は明示設定なしでは無効。整理計画の承認後にのみ有効化する。
+        self.auto_move = settings.watcher_auto_move if auto_move is None else auto_move
+        self.state_path = settings.data_root / WATCHER_STATE_NAME
         # 未分類・失敗したファイルを、同じ内容のまま何度も再処理しない
-        self._suppressed: dict[str, str] = {}
+        # (プロセス再起動後も繰り返さないよう状態を保存する)
+        self._suppressed: dict[str, str] = _load_suppressed(self.state_path)
 
     def candidates(self) -> list[Path]:
         root = self.settings.downloads_dir
@@ -216,6 +251,15 @@ class DownloadsWatcher:
         for warning in result.warnings:
             print(f"警告: {warning}")
 
+    def _set_suppressed(self, path: Path, fingerprint: str) -> None:
+        self._suppressed[str(path)] = fingerprint
+        if not self.dry_run:
+            _save_suppressed(self.state_path, self._suppressed)
+
+    def _clear_suppressed(self, path: Path) -> None:
+        if self._suppressed.pop(str(path), None) is not None and not self.dry_run:
+            _save_suppressed(self.state_path, self._suppressed)
+
     def handle(self, path: Path) -> PipelineResult | None:
         try:
             fingerprint = _file_fingerprint(path)
@@ -239,19 +283,19 @@ class DownloadsWatcher:
                 path,
                 settings=self.settings,
                 dry_run=self.dry_run,
-                move=True,
+                move=self.auto_move,
             )
         except Exception as e:  # 1件の失敗で監視を止めない
             logger.exception("pipeline error: %s", path.name)
-            self._suppressed[str(path)] = fingerprint
+            self._set_suppressed(path, fingerprint)
             if not self.quiet:
                 print(f"FAILED: {path.name}: {e}")
             return None
 
         if result.status in ("NEEDS_REVIEW", "FAILED"):
-            self._suppressed[str(path)] = fingerprint
+            self._set_suppressed(path, fingerprint)
         else:
-            self._suppressed.pop(str(path), None)
+            self._clear_suppressed(path)
 
         self._print(result)
         return result

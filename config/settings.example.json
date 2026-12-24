@@ -1,9 +1,13 @@
 {
   "data_root": "data",
+  "university_root": "data/university",
   "downloads_dir": "~/Downloads",
   "courses_file": "config/courses.json",
   "database": "data/jobs.db",
   "log_file": "logs/ryotaos.log",
+  "watcher": {
+    "auto_move": false
+  },
   "stability": {
     "poll_interval_sec": 10,
     "stable_checks": 3,

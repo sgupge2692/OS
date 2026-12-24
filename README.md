@@ -92,8 +92,24 @@ python -m ryotaos watcher run --once --dry-run               # 判定だけ確�
 - `.crdownload` / `.download` / `.part` / `.tmp` と隠しファイルは対象外
 - 10秒間隔×3回、サイズと更新時刻が同じで、かつ30秒以上更新がなければ完了とみなす（設定で変更可）
 - 監視開始前に置かれていた動画も処理する。1件失敗しても監視は継続する
-- 科目を判定できない動画は原本を動かさず `NEEDS_REVIEW` として記録し、同じ内容の再警告を抑制する
-- 置き場は `config/settings.json` の `data_root` / `downloads_dir` で変更できる
+- 科目を判定できない動画は原本を動かさず `NEEDS_REVIEW` として記録し、同じ内容の再警告を抑制する（再起動後も抑制）
+- 原本の自動移動は既定で無効（`watcher.auto_move: false`）。整理計画を承認するまで有効にしない
+- 置き場は `config/settings.json` の `data_root` / `university_root` / `downloads_dir` で変更できる
+
+### University Organization (読み取り専用 CLI / GUI)
+大学データの実ファイルを変更せず、manifest・重複レポート・移動計画を確認する。
+```bash
+python3 -m ryotaos university plan                 # 移動計画だけを表示（書き込みなし）
+python3 -m ryotaos university plan --json
+python3 -m ryotaos university scan                 # manifest / duplicates / plan を保存
+python3 -m ryotaos university scan --json
+```
+- 出力先は既定で `data_root/university_organization/` の JSON 3ファイル。元データのフォルダには書き込まない
+- GUI の `/university` でも保存済み計画（未保存ならライブ計画）を読み取り専用でプレビューできる
+- 実ファイルの移動・削除・リネーム・上書きは一切行わない。P2 の移行は計画確認・承認後に実施する
+- シンボリックリンクは辿らず、隠しファイルとネストした Git リポジトリは除外する
+- ファイル名は NFKC 正規化し、`config/courses.json` のパターンと `config/university_layout.json` の科目別対応表で判定する。曖昧・不明は推測せず `review` にする
+- 重複は同一サイズのファイルだけ SHA-256 を比較し、削除せず `skip_duplicate` として報告する（詳細: `docs/university_organization.md`）
 
 ### 開発フロー
 ```bash

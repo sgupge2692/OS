@@ -17,12 +17,13 @@ from pathlib import Path
 
 from core.config import Settings, load_settings
 from core.state import ACTIVE_STATUSES, Job, JobStore
+from core.university_paths import UniversityLayoutError, course_subdirs_for
 from skills.media.video_to_audio import (
     ConversionError,
     ConversionResult,
     convert,
 )
-from skills.university.course_generator import SUBDIRS, classify_course, normalize
+from skills.university.course_generator import classify_course, normalize
 from skills.university.transcribe import (
     TranscriptionError,
     TranscriptionResult,
@@ -102,9 +103,9 @@ def _find_course(selector: str, courses: list[dict]) -> dict | None:
     return None
 
 
-def _ensure_course_dirs(course_dir: Path) -> None:
-    for sub in SUBDIRS:
-        (course_dir / sub).mkdir(parents=True, exist_ok=True)
+def _ensure_course_dirs(subdirs: dict[str, Path]) -> None:
+    for directory in subdirs.values():
+        directory.mkdir(parents=True, exist_ok=True)
 
 
 def _outputs_exist(outputs: dict) -> bool:
@@ -252,10 +253,20 @@ def process_lecture(
 
     assert selected is not None
     slug = selected["slug"]
-    course_dir = settings.data_root / "university" / slug
-    audio_dir = course_dir / "audio"
-    transcript_dir = course_dir / "transcripts"
-    lecture_dir = course_dir / "lectures"
+    try:
+        subdirs = course_subdirs_for(settings, slug)
+    except UniversityLayoutError as e:
+        return _needs_review(
+            store,
+            source,
+            fp,
+            f"科目フォルダの設定が不正です: {e}",
+            course_id=slug,
+            dry_run=dry_run,
+        )
+    audio_dir = subdirs["audio"]
+    transcript_dir = subdirs["transcripts"]
+    lecture_dir = subdirs["lectures"]
     audio_path = audio_dir / f"{source.stem}.m4a"
     transcript_path = transcript_dir / f"{source.stem}.txt"
 
@@ -272,7 +283,7 @@ def process_lecture(
         )
 
     assert store is not None
-    _ensure_course_dirs(course_dir)
+    _ensure_course_dirs(subdirs)
 
     if job_id:
         assert job is not None

@@ -16,6 +16,12 @@ from pathlib import Path
 from core.config import Settings
 from core.study import StudyError, StudyStore
 from core.study_analytics import analyze
+from core.university_paths import (
+    UniversityLayoutError,
+    course_dir_for,
+    load_course_layouts,
+    university_root_of,
+)
 
 BACKEND = "exam-v1"
 MAX_SOURCE_BYTES = 2_000_000
@@ -383,7 +389,11 @@ def _load_course(settings: Settings, selector: str) -> tuple[str, str]:
 
 def course_dir(settings: Settings, selector: str) -> tuple[Path, str, str]:
     name, slug = _load_course(settings, selector)
-    return settings.data_root / "university" / slug, name, slug
+    try:
+        directory = course_dir_for(settings, slug)
+    except UniversityLayoutError as e:
+        raise ExamError(f"科目フォルダの設定が不正です: {e}") from e
+    return directory, name, slug
 
 
 def list_courses(settings: Settings) -> list[dict]:
@@ -406,8 +416,16 @@ def list_courses(settings: Settings) -> list[dict]:
                     "name": str(course.get("name") or slug),
                     "slug": slug,
                 }
-    root = settings.data_root / "university"
-    if root.exists():
+    try:
+        layouts = load_course_layouts(settings)
+    except UniversityLayoutError as e:
+        raise ExamError(f"科目フォルダの設定が不正です: {e}") from e
+    root = university_root_of(settings)
+    if layouts:
+        for slug in layouts:
+            if slug not in entries:
+                entries[slug] = {"name": slug, "slug": slug}
+    elif root.exists():
         for directory in sorted(root.iterdir()):
             if not directory.is_dir() or directory.name in entries:
                 continue
@@ -415,7 +433,10 @@ def list_courses(settings: Settings) -> list[dict]:
 
     result = []
     for slug, entry in sorted(entries.items(), key=lambda item: item[1]["name"]):
-        directory = root / slug
+        try:
+            directory = course_dir_for(settings, slug, layouts=layouts)
+        except UniversityLayoutError:
+            continue
         notes = directory / "notes"
         exams = directory / "exams"
         note_count = len(list(notes.glob("*.md"))) if notes.exists() else 0

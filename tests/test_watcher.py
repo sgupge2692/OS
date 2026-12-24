@@ -151,7 +151,7 @@ def test_scan_only_processes_candidates(settings):
     assert [p.name for p, _ in pipeline.calls] == ["a.mp4", "d.MP4"]
     assert len(results) == 2
     assert pipeline.calls[0][1]["dry_run"] is False
-    assert pipeline.calls[0][1]["move"] is True
+    assert pipeline.calls[0][1]["move"] is False
     assert pipeline.calls[0][1]["settings"] is settings
 
 
@@ -167,9 +167,30 @@ def test_unresolved_file_is_logged_only_once(settings):
     watcher.scan()
     assert len(pipeline.calls) == 1
 
+    reloaded = dw.DownloadsWatcher(
+        settings, pipeline_fn=pipeline, stable_fn=lambda *a, **k: True, quiet=True
+    )
+    reloaded.scan()
+    assert len(pipeline.calls) == 1
+
     source.write_bytes(b"video-changed")
     watcher.scan()
     assert len(pipeline.calls) == 2
+
+
+def test_watcher_auto_move_can_be_enabled_explicitly(settings):
+    from dataclasses import replace
+
+    (settings.downloads_dir / "a.mp4").write_bytes(b"a")
+    pipeline = FakePipeline("DONE")
+    watcher = dw.DownloadsWatcher(
+        replace(settings, watcher_auto_move=True),
+        pipeline_fn=pipeline,
+        stable_fn=lambda *a, **k: True,
+        quiet=True,
+    )
+    watcher.scan()
+    assert pipeline.calls[0][1]["move"] is True
 
 
 def test_done_file_is_processed_again_on_new_event(settings):

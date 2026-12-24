@@ -82,11 +82,15 @@ def test_resolve_prefers_only_course():
 
 def test_repo_config_classifies_real_examples():
     courses = cg.load_courses()
-    for filename in ["Tp9-2026-3.mp4", "Tp3 2026 3.mp4", "Tp10-2020-1.mp4"]:
+    for filename in ["Tp9-2026-3.mp4", "Tp3 2026 3.mp4", "Tp10-2020-1.mp4", "Tp11-2026-3.mp4"]:
         match = cg.classify_course(filename, courses)
         assert match.status == "matched"
         assert match.course["slug"] == "operating_system"
     assert cg.classify_course("マルチメディア情報処理第3回.mp4", courses).status == "matched"
+    db = cg.classify_course("２０２６年度データベース講義-20261006_162330-会議の録音.mp4", courses)
+    assert db.status == "matched"
+    assert db.course["slug"] == "database"
+    assert cg.classify_course("データベース", courses).status == "matched"
 
 
 def test_unicode_normalization():

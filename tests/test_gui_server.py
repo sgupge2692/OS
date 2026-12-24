@@ -98,6 +98,12 @@ def test_dashboard_and_pages(server):
     assert status == 200
     assert "教科書" in body
 
+    status, _, body = request(gui, "GET", "/university")
+    assert status == 200
+    assert "大学整理" in body
+    assert "移動計画プレビュー" in body
+    assert "読み取り専用" in body
+
     status, _, body = request(gui, "GET", "/control")
     assert status == 200
     assert "Agent Control Center" in body
@@ -273,6 +279,10 @@ def test_head_and_read_only_methods(server):
     assert status == 405
     assert headers["Allow"] == "GET, HEAD"
     assert "読み取り専用" in body
+
+    status, headers, body = request(gui, "POST", "/university")
+    assert status == 405
+    assert headers["Allow"] == "GET, HEAD"
 
     status, _, _ = request(gui, "DELETE", "/knowledge")
     assert status == 405
