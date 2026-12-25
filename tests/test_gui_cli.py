@@ -117,3 +117,25 @@ def test_gui_reports_port_in_use_without_leaking_process(tmp_path, capsys):
     err = capsys.readouterr().err
     assert f"ポート {port} は既に使用されています" in err
     assert "既存の RyotaOS GUI" in err
+
+
+def test_gui_university_write_flag_is_loopback_only_and_exclusive(tmp_path, capsys):
+    cfg = settings(tmp_path)
+
+    assert (
+        main(
+            ["gui", "--host", "0.0.0.0", "--allow-container-bind", "--enable-university-write"],
+            settings=cfg,
+        )
+        == 2
+    )
+    assert "loopback" in capsys.readouterr().err
+
+    assert (
+        main(
+            ["gui", "--enable-university-write", "--enable-dry-run"],
+            settings=cfg,
+        )
+        == 2
+    )
+    assert "同時に指定できません" in capsys.readouterr().err

@@ -569,9 +569,20 @@ HIGH_RISK_OPERATIONS: dict[str, OperationSpec] = {
         core_method="self_improvement_fix.execute_approved_fix",
         requires_reauth=True,
     ),
+    "university.move": OperationSpec(
+        kind="university.move",
+        risk="high",
+        fields={
+            "plan_hash": FieldSpec("str", required=True, max_length=64),
+        },
+        store="university",
+        core_method="services.university_move.execute_moves",
+        requires_reauth=True,
+    ),
 }
 STORE_TABLES["dev"] = ()
 STORE_TABLES["self_improvement"] = ()
+STORE_TABLES["university"] = ()
 
 
 def available_operations() -> dict[str, OperationSpec]:

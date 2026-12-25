@@ -41,6 +41,11 @@ from services.self_improvement_approval import (
     create_decision_request,
     create_fix_execution_request,
 )
+from services.university_move import (
+    UniversityMoveError,
+    build_move_preview,
+    create_move_request,
+)
 from skills.registry import build_registry
 
 WRITE_COOKIE = "ryotaos_csrf"
@@ -316,6 +321,8 @@ class WriteGuiHandler(GuiHandler):
             self._undo(path.removeprefix("/write/undo/"), send_body=send_body)
         elif path == "/write/self-improve":
             self._self_improve_list(send_body=send_body)
+        elif path == "/write/university":
+            self._university_form(send_body=send_body)
         elif path.startswith("/write/self-improve/"):
             run_id = path.removeprefix("/write/self-improve/").strip("/")
             if not run_id or "/" in run_id:
@@ -363,6 +370,9 @@ class WriteGuiHandler(GuiHandler):
             return
         if path == "/write/batch/approve":
             self._batch_approve(fields, send_body=send_body)
+            return
+        if path == "/write/university/request":
+            self._university_request(send_body=send_body)
             return
         self_parts = path.strip("/").split("/")
         if (
@@ -466,6 +476,7 @@ class WriteGuiHandler(GuiHandler):
             '<a href="/write">承認待ち</a> <a href="/write/personal">学習・生活</a> '
             '<a href="/write/focus">Focus</a> '
             '<a href="/write/self-improve">自己改善</a> '
+            '<a href="/write/university">大学整理</a> '
             '<a href="/write/agent">自然言語</a> '
             '<a href="/write/new">操作案</a> '
             '<a href="/write/dry-run">Dry-run</a> '
@@ -486,6 +497,11 @@ class WriteGuiHandler(GuiHandler):
             return "改善提案書き込みモード: 承認・実行後に improvement.db のみ変更されます。"
         if self.approval_flow.mode == "self_improvement_write":
             return "自己改善承認モード: 承認・実行後に自己改善 run の状態のみ変更されます。"
+        if self.approval_flow.mode == "university_write":
+            return (
+                "大学ファイル移動モード: 高リスク承認後に action=move の実ファイルだけを移動します"
+                "（上書きなし・review は実行しません）。"
+            )
         if self.approval_flow.mode == "focus_write":
             return "Focus 書き込みモード: 承認・実行後に focus.db のみ変更されます。"
         return "Dry-run モード: ドメインDBは変更されません。"
@@ -1314,6 +1330,87 @@ class WriteGuiHandler(GuiHandler):
         except SelfImprovementError as exc:
             raise WriteRouteError(str(exc), 400) from exc
 
+    def _university_form(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        csrf_field = _hidden("csrf_token", csrf)
+        try:
+            preview = build_move_preview(self.settings)
+            summary = (
+                f"移動候補: {preview['move_count']} 件 / 要確認: {preview['review_count']} 件 / "
+                f"重複スキップ: {preview['skip_duplicate_count']} 件"
+            )
+            rows = "".join(
+                f"<tr><td>{_esc(move.get('relative_source'))}</td>"
+                f"<td>{_esc(move.get('proposed_filename'))}</td>"
+                f"<td>{_esc(move.get('destination'))}</td></tr>"
+                for move in preview["moves"][:50]
+            )
+        except Exception:
+            preview = None
+            summary = "計画を読み取れません。"
+            rows = ""
+        mode_note = ""
+        if not getattr(self.approval_flow, "university_write", False):
+            mode_note = (
+                '<p class="empty">実行には gui --enable-university-write '
+                "（loopback 限定）が必要です。依頼の作成・承認のみ可能です。</p>"
+            )
+        body = f"""
+        <h1>大学ファイル整理（承認付き移動）</h1>{self._nav(csrf)}
+        <p class="empty">{_esc(self._write_mode_message())}</p>
+        <p>{_esc(summary)}</p>
+        <p class="empty">実行対象は action=move のファイルだけです。review と skip_duplicate は実行しません。
+        同名ファイルは上書きせず、失敗時は移動済みファイルを元へ戻してジャーナルを保存します。</p>
+        {mode_note}
+        <table><tr><th>移動元</th><th>提案ファイル名</th><th>移動先</th></tr>{rows}</table>
+        <form method="post" action="/write/university/request">
+          {csrf_field}
+          <button type="submit">高リスク承認依頼を作成</button>
+        </form>
+        <p class="muted">依頼作成時点では実ファイルは変更されません。</p>
+        """
+        if self._json_requested():
+            self._respond_json(
+                200,
+                {
+                    "preview": preview,
+                    "write_mode": self.approval_flow.mode,
+                    "requires_reauth": True,
+                },
+                send_body=send_body,
+            )
+        else:
+            self._respond_html(
+                200, body, send_body=send_body, title="大学ファイル整理"
+            )
+
+    def _university_request(self, *, send_body: bool) -> None:
+        try:
+            result = create_move_request(
+                self.settings,
+                session_hash=self._session_hash,
+                flow=self.approval_flow,
+            )
+        except (UniversityMoveError, WriteError) as exc:
+            raise WriteRouteError(str(exc), 400) from exc
+        if self._json_requested():
+            self._respond_json(201, result, send_body=send_body)
+            return
+        operation_id = result["operation_id"]
+        csrf = self._csrf_token()
+        body = (
+            f"<h1>大学ファイル移動の承認依頼</h1>{self._nav(csrf)}"
+            "<p>確認フレーズ（この画面に一度だけ表示されます）:</p>"
+            f"<p><strong>{_esc(result.get('confirm_phrase'))}</strong></p>"
+            f"<p>移動候補: {_esc(result.get('move_count'))} 件 / "
+            f"計画指紋: {_esc(result.get('plan_hash'))}</p>"
+            f'<p><a href="/write/operations/{_esc(operation_id)}">承認画面へ進む</a></p>'
+            '<p class="empty">高リスク操作です。操作詳細で確認フレーズ入力と再認証チェックを行ってください。</p>'
+        )
+        self._respond_html(
+            200, body, send_body=send_body, title="大学ファイル移動の承認依頼"
+        )
+
     def _detail(self, operation_id: str, *, send_body: bool) -> None:
         csrf = self._csrf_token()
         detail = self.approval_flow.detail(operation_id, self._session_hash)
@@ -1348,7 +1445,9 @@ class WriteGuiHandler(GuiHandler):
         status_notice = ""
         if operation["status"] == "SUCCEEDED":
             result_data = operation.get("result") or {}
-            if result_data.get("domain_db_changed"):
+            if result_data.get("files_changed"):
+                status_notice = '<p class="notice">実行が完了しました。ファイル移動を反映済みです。</p>'
+            elif result_data.get("domain_db_changed"):
                 status_notice = '<p class="notice">実行が完了しました。対象DBに反映済みです。</p>'
             else:
                 status_notice = '<p class="notice">プレビュー実行が完了しました（ドメインDBは未変更です）。</p>'

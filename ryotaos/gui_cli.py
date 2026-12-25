@@ -58,6 +58,11 @@ def add_gui_parser(sub: argparse._SubParsersAction) -> None:
         help="Approval-first Write 経由の自己改善 run 承認（採用・拒否）だけを反映する",
     )
     gui.add_argument(
+        "--enable-university-write",
+        action="store_true",
+        help="Approval-first Write 経由の大学ファイル移動（高リスク承認後）だけを実行する",
+    )
+    gui.add_argument(
         "--readiness",
         action="store_true",
         help="サーバーを起動せず、iPhone 接続に必要な PWA / 安全設定を確認する",
@@ -85,12 +90,14 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
     domain_write = getattr(args, "enable_domain_write", False)
     improvement_write = getattr(args, "enable_improvement_write", False)
     self_improvement_write = getattr(args, "enable_self_improvement_write", False)
+    university_write = getattr(args, "enable_university_write", False)
     write_modes = [
         args.enable_dry_run,
         focus_write,
         domain_write,
         improvement_write,
         self_improvement_write,
+        university_write,
     ]
     if any(write_modes) and container_bind:
         raise GuiError("承認フローは loopback 以外では有効化できません")
@@ -99,7 +106,8 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
     if sum(1 for enabled in write_modes if enabled) > 1:
         raise GuiError(
             "--enable-dry-run / --enable-focus-write / --enable-domain-write / "
-            "--enable-improvement-write / --enable-self-improvement-write は同時に指定できません"
+            "--enable-improvement-write / --enable-self-improvement-write / "
+            "--enable-university-write は同時に指定できません"
         )
 
     if getattr(args, "readiness", False):
@@ -144,6 +152,10 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
             flow = ApprovalFlow(
                 settings, dry_run=False, self_improvement_write=True
             )
+        elif university_write:
+            flow = ApprovalFlow(
+                settings, dry_run=False, university_write=True
+            )
         else:
             flow = None
         server = create_server(
@@ -171,6 +183,8 @@ def run_gui(args: argparse.Namespace, settings: Settings) -> int:
         mode = "改善提案書き込み（Approval-first）"
     elif self_improvement_write:
         mode = "自己改善承認（Approval-first）"
+    elif university_write:
+        mode = "大学ファイル移動（Approval-first）"
     else:
         mode = "読み取り専用"
     print(f"RyotaOS GUI（{mode}）: http://{actual_host}:{actual_port}", flush=True)

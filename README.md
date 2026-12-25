@@ -96,17 +96,22 @@ python -m ryotaos watcher run --once --dry-run               # 判定だけ確�
 - 原本の自動移動は既定で無効（`watcher.auto_move: false`）。整理計画を承認するまで有効にしない
 - 置き場は `config/settings.json` の `data_root` / `university_root` / `downloads_dir` で変更できる
 
-### University Organization (読み取り専用 CLI / GUI)
+### University Organization (読み取り専用 CLI / GUI + 承認付き移動)
 大学データの実ファイルを変更せず、manifest・重複レポート・移動計画を確認する。
 ```bash
 python3 -m ryotaos university plan                 # 移動計画だけを表示（書き込みなし）
 python3 -m ryotaos university plan --json
 python3 -m ryotaos university scan                 # manifest / duplicates / plan を保存
 python3 -m ryotaos university scan --json
+python3 -m ryotaos university move                 # 移動プレビュー（読み取り専用）
+python3 -m ryotaos university move-request         # 高リスク承認依頼を作成
+python3 -m ryotaos university move-approve <operation_id> \
+  --confirm-phrase <phrase> --reauth --confirm     # 承認後に action=move だけを実行
 ```
 - 出力先は既定で `data_root/university_organization/` の JSON 3ファイル。元データのフォルダには書き込まない
 - GUI の `/university` でも保存済み計画（未保存ならライブ計画）を読み取り専用でプレビューできる
-- 実ファイルの移動・削除・リネーム・上書きは一切行わない。P2 の移行は計画確認・承認後に実施する
+- P2 の実移動は高リスク承認（再認証・確認フレーズ・一回限りトークン）後のみ実行する。`review` / `skip_duplicate` は実行せず、上書き・シンボリックリンク追跡は行わない
+- 実行時は計画指紋と各ファイルの SHA-256 を再検証し、失敗時は移動済みファイルをロールバックして `data_root/university_organization/move_journal.jsonl` に記録する。成功後はレポートを再生成する
 - シンボリックリンクは辿らず、隠しファイルとネストした Git リポジトリは除外する
 - ファイル名は NFKC 正規化し、`config/courses.json` のパターンと `config/university_layout.json` の科目別対応表で判定する。曖昧・不明は推測せず `review` にする
 - 命名は `科目名_第XX回_PartXX_資料種類.拡張子` に統一し、Manifest に元ファイル名・提案ファイル名・科目・講義回・Part・年度・資料種類・SHA-256・要確認を保存する
@@ -627,6 +632,7 @@ python3 -m ryotaos gui --check         # サーバーを起動せずデータ読
 python3 -m ryotaos gui --readiness     # iPhone 接続に必要な PWA / 安全設定を確認
 python3 -m ryotaos gui --enable-dry-run       # 承認フロー（Dry-run）
 python3 -m ryotaos gui --enable-domain-write  # 学習・生活データを承認後に書き込み（loopback限定）
+python3 -m ryotaos gui --enable-university-write  # 大学ファイル移動を高リスク承認後に実行（loopback限定）
 ```
 - ページ: ダッシュボード / 今日 / 通知 / アシスタント / 試験問題 / 学習 / フィットネス / 就活 / 知識 / 計画
 - ダッシュボード: 今日のTODO、学習計画と進捗、Study Analytics、Fitness、Career、講義ジョブ、Watcher状態、RyotaOSバージョン
@@ -637,7 +643,7 @@ python3 -m ryotaos gui --enable-domain-write  # 学習・生活データを承�
 - 通常ページは GET/HEAD のみ。書き込みモードでは `/write` 配下の POST をログイン・CSRF・Origin 検証付きで許可する
 - loopback（`127.0.0.1` / `localhost` / `::1`）でのみ起動し、Host ヘッダーも loopback のみ許可する
 - 全データを HTML エスケープし、CSP / nosniff / no-store / frame 拒否を付与
-- 既定は読み取り専用。`--enable-dry-run` で承認フロー、`--enable-focus-write` で Focus、`--enable-domain-write` で学習・筋トレ・就活・知識・Focus を承認後に反映できる。いずれも loopback 限定・同時指定不可・ログインは最大30日の HttpOnly Cookie で保持する（`docs/approval_first_gui_write_review.md`）
+- 既定は読み取り専用。`--enable-dry-run` で承認フロー、`--enable-focus-write` で Focus、`--enable-domain-write` で学習・筋トレ・就活・知識・Focus、`--enable-university-write` で大学ファイル移動（高リスク承認後）を反映できる。いずれも loopback 限定・同時指定不可・ログインは最大30日の HttpOnly Cookie で保持する（`docs/approval_first_gui_write_review.md` / `docs/university_organization.md`）
 
 ### Docker (CLI / GUI)
 CLI と読み取り専用 GUI をコンテナで実行する。個人データはイメージに含めず、ホストの `./data` を bind mount する。
