@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
 最終更新: 2026-12-25
-基準コミット: `1e61582`（#266 大学整理基盤後）
+基準コミット: `62a9e94`（#268 GUI承認付き書き込み・PWA CSP修正後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -16,8 +16,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR は #266 マージ済み（`1e61582`） |
-| 未マージ PR | なし |
+| main | クリーン。最新の機能 PR は #268 マージ済み（`62a9e94`） |
+| 未マージ PR | なし（ドキュメント更新 PR を除く） |
 | テスト | `pytest` 789 passed（ドメイン書き込み / Service Worker CSP修正後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
