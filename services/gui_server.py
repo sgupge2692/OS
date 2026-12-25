@@ -1654,15 +1654,52 @@ def render_university(settings: Settings) -> str:
 
     actions = plan.get("actions", []) if isinstance(plan, dict) else []
     labels = {"move": "移動", "review": "要確認", "skip_duplicate": "重複スキップ"}
+    artifact_labels = {
+        "video": "動画",
+        "audio": "音声",
+        "transcript": "文字起こし",
+        "subtitle": "字幕",
+    }
+    review_labels = {
+        "course": "科目",
+        "lecture_number": "講義回",
+        "part_number": "Part",
+        "academic_year": "年度",
+        "artifact_type": "資料種類",
+        "destination_conflict": "同名衝突",
+        "structure": "構造・種別",
+    }
     rows = []
     for action in actions[:300]:
+        course_name = action.get("course_name")
+        course_slug = action.get("course")
+        if course_name and course_slug:
+            course_text = f"{course_name} ({course_slug})"
+        else:
+            course_text = course_name or course_slug or "-"
+        review_fields = action.get("review_fields") or []
+        if action.get("review_required"):
+            review_text = (
+                "、".join(review_labels.get(str(field), str(field)) for field in review_fields)
+                if review_fields
+                else "判定理由を確認"
+            )
+        else:
+            review_text = "-"
         rows.append(
             [
                 labels.get(action.get("action"), action.get("action") or "-"),
-                action.get("course") or "-",
+                course_text,
                 f"{action.get('source_root', '-')}:{action.get('relative_source', '-')}",
+                action.get("original_filename") or "-",
+                action.get("proposed_filename") or "-",
+                action.get("academic_year") if action.get("academic_year") is not None else "-",
+                action.get("lecture_number") if action.get("lecture_number") is not None else "-",
+                action.get("part_number") if action.get("part_number") is not None else "-",
+                artifact_labels.get(str(action.get("artifact_type")), action.get("artifact_type") or "-"),
                 action.get("destination") or "-",
                 action.get("reason") or "-",
+                review_text,
             ]
         )
     limit_note = (
@@ -1670,7 +1707,23 @@ def render_university(settings: Settings) -> str:
         if len(actions) > 300
         else ""
     )
-    table = _table(["操作", "科目", "変更元", "変更先", "理由"], rows)
+    table = _table(
+        [
+            "操作",
+            "科目",
+            "変更元",
+            "元ファイル名",
+            "提案ファイル名",
+            "年度",
+            "講義回",
+            "Part",
+            "資料種類",
+            "保存先",
+            "判定理由",
+            "要確認項目",
+        ],
+        rows,
+    )
     skipped = manifest_summary.get("skipped_git_repos") or []
     skipped_html = (
         f'<p class="muted">除外したネスト Git: {escape(", ".join(str(x) for x in skipped))}</p>'
