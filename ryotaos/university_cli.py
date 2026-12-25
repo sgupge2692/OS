@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from core.config import Settings
+from services.university_naming import REVIEW_FIELD_LABELS
 from services.university_organization import (
     UniversityOrganizationError,
     build_university_report,
@@ -96,14 +97,29 @@ def _print_plan(plan: dict) -> None:
         print("\n移動計画: 対象はありません")
         return
     print("\n計画一覧:")
-    print("操作\t科目\t変更元\t変更先\t理由")
+    print(
+        "操作\t科目\t変更元\t元ファイル名\t提案ファイル名\t年度\t講義回\tPart\t"
+        "資料種類\t保存先\t要確認\t理由"
+    )
     for action in actions:
         label = ACTION_LABELS.get(action["action"], action["action"])
         source = f"{action['source_root']}:{action['relative_source']}"
         destination = action.get("destination") or "-"
+        course = action.get("course_name") or action.get("course") or "-"
+        review_fields = action.get("review_fields") or []
+        review_text = (
+            ", ".join(REVIEW_FIELD_LABELS.get(str(field), str(field)) for field in review_fields)
+            if action.get("review_required")
+            else "-"
+        )
         print(
-            f"{label}\t{action.get('course') or '-'}\t{source}\t"
-            f"{destination}\t{action.get('reason') or '-'}"
+            f"{label}\t{course}\t{source}\t{action.get('original_filename') or '-'}\t"
+            f"{action.get('proposed_filename') or '-'}\t"
+            f"{action.get('academic_year') if action.get('academic_year') is not None else '-'}\t"
+            f"{action.get('lecture_number') if action.get('lecture_number') is not None else '-'}\t"
+            f"{action.get('part_number') if action.get('part_number') is not None else '-'}\t"
+            f"{action.get('artifact_type') or '-'}\t{destination}\t{review_text}\t"
+            f"{action.get('reason') or '-'}"
         )
 
 

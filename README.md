@@ -109,7 +109,8 @@ python3 -m ryotaos university scan --json
 - 実ファイルの移動・削除・リネーム・上書きは一切行わない。P2 の移行は計画確認・承認後に実施する
 - シンボリックリンクは辿らず、隠しファイルとネストした Git リポジトリは除外する
 - ファイル名は NFKC 正規化し、`config/courses.json` のパターンと `config/university_layout.json` の科目別対応表で判定する。曖昧・不明は推測せず `review` にする
-- 重複は同一サイズのファイルだけ SHA-256 を比較し、削除せず `skip_duplicate` として報告する（詳細: `docs/university_organization.md`）
+- 命名は `科目名_第XX回_PartXX_資料種類.拡張子` に統一し、Manifest に元ファイル名・提案ファイル名・科目・講義回・Part・年度・資料種類・SHA-256・要確認を保存する
+- 重複は全スキャンファイルの SHA-256 を比較し、削除せず `skip_duplicate` として報告する（詳細: `docs/university_organization.md`）
 
 ### 開発フロー
 ```bash

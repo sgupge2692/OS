@@ -26,6 +26,7 @@ from core.university_paths import (
     load_course_layouts,
     university_root_of,
 )
+from services.university_naming import build_naming, review_reasons
 from skills.university.course_generator import classify_course, normalize
 
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".m4v", ".webm"}
@@ -368,27 +369,22 @@ def _duplicate_report(
     generated_at: str,
 ) -> tuple[dict, dict[str, str], list[str]]:
     warnings: list[str] = []
-    by_size: dict[int, list[dict]] = defaultdict(list)
-    for entry in files.values():
-        if entry["size"] > 0:
-            by_size[entry["size"]].append(entry)
-
     hashed = 0
-    for size_entries in by_size.values():
-        if len(size_entries) < 2:
+    for entry in files.values():
+        if entry.get("sha256") is not None:
+            hashed += 1
             continue
-        for entry in size_entries:
-            path = Path(entry["path"])
-            try:
-                entry["sha256"] = _sha256(path)
-                hashed += 1
-            except OSError as e:
-                warnings.append(f"ハッシュを計算できません: {entry['relative_path']}: {e}")
+        path = Path(entry["path"])
+        try:
+            entry["sha256"] = _sha256(path)
+            hashed += 1
+        except OSError as e:
+            warnings.append(f"ハッシュを計算できません: {entry['relative_path']}: {e}")
 
     by_hash: dict[tuple[int, str], list[dict]] = defaultdict(list)
     for entry in files.values():
         sha = entry.get("sha256")
-        if sha:
+        if entry["size"] > 0 and sha:
             by_hash[(entry["size"], sha)].append(entry)
 
     groups: list[dict] = []
@@ -425,7 +421,7 @@ def _duplicate_report(
         "generated_at": generated_at,
         "read_only": True,
         "executed": False,
-        "algorithm": "sha256 for files sharing the same byte size (zero-byte files excluded)",
+        "algorithm": "sha256 for all scanned files (zero-byte files excluded from duplicate groups)",
         "summary": {
             "groups": len(groups),
             "files": sum(group["count"] for group in groups),
@@ -461,12 +457,38 @@ def _has_symlink_component(root: Path, target: Path) -> bool:
     return False
 
 
+def _course_by_slug(courses: list[dict], slug: str | None) -> dict | None:
+    if not slug:
+        return None
+    for course in courses:
+        if course["slug"] == slug:
+            return course
+    return None
+
+
+def _naming_for_entry(
+    entry: dict,
+    *,
+    course: dict | None,
+    identifier_source: str | None = None,
+) -> dict:
+    filename = Path(entry["path"]).name
+    suffix = Path(filename).suffix
+    source = identifier_source if identifier_source is not None else Path(filename).stem
+    return build_naming(
+        original_filename=filename,
+        identifier_source=source,
+        course=course,
+        suffix=suffix,
+    )
+
+
 def _propose_destination(
     entry: dict,
     *,
     role: dict | None,
     context: ScanContext,
-) -> tuple[str | None, str | None, Path | None, str | None]:
+) -> tuple[str | None, str | None, Path | None, str | None, dict]:
     settings = context.settings
     courses = context.courses
     layouts = context.layouts
@@ -474,64 +496,110 @@ def _propose_destination(
     if entry["root"] == "legacy":
         parts = PurePosixPath(entry["relative_path"]).parts
         if not parts:
-            return None, None, None, "旧保存先のパスを判定できません"
+            naming = _naming_for_entry(entry, course=None)
+            return None, None, None, "旧保存先のパスを判定できません", naming
         course = _match_course(parts[0], courses, allow_slug=True)
         if course is None:
-            return None, None, None, "旧保存先の科目を判定できません"
+            naming = _naming_for_entry(entry, course=None)
+            return None, None, None, "旧保存先の科目を判定できません", naming
         slug = course["slug"]
+        naming = _naming_for_entry(entry, course=course)
         if len(parts) == 3 and parts[1] in STANDARD_SUBDIRS:
             subdirs = course_subdirs_for(settings, slug, layouts=layouts)
-            return slug, parts[1], subdirs[parts[1]] / parts[2], None
+            proposed = naming["proposed_filename"]
+            destination = subdirs[parts[1]] / proposed if proposed else None
+            return slug, parts[1], destination, None, naming
         try:
             course_dir = course_dir_for(settings, slug, layouts=layouts)
         except UniversityLayoutError:
             course_dir = None
-        return slug, None, course_dir, "旧保存先の入れ子構造は移行先の確認が必要"
+        return (
+            slug,
+            None,
+            course_dir,
+            "旧保存先の入れ子構造は移行先の確認が必要",
+            naming,
+        )
 
     if entry["root"] == "downloads":
         role = role or {}
         kind = role.get("kind")
+        filename = Path(entry["path"]).name
         if kind in {"video", "audio", "transcript"}:
             match = classify_course(entry["relative_path"], courses)
-            if match.status != "matched" or match.course is None:
-                return None, None, None, "ファイル名から科目を判定できません"
-            slug = match.course["slug"]
+            course = match.course if match.status == "matched" else None
+            naming = _naming_for_entry(entry, course=course)
+            if course is None:
+                return None, None, None, None, naming
+            slug = course["slug"]
             subdir_name = {
                 "video": "lectures",
                 "audio": "audio",
                 "transcript": "transcripts",
             }[kind]
             subdirs = course_subdirs_for(settings, slug, layouts=layouts)
-            return slug, subdir_name, subdirs[subdir_name] / Path(entry["relative_path"]).name, None
+            proposed = naming["proposed_filename"]
+            destination = subdirs[subdir_name] / proposed if proposed else None
+            return slug, subdir_name, destination, None, naming
         if kind == "course_dir":
             slug = str(role.get("course_slug") or "")
+            course = _course_by_slug(courses, slug)
+            naming = _naming_for_entry(entry, course=course)
             if not slug:
-                return None, None, None, "Downloads の科目フォルダを判定できません"
+                return None, None, None, "Downloads の科目フォルダを判定できません", naming
             try:
                 course_dir = course_dir_for(settings, slug, layouts=layouts)
             except UniversityLayoutError:
                 course_dir = None
-            return slug, "course_dir", course_dir, "Downloads の科目フォルダは既存資料との統合方針を要確認"
+            return (
+                slug,
+                "course_dir",
+                course_dir,
+                "Downloads の科目フォルダは既存資料との統合方針を要確認",
+                naming,
+            )
         if kind == "transcript_dir":
             slug = str(role.get("course_slug") or "")
             directory_name = str(role.get("directory") or "")
+            course = _course_by_slug(courses, slug)
             if not slug or not directory_name:
-                return None, None, None, "Transcripts の科目フォルダを判定できません"
+                naming = _naming_for_entry(entry, course=course)
+                return None, None, None, "Transcripts の科目フォルダを判定できません", naming
             subdirs = course_subdirs_for(settings, slug, layouts=layouts)
-            filename = Path(entry["relative_path"]).name
-            suffix = Path(filename).suffix.lower()
+            naming = _naming_for_entry(
+                entry,
+                course=course,
+                identifier_source=directory_name,
+            )
             if filename.lower() in {"transcript.txt", "transcript.srt", "transcript.vtt"}:
-                return slug, "transcripts", subdirs["transcripts"] / f"{directory_name}{suffix}", None
-            return slug, "transcripts", subdirs["transcripts"], "Transcripts 内のファイル名を判定できません"
-    return None, None, None, "整理対象の種別を判定できません"
+                proposed = naming["proposed_filename"]
+                destination = subdirs["transcripts"] / proposed if proposed else None
+                return slug, "transcripts", destination, None, naming
+            return (
+                slug,
+                "transcripts",
+                None,
+                "Transcripts 内のファイル名を判定できません",
+                naming,
+            )
+    naming = _naming_for_entry(entry, course=None)
+    return None, None, None, "整理対象の種別を判定できません", naming
 
 
-def _destination_conflict(destination: Path, settings: Settings) -> str | None:
+def _destination_conflict(
+    destination: Path,
+    settings: Settings,
+    *,
+    original_filename: str,
+) -> str | None:
     root = university_root_of(settings)
     if _has_symlink_component(root, destination):
         return "移動先にシンボリックリンクがあります"
-    if destination.exists():
+    if destination.exists() or destination.is_symlink():
         return "移動先に同名ファイルが存在（上書きしない）"
+    original_path = destination.parent / original_filename
+    if original_path != destination and (original_path.exists() or original_path.is_symlink()):
+        return "移動先に同名の元ファイルが存在（上書きしない）"
     return None
 
 
@@ -552,47 +620,84 @@ def _build_plan(
             continue
         path = entry["path"]
         role = context.roles.get(path)
-        slug, subdir, destination, review_reason = _propose_destination(
+        slug, subdir, destination, structural_reason, naming = _propose_destination(
             entry, role=role, context=context
         )
 
         canonical_path = duplicate_canonical.get(path)
+        review_field_keys = list(naming["review_fields"])
+        plan_review_reasons: list[str] = []
+        review_required = False
         if canonical_path and canonical_path != path:
             keep = context.files.get(canonical_path, {"root": "", "relative_path": canonical_path})
             action = "skip_duplicate"
             reason = f"重複のためスキップ（保持: {_display_source(keep)}）"
-        elif review_reason is not None:
-            action = "review"
-            reason = review_reason
-        elif destination is None:
-            action = "review"
-            reason = "移動先を判定できません"
         else:
-            conflict = _destination_conflict(destination, settings)
-            destination_key = str(destination)
-            if conflict is None and destination_key in reserved_destinations:
-                conflict = (
-                    "移動先が別の移動候補と重複（上書きしない）: "
-                    f"{reserved_destinations[destination_key]}"
+            if structural_reason:
+                plan_review_reasons.append(structural_reason)
+                if "structure" not in review_field_keys:
+                    review_field_keys.append("structure")
+            for item in review_reasons(naming["review_fields"]):
+                if item not in plan_review_reasons:
+                    plan_review_reasons.append(item)
+
+            if (
+                destination is not None
+                and naming["proposed_filename"] is not None
+                and destination.name == naming["proposed_filename"]
+            ):
+                conflict = _destination_conflict(
+                    destination,
+                    settings,
+                    original_filename=naming["original_filename"],
                 )
-            if conflict is not None:
+                destination_key = str(destination)
+                if conflict is None and destination_key in reserved_destinations:
+                    conflict = (
+                        "移動先が別の移動候補と重複（上書きしない）: "
+                        f"{reserved_destinations[destination_key]}"
+                    )
+                if conflict is not None:
+                    plan_review_reasons.append(conflict)
+                    if "destination_conflict" not in review_field_keys:
+                        review_field_keys.append("destination_conflict")
+
+            if plan_review_reasons:
                 action = "review"
-                reason = conflict
+                review_required = True
+                reason = " / ".join(plan_review_reasons)
+            elif destination is None:
+                action = "review"
+                review_required = True
+                reason = "移動先を判定できません"
             else:
                 action = "move"
                 reason = "移動計画（未実行）"
-                reserved_destinations[destination_key] = _display_source(entry)
+                reserved_destinations[str(destination)] = _display_source(entry)
 
         actions.append(
             {
                 "action": action,
                 "source_root": entry["root"],
                 "source": path,
+                "source_path": path,
                 "relative_source": entry["relative_path"],
                 "size": entry["size"],
-                "course": slug,
+                "sha256": entry.get("sha256"),
+                "course": slug or naming["course"],
+                "course_name": naming["course_name"],
                 "subdir": subdir,
                 "destination": str(destination) if destination is not None else None,
+                "destination_path": str(destination) if destination is not None else None,
+                "original_filename": naming["original_filename"],
+                "proposed_filename": naming["proposed_filename"],
+                "lecture_number": naming["lecture_number"],
+                "part_number": naming["part_number"],
+                "academic_year": naming["academic_year"],
+                "artifact_type": naming["artifact_type"],
+                "review_required": review_required,
+                "review_fields": review_field_keys,
+                "review_reasons": plan_review_reasons,
                 "reason": reason,
             }
         )
@@ -627,8 +732,48 @@ def _build_plan(
         "notes": [
             "この計画は読み取り専用のプレビューです。移動・削除・リネームは実行していません。",
             "移動は承認後に行い、同名ファイルの上書きやシンボリックリンクの追跡は行いません。",
+            "講義回・Part・年度・科目は明示情報だけを使い、不明な項目は review にしています。",
         ],
     }
+
+
+def _manifest_file(entry: dict, action: dict | None) -> dict:
+    item = dict(entry)
+    if action is not None:
+        item.update(
+            {
+                "original_filename": action.get("original_filename"),
+                "proposed_filename": action.get("proposed_filename"),
+                "course": action.get("course"),
+                "course_name": action.get("course_name"),
+                "lecture_number": action.get("lecture_number"),
+                "part_number": action.get("part_number"),
+                "academic_year": action.get("academic_year"),
+                "artifact_type": action.get("artifact_type"),
+                "source_path": entry["path"],
+                "destination_path": action.get("destination"),
+                "review_required": bool(action.get("review_required")),
+                "review_fields": list(action.get("review_fields") or []),
+            }
+        )
+        return item
+    item.update(
+        {
+            "original_filename": Path(entry["path"]).name,
+            "proposed_filename": None,
+            "course": None,
+            "course_name": None,
+            "lecture_number": None,
+            "part_number": None,
+            "academic_year": None,
+            "artifact_type": None,
+            "source_path": entry["path"],
+            "destination_path": entry["path"],
+            "review_required": False,
+            "review_fields": [],
+        }
+    )
+    return item
 
 
 def build_university_report(
@@ -642,10 +787,15 @@ def build_university_report(
     duplicates, canonical, warnings = _duplicate_report(
         context.files, generated_at=generated_at
     )
-    manifest_files = sorted(
-        context.files.values(),
-        key=lambda e: (SOURCE_PRIORITY.get(e["root"], 99), e["relative_path"]),
-    )
+    plan = _build_plan(context, generated_at=generated_at, duplicate_canonical=canonical)
+    action_by_source = {action["source"]: action for action in plan["actions"]}
+    manifest_files = [
+        _manifest_file(entry, action_by_source.get(entry["path"]))
+        for entry in sorted(
+            context.files.values(),
+            key=lambda e: (SOURCE_PRIORITY.get(e["root"], 99), e["relative_path"]),
+        )
+    ]
     by_root = {name: 0 for name in SOURCE_PRIORITY}
     for entry in manifest_files:
         by_root[entry["root"]] = by_root.get(entry["root"], 0) + 1
@@ -671,7 +821,6 @@ def build_university_report(
         "files": manifest_files,
         "warnings": warnings,
     }
-    plan = _build_plan(context, generated_at=generated_at, duplicate_canonical=canonical)
     return {"manifest": manifest, "duplicates": duplicates, "plan": plan}
 
 
