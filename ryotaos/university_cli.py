@@ -9,6 +9,16 @@ from dataclasses import replace
 from pathlib import Path
 
 from core.config import Settings
+from core.gui_write import WriteError
+from services.approval_flow import ApprovalError
+from services.university_move import (
+    DEFAULT_MOVE_SESSION,
+    UniversityMoveError,
+    approve_and_execute_moves,
+    approve_move_request,
+    build_move_preview,
+    create_move_request,
+)
 from services.university_naming import REVIEW_FIELD_LABELS
 from services.university_organization import (
     UniversityOrganizationError,
@@ -43,6 +53,40 @@ def add_university_parser(sub: argparse._SubParsersAction) -> None:
     plan.add_argument("--university-root", type=Path, help="大学データのルートを上書き")
     plan.add_argument("--downloads", type=Path, help="Downloads を上書き")
     plan.add_argument("--json", action="store_true", help="計画を JSON で出力する")
+
+    move = university_sub.add_parser(
+        "move", help="承認付き移動のプレビューだけを表示する（読み取り専用）"
+    )
+    move.add_argument("--university-root", type=Path, help="大学データのルートを上書き")
+    move.add_argument("--downloads", type=Path, help="Downloads を上書き")
+    move.add_argument("--json", action="store_true", help="プレビューを JSON で出力する")
+
+    move_request = university_sub.add_parser(
+        "move-request", help="大学ファイル移動の高リスク承認依頼を作成する"
+    )
+    move_request.add_argument(
+        "--session", default=DEFAULT_MOVE_SESSION, help="承認セッション名"
+    )
+    move_request.add_argument("--json", action="store_true", help="依頼を JSON で出力する")
+
+    move_approve = university_sub.add_parser(
+        "move-approve", help="大学ファイル移動の承認依頼を承認・実行する"
+    )
+    move_approve.add_argument("operation_id", help="承認対象の操作 ID")
+    move_approve.add_argument("--confirm-phrase", required=True, help="確認フレーズ")
+    move_approve.add_argument(
+        "--reauth", action="store_true", help="再認証済みとして承認する"
+    )
+    move_approve.add_argument(
+        "--confirm", action="store_true", help="承認を確定する"
+    )
+    move_approve.add_argument(
+        "--approve-only", action="store_true", help="承認だけを行い実行しない"
+    )
+    move_approve.add_argument(
+        "--session", default=DEFAULT_MOVE_SESSION, help="承認セッション名"
+    )
+    move_approve.add_argument("--json", action="store_true", help="結果を JSON で出力する")
 
 
 def _settings_for_args(settings: Settings, args) -> Settings:
@@ -123,9 +167,100 @@ def _print_plan(plan: dict) -> None:
         )
 
 
+def _print_move_preview(preview: dict) -> None:
+    print("大学ファイル移動プレビュー（読み取り専用・未実行）")
+    print(f"  大学ルート: {preview.get('university_root') or '-'}")
+    print(
+        f"  移動: {preview['move_count']} 件 / 要確認: {preview['review_count']} 件 / "
+        f"重複スキップ: {preview['skip_duplicate_count']} 件"
+    )
+    print(f"  計画指紋: {preview['plan_hash']}")
+    for move in preview["moves"]:
+        print(
+            f"  - {move.get('relative_source')} → {move.get('proposed_filename')} "
+            f"({move.get('destination')})"
+        )
+    print("安全性:")
+    for warning in preview.get("warnings") or []:
+        print(f"  - {warning}")
+    print("\n※ 実ファイルは変更していません。実行には高リスク承認が必要です。")
+
+
 def run_university(args, settings: Settings) -> int:
     effective = _settings_for_args(settings, args)
     try:
+        if args.university_command == "move":
+            preview = build_move_preview(effective)
+            if args.json:
+                print(json.dumps(preview, ensure_ascii=False))
+                return 0
+            _print_move_preview(preview)
+            return 0
+
+        if args.university_command == "move-request":
+            detail = create_move_request(settings, session_hash=args.session)
+            if args.json:
+                print(json.dumps(detail, ensure_ascii=False))
+                return 0
+            print(f"大学ファイル移動の承認依頼: {detail['operation_id']}")
+            print(f"移動件数: {detail.get('move_count')}")
+            print(f"確認フレーズ: {detail.get('confirm_phrase')}")
+            print(f"承認画面: {detail.get('approval_center')}")
+            print(
+                "承認・実行コマンド: python3 -m ryotaos university move-approve "
+                f"{detail['operation_id']} --confirm-phrase <phrase> --reauth --confirm"
+            )
+            print("※ 依頼作成時点では実ファイルは変更されていません。")
+            return 0
+
+        if args.university_command == "move-approve":
+            if not args.confirm:
+                raise UniversityMoveError("高リスク操作の承認には --confirm が必要です")
+            if not args.reauth:
+                raise UniversityMoveError("高リスク操作の承認には --reauth が必要です")
+            if args.approve_only:
+                approved = approve_move_request(
+                    settings,
+                    args.operation_id,
+                    args.confirm_phrase,
+                    reauthenticated=args.reauth,
+                    session_hash=args.session,
+                )
+                payload = {
+                    "operation_id": args.operation_id,
+                    "approved": True,
+                    "executed": False,
+                    "operation": approved["operation"],
+                }
+                status = None
+            else:
+                payload = approve_and_execute_moves(
+                    settings,
+                    args.operation_id,
+                    args.confirm_phrase,
+                    reauthenticated=args.reauth,
+                    session_hash=args.session,
+                )
+                status = payload.get("operation_status")
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False))
+                return 0 if status in (None, "SUCCEEDED") else 2
+            print(f"承認しました: {args.operation_id}")
+            if args.approve_only:
+                print("※ 実行は行っていません。")
+                return 0
+            print(f"操作結果: {status}")
+            execution = payload.get("execution") or {}
+            written = execution.get("result") if isinstance(execution.get("result"), dict) else None
+            written = written.get("written") if isinstance(written, dict) else None
+            if isinstance(written, dict):
+                print(f"移動件数: {written.get('moved_count')}")
+                print(f"ジャーナル: {written.get('journal')}")
+                print(f"レポート再生成: {'はい' if written.get('reports_refreshed') else 'いいえ'}")
+            if execution.get("error"):
+                print(f"エラー: {execution['error']}")
+            return 0 if status == "SUCCEEDED" else 2
+
         if args.university_command == "scan":
             report, written = scan_and_write_university_reports(
                 effective, out_dir=args.out_dir
@@ -149,6 +284,6 @@ def run_university(args, settings: Settings) -> int:
         _print_plan(report["plan"])
         print("\n※ 実ファイルの移動・削除・リネームは実行していません。")
         return 0
-    except UniversityOrganizationError as e:
+    except (UniversityOrganizationError, UniversityMoveError, ApprovalError, WriteError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 2

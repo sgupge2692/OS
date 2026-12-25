@@ -897,3 +897,12 @@
 - 内容: `/sw.js` レスポンスのみ `default-src 'none'; connect-src 'self'` の CSP を返し、Safari で Service Worker の同一オリジン取得が CSP によりブロックされる問題を修正した。既存の Service Worker オフライン案内（#264）はキャッシュせずナビゲーション GET のみを扱う方針を維持し、readiness の安全方針表示を最新の書き込みフラグとオフライン案内に合わせて更新した。
 - 安全: オフライン案内は個人データを含まずキャッシュしない。ページの CSP は `default-src 'none'` を維持し、Service Worker 用の例外は `/sw.js` のみ。loopback / Host 制限・認証方式・公開設定は変更しない。
 - テスト: ruff 成功、pytest 全件成功（789 passed）。`/sw.js` の CSP、通常ページに `connect-src` が無いこと、Service Worker の非キャッシュを確認。
+
+
+### 2026-12-25 大学Organizer P2 承認付き移動
+
+- 変更: `services/university_move.py`（新規）, `core/gui_write.py`, `services/approval_flow.py`, `services/gui_write_server.py`, `ryotaos/university_cli.py`, `ryotaos/gui_cli.py`, `tests/test_university_move.py`（新規）, `tests/test_gui_cli.py`, `docs/university_organization.md`, `docs/current_status.md`, `README.md`
+- 内容: `university.move` を高リスク操作として Approval-first Write に登録し、`university move`（読み取り専用プレビュー）→ `university move-request`（確認フレーズ付き依頼）→ `university move-approve --confirm-phrase ... --reauth --confirm`（承認・実行）を追加した。GUI は `--enable-university-write` と `/write/university` で同じフローを提供する。`action=move` のみを対象とし、`review` / `skip_duplicate` は実行しない。実行時は計画指紋・ソースの存在/サイズ/SHA-256・移動先の不在/シンボリックリンク不在を再検証し、同名上書き禁止の排他的移動を行う。途中失敗時は移動済みファイルを逆順にロールバックし、`data_root/university_organization/move_journal.jsonl` に記録する。成功後は manifest / duplicates / plan を再生成する。
+- 安全: 実移動は loopback 限定の明示フラグ + 再認証 + 確認フレーズ + ワンタイムトークン + 高リスク承認後のみ。Dry-run・承認のみ・他書き込みモードでは実ファイルを変更しない。計画変更・内容変更・移動先衝突は実行せず FAILED にする。Watcher 自動移動は無効のまま。
+- テスト: ruff 成功、`tests/test_university_move.py` 15 passed / `tests/test_gui_cli.py` 追加。プレビュー非変更、承認・トークン再利用拒否、期限切れトークン拒否、同時実行の二重実行防止、Dry-run、計画変更・衝突検出、他モード拒否、途中失敗ロールバック、CLI/GUI 連携を確認。
+- PR: 作成予定

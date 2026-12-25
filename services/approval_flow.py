@@ -13,6 +13,7 @@ from core.config import Settings
 from core.gui_write import (
     GuiWriteStore,
     InvalidStateError,
+    WriteValidationError,
     ensure_auth_token,
     get_operation,
     normalize_payload,
@@ -35,6 +36,7 @@ class ApprovalFlow:
         domain_write: bool = False,
         improvement_write: bool = False,
         self_improvement_write: bool = False,
+        university_write: bool = False,
     ):
         if (
             not dry_run
@@ -42,6 +44,7 @@ class ApprovalFlow:
             and not domain_write
             and not improvement_write
             and not self_improvement_write
+            and not university_write
         ):
             raise ApprovalError(
                 "本番書き込みは明示的に有効化してください"
@@ -55,6 +58,7 @@ class ApprovalFlow:
         self.domain_write = domain_write
         self.improvement_write = improvement_write
         self.self_improvement_write = self_improvement_write
+        self.university_write = university_write
 
     def _writes_focus(self, kind: str) -> bool:
         return (
@@ -82,6 +86,13 @@ class ApprovalFlow:
             and kind.startswith("self_improve.")
         )
 
+    def _writes_university(self, kind: str) -> bool:
+        return (
+            self.university_write
+            and not self.dry_run
+            and kind == "university.move"
+        )
+
     @property
     def mode(self) -> str:
         if self.dry_run:
@@ -94,6 +105,8 @@ class ApprovalFlow:
             return "focus_write"
         if self.self_improvement_write:
             return "self_improvement_write"
+        if self.university_write:
+            return "university_write"
         return "dry_run"
 
     def _improvement_target(self, kind: str, payload: dict) -> dict | None:
@@ -347,6 +360,49 @@ class ApprovalFlow:
             }
         return None
 
+    def _university_target(self, kind: str, payload: dict) -> dict:
+        from services.university_move import (
+            MAX_MOVE_ACTIONS,
+            UniversityMoveError,
+            build_move_preview,
+        )
+        from services.university_organization import UniversityOrganizationError
+
+        try:
+            preview = build_move_preview(self.settings)
+        except (UniversityMoveError, UniversityOrganizationError) as exc:
+            raise WriteValidationError(str(exc)) from exc
+        if payload.get("plan_hash") != preview["plan_hash"]:
+            raise WriteValidationError(
+                "計画が変更されました。再スキャンして新しい承認依頼を作成してください"
+            )
+        if preview["move_count"] == 0:
+            raise WriteValidationError("移動対象のファイルがありません")
+        if preview["move_count"] > MAX_MOVE_ACTIONS:
+            raise WriteValidationError(
+                f"一度に移動できる件数の上限を超えています: {preview['move_count']} > {MAX_MOVE_ACTIONS}"
+            )
+        details = [
+            f"移動: {preview['move_count']} 件 / 要確認: {preview['review_count']} 件 / "
+            f"重複スキップ: {preview['skip_duplicate_count']} 件",
+            "実行対象は action=move のファイルだけです（review と skip_duplicate は実行しません）",
+            "同名ファイルの上書きとシンボリックリンクの追跡は行いません",
+        ]
+        for move in preview["moves"]:
+            details.append(
+                f"{move.get('relative_source')} → {move.get('proposed_filename')}"
+            )
+        return {
+            "type": "university_move",
+            "id": preview["plan_hash"][:12],
+            "title": f"大学ファイルを {preview['move_count']} 件移動",
+            "status": "承認待ち（未実行）",
+            "plan_hash": preview["plan_hash"],
+            "move_count": preview["move_count"],
+            "details": details,
+            "moves": preview["moves"],
+        }
+
     def proposal(self, kind: str, raw_payload: dict) -> dict:
         spec = get_operation(kind)
         payload = normalize_payload(kind, raw_payload)
@@ -378,6 +434,13 @@ class ApprovalFlow:
                 "実行時に承認待ち状態と対象提案の指紋を再検証します",
                 "実装処理の開始・外部公開は行いません",
             ]
+        elif spec.store == "university":
+            warnings = [
+                "承認・実行後に実ファイルを移動します（データベースは変更しません）",
+                "実行時に計画の指紋と各ファイルのハッシュ・移動先を再検証します",
+                "同名ファイルの上書き、review の実行、シンボリックリンクの追跡は行いません",
+                "途中で失敗した場合は移動済みファイルを元へ戻し、ジャーナルへ記録します",
+            ]
         else:
             warnings = [
                 "Dry-run のためドメインDBは変更されません",
@@ -407,18 +470,33 @@ class ApprovalFlow:
             target = self._self_improvement_target(kind, payload)
             preview["summary"] = target["title"]
             preview["target"] = target
+        elif spec.store == "university":
+            target = self._university_target(kind, payload)
+            preview["summary"] = target["title"]
+            preview["target"] = target
+            preview["reversible"] = (
+                "失敗時は移動済みファイルを元へ戻し、ジャーナルを保存します"
+            )
+            preview["impact"] = {
+                "store": spec.store,
+                "record_count": target["move_count"],
+                "core_method": spec.core_method,
+                "files_changed": True,
+                "domain_db_changed": False,
+            }
+        impact = preview.get("impact") or {
+            "store": spec.store,
+            "record_count": 1,
+            "core_method": spec.core_method,
+            "domain_db_changed": False,
+        }
         return {
             "kind": kind,
             "risk": spec.risk,
             "payload": payload,
             "preview": preview,
             "target_hash": target_hash,
-            "impact": {
-                "store": spec.store,
-                "record_count": 1,
-                "core_method": spec.core_method,
-                "domain_db_changed": False,
-            },
+            "impact": impact,
         }
 
     def simulate(self, kind: str, raw_payload: dict) -> dict:
@@ -722,7 +800,10 @@ class ApprovalFlow:
         operation = self.store.get(operation_id, session_hash)
         if operation is None:
             raise ApprovalError("操作が見つかりません")
-        if operation.kind.startswith("focus."):
+        if operation.kind == "university.move":
+            if not self.university_write:
+                raise ApprovalError("このモードでは大学ファイル移動を実行できません")
+        elif operation.kind.startswith("focus."):
             if not (self.focus_write or self.domain_write):
                 raise ApprovalError("このモードでは Focus 操作のみ実行できます")
         elif operation.kind.startswith("improvement."):
@@ -761,7 +842,11 @@ class ApprovalFlow:
             ).to_dict()
         spec = get_operation(operation.kind)
         try:
-            if operation.kind.startswith("focus."):
+            if operation.kind == "university.move":
+                written = self._apply_university(
+                    operation.kind, operation.payload, operation_id=operation.id
+                )
+            elif operation.kind.startswith("focus."):
                 written = self._apply_focus(operation.kind, operation.payload)
             elif operation.kind.startswith("self_improve."):
                 written = self._apply_self_improvement(
@@ -780,6 +865,7 @@ class ApprovalFlow:
             from core.knowledge import KnowledgeError
             from core.study import StudyError
             from services.self_improvement import SelfImprovementError
+            from services.university_move import UniversityMoveError
 
             if isinstance(
                 exc,
@@ -788,6 +874,7 @@ class ApprovalFlow:
                     ImprovementError,
                     AdaptivePlanningError,
                     SelfImprovementError,
+                    UniversityMoveError,
                     StudyError,
                     FitnessError,
                     CareerError,
@@ -801,7 +888,8 @@ class ApprovalFlow:
         result: dict[str, Any] = {
             "dry_run": False,
             "written": written,
-            "domain_db_changed": True,
+            "domain_db_changed": spec.store != "university",
+            "files_changed": spec.store == "university",
             "core_method": spec.core_method,
             "store": spec.store,
             "executed_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -809,6 +897,19 @@ class ApprovalFlow:
         return self.store.finish_execution(
             operation_id, session_hash, success=True, result=result
         ).to_dict()
+
+    def _apply_university(
+        self, kind: str, payload: dict, *, operation_id: str | None = None
+    ) -> dict:
+        from services.university_move import execute_moves
+
+        if kind != "university.move":
+            raise ApprovalError("未対応の大学ファイル操作です")
+        return execute_moves(
+            self.settings,
+            str(payload.get("plan_hash") or ""),
+            operation_id=operation_id,
+        )
 
     def _apply_domain(self, kind: str, payload: dict) -> dict:
         from datetime import date
