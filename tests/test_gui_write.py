@@ -79,7 +79,7 @@ def approved(store, session):
 
 
 def test_registry_defines_low_operations_and_writes_are_disabled():
-    assert len(WRITE_OPERATIONS) == 23
+    assert len(WRITE_OPERATIONS) == 25
     assert {"self_improve.accept", "self_improve.reject"} <= set(WRITE_OPERATIONS)
     assert all(spec.risk == "low" for spec in WRITE_OPERATIONS.values())
     assert all(spec.max_items == 1 for spec in WRITE_OPERATIONS.values())
@@ -361,6 +361,21 @@ def test_sessions_csrf_and_request_validation(store):
     assert rotated and rotated != csrf
     store.delete_session(session)
     assert store.validate_session(session) is None
+
+
+def test_persistent_session_cookie_lifetime_and_expiry(store):
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    session, _ = store.create_session(now=now)
+    header = session_cookie_header(session)
+    assert "HttpOnly" in header
+    assert "SameSite=Strict" in header
+    assert "Path=/" in header
+    assert "Max-Age=2592000" in header
+    assert "Secure" not in header
+    secure_header = session_cookie_header(session, secure=True)
+    assert "; Secure" in secure_header
+    assert store.validate_session(session, now=now + timedelta(days=29)) is not None
+    assert store.validate_session(session, now=now + timedelta(days=30, seconds=1)) is None
 
 
 def test_high_risk_approval_requires_reauth_and_phrase(store, monkeypatch):

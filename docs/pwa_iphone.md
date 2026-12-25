@@ -1,6 +1,6 @@
 # iPhone PWA 対応
 
-最終更新: 2026-12-17
+最終更新: 2026-12-24
 Issue: #142（Phase 5）, #152（iPhone 接続の安全な準備）
 
 ## 概要
@@ -10,7 +10,7 @@ RyotaOS のローカル GUI を iPhone のホーム画面に追加し、Safari �
 ## 追加したもの
 
 - `/manifest.webmanifest`: アプリ名、`standalone` 表示、theme color、192/512 PNG アイコン
-- `/sw.js`: Service Worker。同一オリジンのナビゲーション GET のみを扱い、**いかなるページ・API・認証情報もキャッシュしない**。アクティベート時に既存キャッシュを削除する。ネットワーク失敗時は 503 のローカル案内ページ（再起動コマンドと再読み込みリンク）を返し、`TypeError: Load failed` の未処理エラーを表示しない。GET 以外・API・クロスオリジンには介入しない
+- `/sw.js`: Service Worker。同一オリジンのナビゲーション GET のみを扱い、**いかなるページ・API・認証情報もキャッシュしない**。アクティベート時に既存キャッシュを削除する。ネットワーク失敗時は 503 のローカル案内ページ（再起動コマンドと再読み込みリンク）を返し、`TypeError: Load failed` の未処理エラーを表示しない。GET 以外・API・クロスオリジンには介入しない。`/sw.js` レスポンスだけは Service Worker 内の同一オリジン `fetch` を許可するため `default-src 'none'; connect-src 'self'` の CSP を返す（これを `default-src 'none'` のままにすると Safari でナビゲーション取得がブロックされ、サーバー稼働中でも案内ページが表示される）
 - `/static/pwa.js`: `/sw.js` を scope `/` で登録するだけのスクリプト。失敗しても通常の Web 画面として動作する
 - `/static/icon-192.png`, `/static/icon-512.png`, `/static/apple-touch-icon.png`: ローカル生成のアイコン
 - 全ページの `<head>`: manifest、theme-color、apple-touch-icon、viewport-fit=cover、PWA 登録スクリプト（defer）
@@ -20,10 +20,11 @@ RyotaOS のローカル GUI を iPhone のホーム画面に追加し、Safari �
 
 - CSP は `default-src 'none'` を維持し、必要な最小限のみ追加:
   `script-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`
+- `/sw.js` レスポンスのみ `default-src 'none'; connect-src 'self'` とし、Service Worker の同一オリジン通信だけを許可する
 - 全レスポンスで `Cache-Control: no-store` を維持
 - Service Worker は個人データを含むページ、`/write/*`、API、`/healthz` を区別なくキャッシュせず、ネットワークのみで処理する
 - 外部 URL・外部スクリプト・CDN は使用しない
-- loopback / Host 制限・Approval-first Write・`--enable-focus-write` の条件は変更しない
+- loopback / Host 制限・Approval-first Write の明示フラグ条件は変更しない（対象は `--enable-focus-write` に加え `--enable-domain-write`）
 
 ## 接続準備チェック（#152）
 
@@ -50,7 +51,7 @@ python3 -m ryotaos gui --readiness --json
 1. GUI を起動する（例: `127.0.0.1` で待ち受け、必要ならユーザー自身がトンネル等を用意する）
 2. iPhone の Safari で GUI を開く
 3. 共有ボタン →「ホーム画面に追加」
-4. ホーム画面の RyotaOS を開く。オフラインキャッシュは持たないため、GUI が到達できない場合は表示されない
+4. ホーム画面の RyotaOS を開く。オフラインキャッシュは持たないため、GUI が到達できない場合は Safari のエラー画面になるか、Service Worker が再起動を案内するページを表示する
 
 ## 接続前の安全チェックリスト（#152）
 
@@ -71,8 +72,9 @@ python3 -m ryotaos gui --readiness --json
 ### セッション管理
 
 - 読み取り専用 GUI は認証・Cookie セッションを持たない。loopback と Host 制限で保護する。
-- 承認フロー（Dry-run / Focus 書き込み）のセッション/CSRF は従来どおり loopback 限定で、既定では無効。
-- iPhone 側に個人データや認証情報を保存する仕組みは追加しない。
+- 承認フロー（Dry-run / Focus 書き込み / ドメイン書き込み）のセッション/CSRF は従来どおり loopback 限定で、既定では無効。
+- 承認フローのログイン成功後は HttpOnly / SameSite=Strict の永続 Cookie を最大30日（絶対期限）保持し、ブラウザを閉じてもサーバー再起動後も自動ログインできる。HTTPS では Secure を付与する。
+- iPhone 側に個人データや認証トークンを保存する仕組みは追加しない（保持するのはハッシュ化されたセッションIDに対応する Cookie のみ）。
 
 ### Mac のスリープ・オフライン
 

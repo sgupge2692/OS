@@ -25,6 +25,7 @@ from core.gui_write import (
     check_write_request,
     hash_token,
     new_token,
+    session_cookie_header,
     verify_auth_token,
 )
 from services.approval_flow import ApprovalError, ApprovalFlow
@@ -98,6 +99,14 @@ class WriteGuiHandler(GuiHandler):
                 return value
         return None
 
+    def _secure_cookie(self) -> bool:
+        proto = self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+        origin = self.headers.get("Origin", "").strip().lower()
+        return proto == "https" or origin.startswith("https://")
+
+    def _secure_suffix(self) -> str:
+        return "; Secure" if self._secure_cookie() else ""
+
     def _json_requested(self) -> bool:
         return "application/json" in self.headers.get("Accept", "")
 
@@ -111,10 +120,11 @@ class WriteGuiHandler(GuiHandler):
         )
 
     def _respond_html(self, status: int, body: str, *, send_body: bool, title: str = "承認フロー") -> None:
+        badge = "承認付きプレビュー" if self.approval_flow.dry_run else "承認付き書き込み"
         self._respond(
             status,
             "text/html; charset=utf-8",
-            _page(title, "/write", body),
+            _page(title, "/write", body, badge=badge),
             send_body=send_body,
             cookies=tuple(self._cookies),
         )
@@ -126,12 +136,19 @@ class WriteGuiHandler(GuiHandler):
             return
         try:
             path = urlsplit(self.path).path
-            session = self._session()
             if path == "/write/login":
+                if not post and self._session() is not None:
+                    self._redirect("/write")
+                    return
+                if not post and self._cookie(SESSION_COOKIE):
+                    self._cookies.append(f"{SESSION_COOKIE}=; Max-Age=0; Path=/")
                 self._login(post=post, send_body=send_body)
                 return
+            session = self._session()
             if session is None:
-                self._login_page("セッションが無効です。再度ログインしてください。")
+                if self._cookie(SESSION_COOKIE):
+                    self._cookies.append(f"{SESSION_COOKIE}=; Max-Age=0; Path=/")
+                self._login_page("セッションが無効または期限切れです。再度ログインしてください。")
                 return
             if post:
                 self._post_route(path, send_body=send_body)
@@ -170,12 +187,16 @@ class WriteGuiHandler(GuiHandler):
 
     def _login_page(self, message: str = "") -> None:
         token = new_token()
-        self._cookies.append(f"{LOGIN_CSRF_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/write")
+        self._cookies.append(
+            f"{LOGIN_CSRF_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/write{self._secure_suffix()}"
+        )
         notice = f'<p class="error">{_esc(message)}</p>' if message else ""
         form = f"""
         <h1>承認フロー・ログイン</h1>
         {notice}
-        <p class="empty">ローカルの gui_auth_token を入力してください。外部送信は行いません。</p>
+        <p class="empty">初回のみローカルの gui_auth_token を入力してください。
+        認証後はこのブラウザに最大30日間ログイン状態を保持します
+        （HttpOnly Cookie、外部送信なし）。</p>
         <form method="post" action="/write/login">
           {_hidden("csrf_token", token)}
           <label>トークン <input type="password" name="token" required autocomplete="off"></label>
@@ -204,8 +225,8 @@ class WriteGuiHandler(GuiHandler):
         self._cookies.extend(
             (
                 f"{LOGIN_CSRF_COOKIE}=; Max-Age=0; Path=/write",
-                f"{SESSION_COOKIE}={session_id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800",
-                f"{WRITE_COOKIE}={csrf_token}; SameSite=Strict; Path=/write; Max-Age=1800",
+                session_cookie_header(session_id, secure=self._secure_cookie()),
+                f"{WRITE_COOKIE}={csrf_token}; SameSite=Strict; Path=/write; Max-Age=1800{self._secure_suffix()}",
             )
         )
         if self._json_requested():
@@ -254,7 +275,9 @@ class WriteGuiHandler(GuiHandler):
         token = self.approval_flow.store.rotate_csrf(self._session_id)
         if token is None:
             raise AuthenticationError("セッションが無効です")
-        self._cookies.append(f"{WRITE_COOKIE}={token}; SameSite=Strict; Path=/write; Max-Age=1800")
+        self._cookies.append(
+            f"{WRITE_COOKIE}={token}; SameSite=Strict; Path=/write; Max-Age=1800{self._secure_suffix()}"
+        )
         return token
 
     def _redirect(self, location: str) -> None:
@@ -273,6 +296,8 @@ class WriteGuiHandler(GuiHandler):
             self._center(send_body=send_body)
         elif path == "/write/agent":
             self._agent_form(send_body=send_body)
+        elif path == "/write/personal":
+            self._personal_form(send_body=send_body)
         elif path == "/write/focus":
             self._focus_form(send_body=send_body)
         elif path == "/write/new":
@@ -310,6 +335,7 @@ class WriteGuiHandler(GuiHandler):
                 (
                     f"{SESSION_COOKIE}=; Max-Age=0; Path=/",
                     f"{WRITE_COOKIE}=; Max-Age=0; Path=/write",
+                    f"{LOGIN_CSRF_COOKIE}=; Max-Age=0; Path=/write",
                 )
             )
             if self._json_requested():
@@ -322,6 +348,9 @@ class WriteGuiHandler(GuiHandler):
             return
         if path == "/write/agent/propose":
             self._agent_propose(fields, send_body=send_body)
+            return
+        if path == "/write/personal/propose":
+            self._personal_propose(fields, send_body=send_body)
             return
         if path == "/write/focus/propose":
             self._focus_propose(fields, send_body=send_body)
@@ -404,7 +433,8 @@ class WriteGuiHandler(GuiHandler):
             request_id=uuid.uuid4().hex,
         )
         self._cookies.append(
-            f"{APPROVAL_COOKIE_PREFIX}{operation_id}={token}; HttpOnly; SameSite=Strict; Path=/write; Max-Age=600"
+            f"{APPROVAL_COOKIE_PREFIX}{operation_id}={token}; HttpOnly; SameSite=Strict; "
+            f"Path=/write; Max-Age=600{self._secure_suffix()}"
         )
         self._after_action(info, send_body=send_body)
 
@@ -433,8 +463,9 @@ class WriteGuiHandler(GuiHandler):
     def _nav(self, csrf: str) -> str:
         return (
             '<nav class="nav">'
-            '<a href="/write">承認待ち</a> <a href="/write/self-improve">自己改善</a> '
+            '<a href="/write">承認待ち</a> <a href="/write/personal">学習・生活</a> '
             '<a href="/write/focus">Focus</a> '
+            '<a href="/write/self-improve">自己改善</a> '
             '<a href="/write/agent">自然言語</a> '
             '<a href="/write/new">操作案</a> '
             '<a href="/write/dry-run">Dry-run</a> '
@@ -446,6 +477,11 @@ class WriteGuiHandler(GuiHandler):
         )
 
     def _write_mode_message(self) -> str:
+        if self.approval_flow.mode == "domain_write":
+            return (
+                "学習・生活データ書き込みモード: 承認・実行後に "
+                "study/fitness/career/knowledge/focus.db を変更します。"
+            )
         if self.approval_flow.mode == "improvement_write":
             return "改善提案書き込みモード: 承認・実行後に improvement.db のみ変更されます。"
         if self.approval_flow.mode == "self_improvement_write":
@@ -561,6 +597,11 @@ class WriteGuiHandler(GuiHandler):
                 store_error = str(exc)
         if self.approval_flow.mode == "focus_write":
             mode = "Focus 書き込みモード: 承認・実行後に focus.db へ反映します"
+        elif self.approval_flow.mode == "domain_write":
+            mode = (
+                "学習・生活データ書き込みモード: 承認・実行後に "
+                "study/fitness/career/knowledge/focus.db へ反映します"
+            )
         elif self.approval_flow.dry_run:
             mode = "Dry-run モード: ドメインDBは変更されません"
         else:
@@ -798,6 +839,208 @@ class WriteGuiHandler(GuiHandler):
                     payload[name] = value
         else:
             raise WriteRouteError("Focus 操作が不正です", 400)
+        result = self.approval_flow.create(
+            kind,
+            payload,
+            self._session_hash,
+            request_id=uuid.uuid4().hex,
+            idempotency_key=fields.get("idempotency_key") or uuid.uuid4().hex,
+        )
+        if self._json_requested():
+            self._respond_json(201, result, send_body=send_body)
+        else:
+            self._redirect(f"/write/operations/{result['operation']['id']}")
+
+    def _personal_form(self, *, send_body: bool) -> None:
+        csrf = self._csrf_token()
+        from core.fitness import EXERCISE_UNITS, SESSION_KINDS
+        from core.knowledge import KINDS
+
+        def form(kind: str, title: str, fields: str, note: str = "") -> str:
+            return f"""
+            <h2>{_esc(title)}</h2>
+            <div class="section">
+              {f'<p class="muted">{_esc(note)}</p>' if note else ''}
+              <form class="write-form" method="post" action="/write/personal/propose">
+                {_hidden('csrf_token', csrf)}
+                {_hidden('idempotency_key', uuid.uuid4().hex)}
+                {_hidden('operation_kind', kind)}
+                {fields}
+                <button type="submit">プレビューする</button>
+              </form>
+            </div>"""
+
+        priority_options = (
+            '<option value="normal">中</option>'
+            '<option value="high">高</option>'
+            '<option value="low">低</option>'
+        )
+        kind_options = "".join(
+            f'<option value="{_esc(kind)}">{_esc(kind)}</option>' for kind in KINDS
+        )
+        session_kind_options = '<option value="">自動（直近セッションを引き継ぐ）</option>' + "".join(
+            f'<option value="{_esc(kind)}">{_esc(kind)}</option>'
+            for kind in SESSION_KINDS
+        )
+        study_session = form(
+            "study.session.add",
+            "学習記録を追加",
+            """
+            <div class="form-grid">
+              <label>科目 *<input name="course" required maxlength="100"></label>
+              <label>学習日<input type="date" name="studied_on"></label>
+              <label>学習時間(分) *<input type="number" name="minutes" min="1" max="1440" required></label>
+              <label>教材<input name="material" maxlength="200"></label>
+              <label>開始ページ<input type="number" name="start_page" min="0" max="100000"></label>
+              <label>終了ページ<input type="number" name="end_page" min="0" max="100000"></label>
+            </div>
+            <label>メモ<textarea name="notes" maxlength="2000"></textarea></label>
+            """,
+        )
+        study_task = form(
+            "study.task.add",
+            "学習TODOを追加",
+            f"""
+            <div class="form-grid">
+              <label>科目 *<input name="course" required maxlength="100"></label>
+              <label>内容 *<input name="title" required maxlength="200"></label>
+              <label>期限<input type="date" name="due_on"></label>
+              <label>優先度<select name="priority">{priority_options}</select></label>
+              <label>見積(分)<input type="number" name="estimated_minutes" min="1" max="1440"></label>
+            </div>
+            <label>メモ<textarea name="notes" maxlength="2000"></textarea></label>
+            """,
+        )
+        study_plan = form(
+            "study.plan.create",
+            "学習計画を作成",
+            """
+            <div class="form-grid">
+              <label>科目 *<input name="course" required maxlength="100"></label>
+              <label>教材<input name="material" maxlength="200"></label>
+              <label>開始ページ *<input type="number" name="start_page" min="0" max="100000" required></label>
+              <label>終了ページ *<input type="number" name="end_page" min="0" max="100000" required></label>
+              <label>試験日 *<input type="date" name="exam_on" required></label>
+              <label>開始日<input type="date" name="from_date"></label>
+              <label>1日の時間(分)<input type="number" name="daily_minutes" min="1" max="1440" value="60"></label>
+              <label>難易度<select name="difficulty">
+                <option value="normal">標準</option>
+                <option value="easy">やさしい</option>
+                <option value="hard">厳しめ</option>
+              </select></label>
+              <label>休日の曜日番号<input name="rest_days" maxlength="100" placeholder="例: 6,7"></label>
+              <label>現在ページ<input type="number" name="current_page" min="0" max="100000"></label>
+              <label>復習日を入れる<select name="include_review">
+                <option value="1">入れる</option>
+                <option value="0">入れない</option>
+              </select></label>
+            </div>
+            """,
+            "既存の有効な計画と重複する場合は実行時に拒否されます。",
+        )
+        exercise_options = "".join(
+            f'<option value="{_esc(unit)}">{_esc(unit)}</option>'
+            for unit in EXERCISE_UNITS
+        )
+        fitness_exercise = form(
+            "fitness.exercise.add",
+            "筋トレ種目を登録",
+            f"""
+            <div class="form-grid">
+              <label>種目名 *<input name="name" required maxlength="100"></label>
+              <label>部位<input name="muscle_group" maxlength="100" placeholder="例: 胸, 脚"></label>
+              <label>単位<select name="unit">{exercise_options}</select></label>
+            </div>
+            <label>メモ<textarea name="notes" maxlength="2000"></textarea></label>
+            """,
+            "セットを記録する前に種目を登録してください。",
+        )
+        fitness_set = form(
+            "fitness.log_set",
+            "筋トレセットを記録",
+            f"""
+            <div class="form-grid">
+              <label>種目 *<input name="exercise" required maxlength="100"></label>
+              <label>回数 *<input type="number" name="reps" min="1" max="1000" required></label>
+              <label>重量(kg)<input type="number" name="weight_kg" min="0" max="1000" step="0.01"></label>
+              <label>RPE(1-10)<input type="number" name="rpe" min="1" max="10" step="0.1"></label>
+              <label>日付<input type="date" name="performed_on"></label>
+              <label>区分<select name="kind">{session_kind_options}</select></label>
+            </div>
+            <label>メモ<textarea name="notes" maxlength="2000"></textarea></label>
+            """,
+        )
+        career_task = form(
+            "career.task.add",
+            "就活TODOを追加",
+            f"""
+            <div class="form-grid">
+              <label>内容 *<input name="title" required maxlength="200"></label>
+              <label>応募（任意）
+                <input name="application" maxlength="200" placeholder="登録済みの応募ID/企業名">
+              </label>
+              <label>期限<input type="date" name="due_on"></label>
+              <label>優先度<select name="priority">{priority_options}</select></label>
+              <label>見積(分)<input type="number" name="estimated_minutes" min="1" max="1440"></label>
+            </div>
+            <label>メモ<textarea name="notes" maxlength="2000"></textarea></label>
+            """,
+        )
+        knowledge_source = form(
+            "knowledge.add_source",
+            "知識ソースを追加",
+            f"""
+            <div class="form-grid">
+              <label>タイトル *<input name="title" required maxlength="200"></label>
+              <label>種別<select name="kind">{kind_options}</select></label>
+              <label>URL<input name="source_url" maxlength="500"></label>
+              <label>タグ<input name="tags" maxlength="500" placeholder="例: OS, 試験対策"></label>
+            </div>
+            <label>本文 *<textarea name="content" required maxlength="20000"></textarea></label>
+            <label>要約<input name="summary" maxlength="2000"></label>
+            """,
+            "同じ本文が登録済みの場合は実行時に拒否されます。",
+        )
+        mode_note = self._write_mode_message()
+        if self.approval_flow.mode not in ("domain_write", "dry_run"):
+            mode_note += " この起動ではドメイン書き込みは無効です（プレビュー後に実行できません）。"
+        body = f"""
+        <h1>学習・生活データ操作</h1>{self._nav(csrf)}
+        <p class="empty">{_esc(mode_note)}</p>
+        <p class="muted">入力後は操作詳細で対象と変更内容を確認し、承認→実行の順で確定します。</p>
+        {study_session}
+        {study_task}
+        {study_plan}
+        {fitness_exercise}
+        {fitness_set}
+        {career_task}
+        {knowledge_source}
+        <p class="muted"><a href="/write">承認待ち一覧へ戻る</a></p>
+        """
+        self._respond_html(200, body, send_body=send_body, title="学習・生活データ操作")
+
+    def _personal_propose(self, fields: dict[str, str], *, send_body: bool) -> None:
+        kind = fields.get("operation_kind", "")
+        allowed = (
+            "study.session.add",
+            "study.task.add",
+            "study.plan.create",
+            "fitness.exercise.add",
+            "fitness.log_set",
+            "career.task.add",
+            "knowledge.add_source",
+        )
+        if kind not in allowed:
+            raise WriteRouteError("操作が不正です", 400)
+        payload: dict[str, object] = {}
+        skip = {"csrf_token", "operation_kind", "idempotency_key"}
+        for name, value in fields.items():
+            if name in skip:
+                continue
+            if name == "include_review":
+                payload[name] = value.strip().lower() in ("1", "true", "on", "yes")
+            elif value.strip():
+                payload[name] = value
         result = self.approval_flow.create(
             kind,
             payload,
@@ -1102,6 +1345,20 @@ class WriteGuiHandler(GuiHandler):
                 f"{_hidden('csrf_token', csrf)}<button type=\"submit\">{execute_label}</button></form>"
             )
         warning = '<p class="error">対象データが変更されました。再プレビューが必要です。</p>' if detail["stale"] else ""
+        status_notice = ""
+        if operation["status"] == "SUCCEEDED":
+            result_data = operation.get("result") or {}
+            if result_data.get("domain_db_changed"):
+                status_notice = '<p class="notice">実行が完了しました。対象DBに反映済みです。</p>'
+            else:
+                status_notice = '<p class="notice">プレビュー実行が完了しました（ドメインDBは未変更です）。</p>'
+        elif operation["status"] == "FAILED":
+            status_notice = (
+                '<p class="error">実行に失敗しました: '
+                f"{_esc(operation.get('error') or '詳細不明')}</p>"
+            )
+        elif operation["status"] == "EXECUTION_UNKNOWN":
+            status_notice = '<p class="error">実行結果が未確定です。状態を確認してください。</p>'
         target = preview.get("target") or {}
         target_html = ""
         if target:
@@ -1122,6 +1379,7 @@ class WriteGuiHandler(GuiHandler):
         <p>状態: {_esc(operation['status'])} / 作成: {_esc(operation['created_at'])}
         / 期限: {_esc(operation['expires_at'])}</p>
         {warning}
+        {status_notice}
         {target_html}
         <h2>変更内容</h2><pre>{_esc(json.dumps(preview, ensure_ascii=False, indent=2))}</pre>
         <h2>実行結果</h2><pre>{_esc(json.dumps(operation.get('result') or {}, ensure_ascii=False, indent=2))}</pre>

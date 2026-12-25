@@ -76,6 +76,12 @@ PWA_ASSETS = {
     "/static/icon-512.png": ("icon-512.png", "image/png"),
     "/static/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
+PAGE_CSP = (
+    "default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; "
+    "img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; "
+    "base-uri 'none'; frame-ancestors 'none'"
+)
+SERVICE_WORKER_CSP = "default-src 'none'; connect-src 'self'"
 
 NAV = (
     ("/", "概要"),
@@ -231,6 +237,17 @@ footer {
 .version-box .value { font-size: 1.4rem; font-weight: 700; }
 .watcher-state { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 details summary { cursor: pointer; color: var(--muted); }
+.write-form { display: grid; gap: 10px; max-width: 680px; }
+.write-form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: .84rem; }
+.write-form input, .write-form select, .write-form textarea {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; width: 100%;
+}
+.write-form textarea { min-height: 120px; resize: vertical; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.guide-list { margin: 8px 0 0; padding-left: 22px; }
+.guide-list li { margin: 5px 0; }
+
 @media (max-width: 720px) {
   main { padding: 20px 14px 36px; padding-bottom: max(36px, env(safe-area-inset-bottom)); }
   .header-inner { padding: 12px 14px; gap: 10px; }
@@ -250,6 +267,8 @@ details summary { cursor: pointer; color: var(--muted); }
   .search input, .search select { min-width: 0; width: 100%; }
   .search label { width: 100%; }
   .search button { width: 100%; }
+  .form-grid { grid-template-columns: 1fr; }
+  .write-form button { width: 100%; }
 }
 """
 
@@ -328,7 +347,14 @@ def _error_box(message: str) -> str:
     return f'<div class="error">{escape(message)}</div>'
 
 
-def _page(title: str, active: str, content: str, *, extra: str = "") -> str:
+def _page(
+    title: str,
+    active: str,
+    content: str,
+    *,
+    extra: str = "",
+    badge: str = "読み取り専用",
+) -> str:
     nav_items = []
     for href, label in NAV:
         css = ' class="active"' if href == active else ""
@@ -353,7 +379,7 @@ def _page(title: str, active: str, content: str, *, extra: str = "") -> str:
 </head>
 <body>
 <header><div class="header-inner">
-<div class="brand">RyotaOS<span class="badge">読み取り専用</span></div>
+<div class="brand">RyotaOS<span class="badge">{escape(badge)}</span></div>
 <nav>{nav}</nav>
 </div></header>
 <main>
@@ -523,6 +549,24 @@ def _days_left(value, days) -> str:
     if days == 0:
         return "今日"
     return f"{days}日後"
+
+
+def _onboarding_guide() -> str:
+    return (
+        '<details class="section" open>'
+        '<summary><strong>初回利用ガイド</strong></summary>'
+        '<ol class="guide-list">'
+        '<li>下のDB状況で study / fitness / career / knowledge / focus が「あり」か確認します。</li>'
+        '<li>書き込みは既定で無効です。ローカルで '
+        '<code>.venv/bin/python -m ryotaos gui --enable-domain-write</code> '
+        'を起動し、<code>/write/login</code> で <code>data/gui_auth_token</code> のトークンを入力します。</li>'
+        '<li><code>/write/personal</code> で学習記録・学習TODO・学習計画・筋トレ・就活TODO・知識を入力し、'
+        'プレビュー→承認→実行の順に確定します。</li>'
+        '<li><code>/write/focus</code> で集中セッションを開始・一時停止・終了できます。'
+        'すべての書き込みは承認後にのみ反映され、<code>/write/audit</code> で監査できます。</li>'
+        '<li>画面はスマートフォン幅でも操作できるようになっています。</li>'
+        '</ol></details>'
+    )
 
 
 def render_dashboard(data: dict) -> str:
@@ -806,6 +850,7 @@ def render_dashboard(data: dict) -> str:
   <div class="muted">読み取り専用 / 個人データの外部送信なし</div>
 </div>
 """
+    content = _onboarding_guide() + content
     return _page("ダッシュボード", "/", content)
 
 
@@ -3491,12 +3536,8 @@ class GuiHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; "
-            "img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; "
-            "base-uri 'none'; frame-ancestors 'none'",
-        )
+        csp = SERVICE_WORKER_CSP if urlsplit(self.path).path == "/sw.js" else PAGE_CSP
+        self.send_header("Content-Security-Policy", csp)
         for cookie in cookies:
             self.send_header("Set-Cookie", cookie)
         if location:

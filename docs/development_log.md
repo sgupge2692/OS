@@ -880,3 +880,19 @@
 - 安全: イベントごとの allowlist のみ保存し、Tool の生出力・ファイル本文・プロンプト/応答本文・API キー・パスワード・秘密情報・絶対パスを保存しない。ワークスペースと絶対パスはハッシュ化し、読み取り時にも allowlist と秘密情報サニタイズを再適用する。破損 JSON・未知イベント・不正時刻はスキップし、存在しないログ・DB・ディレクトリを作成しない。GUI は既存のエスケープと loopback 制限を維持する。
 - テスト: ruff 成功、`pytest` 724 passed（`tests/test_agent_execution_trace.py` 10 件追加。正常・Tool 失敗・不正 Tool・Auto-fix 失敗・max_steps・完了未達・同時実行・同一Agent再実行・破損ログ・秘密情報混入防止・DB未作成を確認）。
 - PR: 作成予定
+
+
+### 2026-12-23 Approval-first GUI Write ドメイン書き込み・永続ログイン
+
+- 変更: `core/gui_write.py`, `services/approval_flow.py`, `services/gui_write_server.py`, `ryotaos/gui_cli.py`, `tests/test_approval_workflow.py`, `tests/test_gui_cli.py`, `tests/test_gui_write.py`, `docs/approval_first_gui_write_review.md`, `README.md`, `docs/current_status.md`
+- 内容: `gui --enable-domain-write` を追加し、学習記録・学習TODO・学習計画・筋トレ種目/セット・就活TODO・知識ソース・Focus 操作をプレビュー→承認→一回限りトークン実行でドメインDBへ反映できるようにした。`/write/personal` フォームと操作別プレビュー、実行結果表示を追加。ログイン後は HttpOnly / SameSite=Strict の永続 Cookie を最大30日保持し、ブラウザ再起動・サーバー再起動後も自動ログインできる（HTTPS では Secure を付与）。
+- 安全: 書き込みモードは loopback 限定・同時指定不可・既定無効。承認なしの書き込みや他モード操作は拒否し、監査ハッシュチェーンを維持する。永続セッションもハッシュ保存・失効・ログアウト削除・固定化対策を維持する。
+- テスト: ruff 成功、pytest 全件成功。ドメイン書き込みの各操作、永続ログインの自動復帰/再起動/期限切れ/ログアウト、CLI フラグ排他を確認。
+
+
+### 2026-12-24 PWA オフライン案内・Service Worker CSP・読み取り専用表示
+
+- 変更: `services/gui_server.py`, `core/ios_readiness.py`, `tests/test_pwa.py`, `docs/pwa_iphone.md`, `README.md`, `docs/current_status.md`
+- 内容: `/sw.js` レスポンスのみ `default-src 'none'; connect-src 'self'` の CSP を返し、Safari で Service Worker の同一オリジン取得が CSP によりブロックされる問題を修正した。既存の Service Worker オフライン案内（#264）はキャッシュせずナビゲーション GET のみを扱う方針を維持し、readiness の安全方針表示を最新の書き込みフラグとオフライン案内に合わせて更新した。
+- 安全: オフライン案内は個人データを含まずキャッシュしない。ページの CSP は `default-src 'none'` を維持し、Service Worker 用の例外は `/sw.js` のみ。loopback / Host 制限・認証方式・公開設定は変更しない。
+- テスト: ruff 成功、pytest 全件成功（789 passed）。`/sw.js` の CSP、通常ページに `connect-src` が無いこと、Service Worker の非キャッシュを確認。

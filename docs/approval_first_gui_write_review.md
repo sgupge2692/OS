@@ -55,7 +55,7 @@
 - ログイン画面でトークンを入力し、POSTで検証
 - 成功時に新しいセッションIDを発行（セッション固定対策）
 - Cookie: `HttpOnly`, `SameSite=Strict`, `Path=/`, `Max-Age`。TLSがないため `Secure` は付けない
-- アイドル30分、絶対8時間で失効
+- 初回ログイン後は HttpOnly / SameSite=Strict の永続 Cookie を発行し、最大30日（絶対期限）まで有効。HTTP loopback では Secure を付けず、HTTPS では Secure を必須にする
 - ログイン試行はセッション/IPではなく全体で制限し、失敗を監査
 - ログアウトでセッション削除、CSRFトークンも失効
 

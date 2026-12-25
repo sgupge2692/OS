@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from core.config import Settings
+from core.fitness import EXERCISE_UNITS
 from core.focus import EXPERIMENT_METRICS
 from core.knowledge import KINDS
 
@@ -27,8 +28,10 @@ OPERATION_DB = "gui_operations.db"
 AUTH_TOKEN_FILE = "gui_auth_token"
 SESSION_COOKIE = "ryotaos_sid"
 SESSION_COOKIE_ATTRS = "HttpOnly; SameSite=Strict; Path=/"
-SESSION_IDLE_MINUTES = 30
-SESSION_ABSOLUTE_HOURS = 8
+SESSION_MAX_AGE_DAYS = 30
+SESSION_IDLE_MINUTES = SESSION_MAX_AGE_DAYS * 24 * 60
+SESSION_ABSOLUTE_HOURS = SESSION_MAX_AGE_DAYS * 24
+SESSION_COOKIE_MAX_AGE_SECONDS = SESSION_MAX_AGE_DAYS * 24 * 60 * 60
 PREVIEW_TTL_MINUTES = 30
 APPROVAL_TTL_MINUTES = 10
 EXECUTION_STALE_MINUTES = 15
@@ -137,8 +140,8 @@ CREATE TABLE IF NOT EXISTS gui_sessions (
 """
 
 STORE_TABLES: dict[str, tuple[str, ...]] = {
-    "study": ("study_sessions", "tasks"),
-    "fitness": ("workout_sets", "body_metrics", "wellness_logs"),
+    "study": ("study_sessions", "tasks", "study_plans"),
+    "fitness": ("exercises", "workout_sessions", "workout_sets", "body_metrics", "wellness_logs"),
     "career": ("career_tasks",),
     "knowledge": ("knowledge_sources", "knowledge_tags"),
     "focus": (
@@ -215,6 +218,8 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
             "minutes": FieldSpec("int", required=True, minimum=1, maximum=1440),
             "studied_on": FieldSpec("str", max_length=10),
             "material": FieldSpec("str", max_length=200),
+            "start_page": FieldSpec("int", minimum=0, maximum=100000),
+            "end_page": FieldSpec("int", minimum=0, maximum=100000),
             "notes": FieldSpec("str", max_length=2000),
         },
         store="study",
@@ -233,6 +238,38 @@ WRITE_OPERATIONS: dict[str, OperationSpec] = {
         },
         store="study",
         core_method="StudyStore.add_task",
+    ),
+    "study.plan.create": OperationSpec(
+        kind="study.plan.create",
+        risk="low",
+        fields={
+            "course": FieldSpec("str", required=True, max_length=100),
+            "material": FieldSpec("str", max_length=200),
+            "start_page": FieldSpec("int", required=True, minimum=0, maximum=100000),
+            "end_page": FieldSpec("int", required=True, minimum=0, maximum=100000),
+            "exam_on": FieldSpec("str", required=True, max_length=10),
+            "from_date": FieldSpec("str", max_length=10),
+            "daily_minutes": FieldSpec("int", minimum=1, maximum=1440),
+            "difficulty": FieldSpec("str", enum=("easy", "normal", "hard")),
+            "rest_days": FieldSpec("str", max_length=100),
+            "current_page": FieldSpec("int", minimum=0, maximum=100000),
+            "include_review": FieldSpec("bool"),
+            "today": FieldSpec("str", max_length=10),
+        },
+        store="study",
+        core_method="skills.university.study_planner.create_plan",
+    ),
+    "fitness.exercise.add": OperationSpec(
+        kind="fitness.exercise.add",
+        risk="low",
+        fields={
+            "name": FieldSpec("str", required=True, max_length=100),
+            "muscle_group": FieldSpec("str", max_length=100),
+            "unit": FieldSpec("str", enum=EXERCISE_UNITS),
+            "notes": FieldSpec("str", max_length=2000),
+        },
+        store="fitness",
+        core_method="FitnessStore.add_exercise",
     ),
     "fitness.log_set": OperationSpec(
         kind="fitness.log_set",
@@ -598,7 +635,7 @@ def _coerce(name: str, value: Any, spec: FieldSpec) -> Any:
             raise WriteValidationError(f"{name} は必須です")
         if spec.max_length is not None and len(result) > spec.max_length:
             raise WriteValidationError(f"{name} が長すぎます")
-        if name.endswith("_on") or name.endswith("_at"):
+        if name.endswith("_on") or name.endswith("_at") or name.endswith("_date"):
             try:
                 date.fromisoformat(result)
             except ValueError as exc:
@@ -701,8 +738,20 @@ def verify_auth_token(path: str | Path, provided: str) -> bool:
     return bool(expected) and _same(expected, provided)
 
 
-def session_cookie_header(session_id: str) -> str:
-    return f"{SESSION_COOKIE}={session_id}; {SESSION_COOKIE_ATTRS}; Max-Age={SESSION_IDLE_MINUTES * 60}"
+def session_cookie_header(
+    session_id: str,
+    *,
+    secure: bool = False,
+    max_age: int = SESSION_COOKIE_MAX_AGE_SECONDS,
+) -> str:
+    parts = [
+        f"{SESSION_COOKIE}={session_id}",
+        SESSION_COOKIE_ATTRS,
+        f"Max-Age={max_age}",
+    ]
+    if secure:
+        parts.append("Secure")
+    return "; ".join(parts)
 
 
 def allowed_origins(host: str, port: int) -> tuple[str, ...]:
@@ -1375,7 +1424,8 @@ class GuiWriteStore:
         return session_id, csrf_token
 
     def validate_session(self, session_id: str, *, now: datetime | None = None) -> sqlite3.Row | None:
-        moment = _iso(now or _utcnow())
+        now_value = now or _utcnow()
+        moment = _iso(now_value)
         with self._connection() as connection:
             row = connection.execute(
                 "SELECT * FROM gui_sessions WHERE id_hash = ? AND expires_at > ? AND absolute_expires_at > ?",
@@ -1383,11 +1433,16 @@ class GuiWriteStore:
             ).fetchone()
             if row is None:
                 return None
+            absolute = _parse(row["absolute_expires_at"])
+            extended = min(
+                now_value + timedelta(minutes=SESSION_IDLE_MINUTES),
+                absolute,
+            )
             connection.execute(
                 "UPDATE gui_sessions SET last_seen_at = ?, expires_at = ? WHERE id_hash = ?",
                 (
                     moment,
-                    _iso((now or _utcnow()) + timedelta(minutes=SESSION_IDLE_MINUTES)),
+                    _iso(extended),
                     hash_token(session_id),
                 ),
             )

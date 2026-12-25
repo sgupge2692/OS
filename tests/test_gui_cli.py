@@ -75,6 +75,28 @@ def test_gui_allows_container_bind_only_for_wildcard(tmp_path, capsys):
     assert "loopback" in capsys.readouterr().err
 
 
+def test_gui_domain_write_flag_is_loopback_only_and_exclusive(tmp_path, capsys):
+    cfg = settings(tmp_path)
+
+    assert (
+        main(
+            ["gui", "--host", "0.0.0.0", "--allow-container-bind", "--enable-domain-write"],
+            settings=cfg,
+        )
+        == 2
+    )
+    assert "loopback" in capsys.readouterr().err
+
+    assert (
+        main(
+            ["gui", "--enable-domain-write", "--enable-focus-write"],
+            settings=cfg,
+        )
+        == 2
+    )
+    assert "同時に指定できません" in capsys.readouterr().err
+
+
 def test_gui_reports_port_in_use_without_leaking_process(tmp_path, capsys):
     cfg = settings(tmp_path)
     holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
