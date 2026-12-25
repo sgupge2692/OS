@@ -54,6 +54,7 @@ class Client:
         self.cookies: dict[str, str] = {}
 
     def request(self, method, path, body=None, *, json_response=True, headers=None):
+        self.last_set_cookies: list[str] = []
         connection = http.client.HTTPConnection(self.host, self.port, timeout=10)
         request_headers = {"Host": f"{self.host}:{self.port}"}
         if json_response:
@@ -77,6 +78,7 @@ class Client:
         for key, value in all_headers:
             if key.lower() != "set-cookie":
                 continue
+            self.last_set_cookies.append(value)
             name, _, rest = value.partition("=")
             cookie_value = rest.partition(";")[0]
             if "Max-Age=0" in value:
@@ -813,6 +815,221 @@ def test_improvement_approval_preview_shows_target_details(settings):
         assert title in page
         assert evidence in page
         assert improvement_db.read_bytes() == before
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
+
+
+def test_domain_write_mode_executes_personal_operations_via_approval_flow(settings):
+    from datetime import date
+
+    from core.career import CareerStore
+    from core.fitness import FitnessStore
+    from core.knowledge import KnowledgeStore
+
+    flow = ApprovalFlow(settings, dry_run=False, domain_write=True)
+    gui = create_server(settings, "127.0.0.1", 0, approval_flow=flow)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = Client(gui)
+        csrf = client.login(flow.auth_token_path.read_text().strip())
+        status, _, page = client.request("GET", "/write/personal", json_response=False)
+        assert status == 200
+        assert "学習・生活データ操作" in page
+        assert "学習・生活データ書き込みモード" in page
+        assert "学習計画を作成" in page
+        assert "筋トレ種目を登録" in page
+        assert "知識ソースを追加" in page
+
+        def execute(kind, payload):
+            status, _, raw = client.request(
+                "POST",
+                "/write/personal/propose",
+                {
+                    "csrf_token": csrf,
+                    "operation_kind": kind,
+                    "idempotency_key": f"domain-{kind}",
+                    **payload,
+                },
+            )
+            assert status == 201, raw
+            body = json.loads(raw)
+            operation = body["operation"]
+            assert operation["preview"]["target"]["title"]
+            assert operation["preview"]["warnings"]
+            status, _, _ = client.approve(csrf, operation["id"])
+            assert status == 200
+            status, _, raw = client.execute(csrf, operation["id"])
+            assert status == 200, raw
+            result = json.loads(raw)
+            assert result["status"] == "SUCCEEDED"
+            assert result["result"]["domain_db_changed"] is True
+            return result
+
+        execute(
+            "study.session.add",
+            {"course": "OS", "minutes": "45", "material": "教科書", "start_page": "1", "end_page": "12"},
+        )
+        execute("study.task.add", {"course": "OS", "title": "過去問を解く", "priority": "high"})
+        today = date.today()
+        execute(
+            "study.plan.create",
+            {
+                "course": "OS",
+                "material": "教科書",
+                "start_page": "1",
+                "end_page": "20",
+                "exam_on": (today + timedelta(days=14)).isoformat(),
+                "from_date": today.isoformat(),
+                "daily_minutes": "60",
+                "difficulty": "normal",
+                "include_review": True,
+            },
+        )
+        execute("fitness.exercise.add", {"name": "ベンチプレス", "muscle_group": "胸", "unit": "kg"})
+        execute(
+            "fitness.log_set",
+            {"exercise": "ベンチプレス", "reps": "8", "weight_kg": "60", "rpe": "7.5", "kind": "upper"},
+        )
+        execute("career.task.add", {"title": "ESを書く", "priority": "normal"})
+        execute(
+            "knowledge.add_source",
+            {"title": "OSメモ", "content": "プロセスとスレッドの違い", "kind": "note", "tags": "OS, 復習"},
+        )
+
+        study = StudyStore(settings.data_root / "study.db")
+        assert len(study.list_sessions()) == 1
+        assert "過去問を解く" in {task.title for task in study.list_tasks()}
+        plans = study.list_plans()
+        assert len(plans) == 1
+        assert plans[0].course == "OS"
+
+        fitness = FitnessStore(settings.data_root / "fitness.db")
+        assert len(fitness.list_exercises()) == 1
+        assert len(fitness.list_sets()) == 1
+
+        career = CareerStore(settings.data_root / "career.db")
+        assert len(career.list_tasks()) == 1
+
+        knowledge = KnowledgeStore(settings.data_root / "knowledge.db")
+        assert len(knowledge.list_sources()) == 1
+        assert flow.audit()["chain_valid"] is True
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
+
+
+def test_persistent_login_auto_login_browser_close_and_server_restart(settings):
+    flow = ApprovalFlow(settings)
+    gui = create_server(settings, "127.0.0.1", 0, approval_flow=flow)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = Client(gui)
+        client.login(flow.auth_token_path.read_text().strip())
+        sid = client.cookies["ryotaos_sid"]
+        sid_cookie = next(
+            header for header in client.last_set_cookies if header.startswith(f"ryotaos_sid={sid}")
+        )
+        assert "HttpOnly" in sid_cookie
+        assert "SameSite=Strict" in sid_cookie
+        assert "Max-Age=2592000" in sid_cookie
+        assert "Secure" not in sid_cookie
+
+        # Safari を閉じて CSRF Cookie が消えても、永続 SID Cookie だけで自動ログインできる。
+        reopened = Client(gui)
+        reopened.cookies = {"ryotaos_sid": sid}
+        status, _, raw = reopened.request("GET", "/write")
+        assert status == 200
+        assert json.loads(raw)["write_mode"] == "dry_run"
+        assert "ryotaos_csrf" in reopened.cookies
+
+        # 有効なセッションでログイン画面へ来た場合は自動的に承認センターへ移動する。
+        status, headers, _ = reopened.request("GET", "/write/login", json_response=False)
+        assert status == 303
+        assert headers["Location"] == "/write"
+
+        # ログイン済みセッションでも CSRF 不正は拒否される。
+        status, _, raw = reopened.request(
+            "POST",
+            "/write/preview",
+            {
+                "csrf_token": "invalid",
+                "kind": "study.session.add",
+                "payload_json": json.dumps({"course": "OS", "minutes": "30"}),
+            },
+        )
+        assert status == 403
+        assert "invalid_csrf" in raw
+    finally:
+        gui.shutdown()
+        gui.server_close()
+        thread.join(timeout=5)
+
+    # サーバー再起動後も DB に保存されたハッシュ付きセッションで自動ログインできる。
+    restarted_flow = ApprovalFlow(settings)
+    gui2 = create_server(settings, "127.0.0.1", 0, approval_flow=restarted_flow)
+    thread2 = threading.Thread(target=gui2.serve_forever, daemon=True)
+    thread2.start()
+    try:
+        restarted = Client(gui2)
+        restarted.cookies = {"ryotaos_sid": sid}
+        status, _, raw = restarted.request("GET", "/write")
+        assert status == 200
+        assert json.loads(raw)["write_mode"] == "dry_run"
+        assert restarted_flow.store.validate_session(sid) is not None
+    finally:
+        gui2.shutdown()
+        gui2.server_close()
+        thread2.join(timeout=5)
+
+
+def test_persistent_login_expired_invalid_cookie_and_logout(settings):
+    flow = ApprovalFlow(settings)
+    gui = create_server(settings, "127.0.0.1", 0, approval_flow=flow)
+    thread = threading.Thread(target=gui.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = Client(gui)
+        csrf = client.login(flow.auth_token_path.read_text().strip())
+        sid = client.cookies["ryotaos_sid"]
+        assert flow.store.validate_session(sid) is not None
+
+        status, _, raw = client.request(
+            "POST", "/write/logout", {"csrf_token": csrf}
+        )
+        assert status == 200
+        assert json.loads(raw)["status"] == "logged_out"
+        assert "ryotaos_sid" not in client.cookies
+        assert flow.store.validate_session(sid) is None
+
+        after_logout = Client(gui)
+        after_logout.cookies = {"ryotaos_sid": sid}
+        status, _, page = after_logout.request("GET", "/write", json_response=False)
+        assert status == 200
+        assert "承認フロー・ログイン" in page
+        assert "Approval Center" not in page
+        assert any("ryotaos_sid=;" in header and "Max-Age=0" in header for header in after_logout.last_set_cookies)
+
+        invalid = Client(gui)
+        invalid.cookies = {"ryotaos_sid": "invalid-session-id"}
+        status, _, page = invalid.request("GET", "/write", json_response=False)
+        assert status == 200
+        assert "承認フロー・ログイン" in page
+        assert "Approval Center" not in page
+
+        expired_sid, _ = flow.store.create_session(
+            now=datetime.now(UTC) - timedelta(days=31)
+        )
+        expired = Client(gui)
+        expired.cookies = {"ryotaos_sid": expired_sid}
+        status, _, page = expired.request("GET", "/write", json_response=False)
+        assert status == 200
+        assert "承認フロー・ログイン" in page
+        assert "セッションが無効または期限切れ" in page
     finally:
         gui.shutdown()
         gui.server_close()

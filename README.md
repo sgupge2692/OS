@@ -522,7 +522,7 @@ python3 -m ryotaos focus suggest --days 7
 - macOS のアプリ強制制限は未実装（調査結果と前提条件は `docs/macos_app_restriction.md`。OS 回避や強制終了は行わない）
 - Agent Control Center は `agent control` と `/control` で Agent 別実行履歴・Skill 履歴・エラー分類・実行時間・Tool Calling 成功率・モデル使用状況（トークン・推論時間）・Coding Agent 実行トレース（trace_id 単位のタイムライン、失敗原因、完了判定、Security）を表示する。`/control` ではタスクを入力して8役職の設計レビュー（意見・根拠・懸念・代替案・意見の相違・最終判断・承認待ち・最新テスト結果）に加え、自律開発タスクの状態・レビュー・意見の相違・テスト・再試行・工程別時間・トークン・高リスク承認状況も読み取り専用で確認できる（`docs/agent_control_center.md`）
 - Focus × Study 連携は `focus study tasks/start/review/finish` で学習タスクから集中を開始し、終了後のユーザー完了確認でのみ学習履歴を更新・未完了分を繰り越す（`docs/focus_study_integration.md`）
-- ローカル GUI は PWA manifest / Service Worker により iPhone のホーム画面に追加できる。`gui --readiness` で接続準備を確認でき、個人データはキャッシュせず、公開設定・認証は変更しない（`docs/pwa_iphone.md`）
+- ローカル GUI は PWA manifest / Service Worker により iPhone のホーム画面に追加できる。`gui --readiness` で接続準備を確認でき、個人データはキャッシュしない。到達できない場合は Service Worker が再起動案内を表示する。承認フローのログインは最大30日の HttpOnly Cookie で保持し、外部公開・公開設定は自動変更しない（`docs/pwa_iphone.md`）
 - LLM・有料 API・外部送信なし。全コマンドで `--json` 対応
 - 詳細: `docs/focus_system.md` / `docs/focus_gui.md` / `docs/focus_adaptive.md` / `docs/focus_experiment.md` / `docs/macos_app_restriction.md` / `docs/pwa_iphone.md` / `docs/focus_study_integration.md`
 
@@ -617,13 +617,15 @@ python3 -m ryotaos code plan --task-file task.md --patch fix.diff --json
 - git は読み取り・適用の許可コマンドのみ、シェル実行なし（引数リスト）。テストコマンドは `--test` で明示指定する
 - テストコマンドは `pyproject.toml` / `pytest.ini` / `tox.ini` / `tests/` / `package.json` / `Cargo.toml` / `go.mod` から推定する
 
-### Read-only GUI (CLI)
-学習・フィットネス・就活・知識・計画のローカルデータを、ブラウザから読み取り専用で確認する。標準ライブラリのみで動作し、外部通信・JavaScript・CDN は使わない。
+### Local GUI (CLI)
+学習・フィットネス・就活・知識・計画のローカルデータを、ブラウザから確認する。標準ライブラリのみで動作し、外部通信・JavaScript・CDN は使わない。
 ```bash
 python3 -m ryotaos gui                 # http://127.0.0.1:8765
 python3 -m ryotaos gui --port 8899
 python3 -m ryotaos gui --check         # サーバーを起動せずデータ読み取りだけ検証
 python3 -m ryotaos gui --readiness     # iPhone 接続に必要な PWA / 安全設定を確認
+python3 -m ryotaos gui --enable-dry-run       # 承認フロー（Dry-run）
+python3 -m ryotaos gui --enable-domain-write  # 学習・生活データを承認後に書き込み（loopback限定）
 ```
 - ページ: ダッシュボード / 今日 / 通知 / アシスタント / 試験問題 / 学習 / フィットネス / 就活 / 知識 / 計画
 - ダッシュボード: 今日のTODO、学習計画と進捗、Study Analytics、Fitness、Career、講義ジョブ、Watcher状態、RyotaOSバージョン
@@ -631,10 +633,10 @@ python3 -m ryotaos gui --readiness     # iPhone 接続に必要な PWA / 安全�
 - 知識は一覧・全文検索・タグ絞り込み・詳細表示に対応
 - アシスタントは自然言語の読み取り操作を実行し、試験問題ページはノート・過去問から問題を生成する（結果は保存しない）
 - SQLite は `mode=ro` で接続し、DB が無い場合は作成しない
-- GET/HEAD のみ。POST/PUT/PATCH/DELETE は 405
+- 通常ページは GET/HEAD のみ。書き込みモードでは `/write` 配下の POST をログイン・CSRF・Origin 検証付きで許可する
 - loopback（`127.0.0.1` / `localhost` / `::1`）でのみ起動し、Host ヘッダーも loopback のみ許可する
 - 全データを HTML エスケープし、CSP / nosniff / no-store / frame 拒否を付与
-- 読み取り専用のため、GUI からの登録・更新・削除はできない
+- 既定は読み取り専用。`--enable-dry-run` で承認フロー、`--enable-focus-write` で Focus、`--enable-domain-write` で学習・筋トレ・就活・知識・Focus を承認後に反映できる。いずれも loopback 限定・同時指定不可・ログインは最大30日の HttpOnly Cookie で保持する（`docs/approval_first_gui_write_review.md`）
 
 ### Docker (CLI / GUI)
 CLI と読み取り専用 GUI をコンテナで実行する。個人データはイメージに含めず、ホストの `./data` を bind mount する。

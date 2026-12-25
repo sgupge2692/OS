@@ -89,6 +89,9 @@ def test_service_worker_never_caches_personal_pages(server):
     assert status == 200
     assert headers["Content-Type"].startswith("text/javascript")
     assert headers["Cache-Control"] == "no-store"
+    sw_csp = headers["Content-Security-Policy"]
+    assert "default-src 'none'" in sw_csp
+    assert "connect-src 'self'" in sw_csp
     script = body.decode("utf-8")
     assert "self.addEventListener(\"fetch\"" in script
     assert "caches.open" not in script
@@ -127,6 +130,7 @@ def test_pages_link_pwa_assets_and_keep_strict_csp(server):
     assert "script-src 'self'" in csp
     assert "worker-src 'self'" in csp
     assert "manifest-src 'self'" in csp
+    assert "connect-src" not in csp
     assert "unsafe-eval" not in csp
     assert headers["Cache-Control"] == "no-store"
 

@@ -15,8 +15,11 @@ EXPECTED_ICONS = {
 EXTERNAL_MARKERS = ("http://", "https://")
 POLICY_NOTES = (
     "外部公開・LAN 公開・認証方式の変更は行わない。接続経路はユーザーが管理する。",
-    "承認フロー（Dry-run / Focus 書き込み）は既定で無効で、loopback 限定の明示フラグが必要。",
-    "Service Worker はページ・API・個人データをキャッシュしない。オフライン閲覧は対象外。",
+    "承認フロー（Dry-run / Focus / ドメイン書き込み）は既定で無効で、loopback 限定の明示フラグが必要。",
+    (
+        "Service Worker はページ・API・個人データをキャッシュしない。"
+        "到達できない場合は再起動案内ページのみ返し、オフライン閲覧は対象外。"
+    ),
     "HTTPS が必要な場合はユーザー管理のトンネル等を使い、RyotaOS は証明書や公開設定を変更しない。",
 )
 

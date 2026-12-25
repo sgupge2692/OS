@@ -32,17 +32,19 @@ class ApprovalFlow:
         *,
         dry_run: bool = True,
         focus_write: bool = False,
+        domain_write: bool = False,
         improvement_write: bool = False,
         self_improvement_write: bool = False,
     ):
         if (
             not dry_run
             and not focus_write
+            and not domain_write
             and not improvement_write
             and not self_improvement_write
         ):
             raise ApprovalError(
-                "本番書き込みは Focus・改善提案・自己改善の操作に限定して明示的に有効化してください"
+                "本番書き込みは明示的に有効化してください"
             )
         self.settings = settings
         self.store = store or GuiWriteStore(settings.data_root / "gui_operations.db")
@@ -50,11 +52,21 @@ class ApprovalFlow:
         ensure_auth_token(self.auth_token_path)
         self.dry_run = dry_run
         self.focus_write = focus_write
+        self.domain_write = domain_write
         self.improvement_write = improvement_write
         self.self_improvement_write = self_improvement_write
 
     def _writes_focus(self, kind: str) -> bool:
-        return self.focus_write and not self.dry_run and kind.startswith("focus.")
+        return (
+            (self.focus_write or self.domain_write)
+            and not self.dry_run
+            and kind.startswith("focus.")
+        )
+
+    def _writes_domain(self, kind: str) -> bool:
+        return self.domain_write and not self.dry_run and kind.startswith(
+            ("study.", "fitness.", "career.", "knowledge.")
+        )
 
     def _writes_improvement(self, kind: str) -> bool:
         return (
@@ -74,6 +86,8 @@ class ApprovalFlow:
     def mode(self) -> str:
         if self.dry_run:
             return "dry_run"
+        if self.domain_write:
+            return "domain_write"
         if self.improvement_write:
             return "improvement_write"
         if self.focus_write:
@@ -245,6 +259,94 @@ class ApprovalFlow:
             "fields": view,
         }
 
+    def _domain_target(self, kind: str, payload: dict) -> dict | None:
+        if kind == "study.session.add":
+            return {
+                "type": "study_session",
+                "id": "new",
+                "title": f"学習記録: {payload.get('course', '')}",
+                "status": "新規作成",
+                "details": [
+                    f"科目: {payload.get('course', '')}",
+                    f"学習日: {payload.get('studied_on') or '今日'} / 時間: {payload.get('minutes')}分",
+                    f"教材: {payload.get('material') or '未指定'}",
+                    f"ページ: {payload.get('start_page', '-')} - {payload.get('end_page', '-')}",
+                ],
+            }
+        if kind == "study.task.add":
+            return {
+                "type": "study_task",
+                "id": "new",
+                "title": f"学習TODO: {payload.get('title', '')}",
+                "status": "新規作成",
+                "details": [
+                    f"科目: {payload.get('course', '')}",
+                    f"期限: {payload.get('due_on') or '未指定'} / 優先度: {payload.get('priority') or 'normal'}",
+                    f"見積: {payload.get('estimated_minutes') or '-'}分",
+                ],
+            }
+        if kind == "study.plan.create":
+            return {
+                "type": "study_plan",
+                "id": "new",
+                "title": f"学習計画: {payload.get('course', '')}",
+                "status": "新規作成",
+                "details": [
+                    f"教材: {payload.get('material') or '未指定'}",
+                    f"ページ: {payload.get('start_page')} - {payload.get('end_page')}",
+                    f"試験日: {payload.get('exam_on')} / 1日: {payload.get('daily_minutes') or 60}分",
+                    f"難易度: {payload.get('difficulty') or 'normal'}",
+                ],
+            }
+        if kind == "fitness.exercise.add":
+            return {
+                "type": "fitness_exercise",
+                "id": "new",
+                "title": f"筋トレ種目: {payload.get('name', '')}",
+                "status": "新規作成",
+                "details": [
+                    f"種目名: {payload.get('name', '')}",
+                    f"部位: {payload.get('muscle_group') or '未指定'} / 単位: {payload.get('unit') or 'kg'}",
+                ],
+            }
+        if kind == "fitness.log_set":
+            return {
+                "type": "fitness_set",
+                "id": "new",
+                "title": f"筋トレ記録: {payload.get('exercise', '')}",
+                "status": "新規作成",
+                "details": [
+                    f"種目: {payload.get('exercise', '')}",
+                    f"重量: {payload.get('weight_kg') or '自重'} / 回数: {payload.get('reps')}回",
+                    f"日付: {payload.get('performed_on') or '今日'} / RPE: {payload.get('rpe') or '-'}",
+                ],
+            }
+        if kind == "career.task.add":
+            return {
+                "type": "career_task",
+                "id": "new",
+                "title": f"就活TODO: {payload.get('title', '')}",
+                "status": "新規作成",
+                "details": [
+                    f"応募: {payload.get('application') or '指定なし'}",
+                    f"期限: {payload.get('due_on') or '未指定'} / 優先度: {payload.get('priority') or 'normal'}",
+                    f"見積: {payload.get('estimated_minutes') or '-'}分",
+                ],
+            }
+        if kind == "knowledge.add_source":
+            return {
+                "type": "knowledge_source",
+                "id": "new",
+                "title": f"知識ソース: {payload.get('title', '')}",
+                "status": "新規作成",
+                "details": [
+                    f"種別: {payload.get('kind') or 'note'}",
+                    f"本文: {len(payload.get('content', ''))}文字 / タグ: {payload.get('tags') or 'なし'}",
+                    f"URL: {payload.get('source_url') or 'なし'}",
+                ],
+            }
+        return None
+
     def proposal(self, kind: str, raw_payload: dict) -> dict:
         spec = get_operation(kind)
         payload = normalize_payload(kind, raw_payload)
@@ -253,6 +355,11 @@ class ApprovalFlow:
             warnings = [
                 "承認・実行後に Focus DB へ書き込みます",
                 "実行時に一時停止・再開・終了の状態を再検証します",
+            ]
+        elif self._writes_domain(kind):
+            warnings = [
+                f"承認・実行後に {spec.store}.db へ書き込みます",
+                "実行時に既存データとの重複・整合性を再検証します",
             ]
         elif self._writes_improvement(kind):
             warnings = [
@@ -286,7 +393,12 @@ class ApprovalFlow:
             "feasible": True,
             "reversible": "訂正履歴を残す形で対応可能",
         }
-        if spec.store == "improvement":
+        if spec.store in ("study", "fitness", "career", "knowledge"):
+            target = self._domain_target(kind, payload)
+            if target:
+                preview["summary"] = target["title"]
+                preview["target"] = target
+        elif spec.store == "improvement":
             target = self._improvement_target(kind, payload)
             if target:
                 preview["summary"] = target["title"]
@@ -611,7 +723,7 @@ class ApprovalFlow:
         if operation is None:
             raise ApprovalError("操作が見つかりません")
         if operation.kind.startswith("focus."):
-            if not self.focus_write:
+            if not (self.focus_write or self.domain_write):
                 raise ApprovalError("このモードでは Focus 操作のみ実行できます")
         elif operation.kind.startswith("improvement."):
             if not self.improvement_write:
@@ -619,6 +731,13 @@ class ApprovalFlow:
         elif operation.kind.startswith("self_improve."):
             if not self.self_improvement_write:
                 raise ApprovalError("このモードでは自己改善の操作を実行できません")
+        elif operation.kind.startswith(("study.", "fitness.", "career.", "knowledge.")):
+            if not self.domain_write:
+                if self.focus_write and not self.improvement_write:
+                    raise ApprovalError("このモードでは Focus 操作のみ実行できます")
+                if self.improvement_write and not self.focus_write:
+                    raise ApprovalError("このモードでは改善提案の操作のみ実行できます")
+                raise ApprovalError("このモードで実行できる操作ではありません")
         else:
             if self.focus_write and not self.improvement_write:
                 raise ApprovalError("このモードでは Focus 操作のみ実行できます")
@@ -648,12 +767,18 @@ class ApprovalFlow:
                 written = self._apply_self_improvement(
                     operation.kind, operation.payload, operation_id=operation.id
                 )
-            else:
+            elif operation.kind.startswith("improvement."):
                 written = self._apply_improvement(operation.kind, operation.payload)
+            else:
+                written = self._apply_domain(operation.kind, operation.payload)
         except Exception as exc:
             from core.adaptive_planning import AdaptivePlanningError
+            from core.career import CareerError
+            from core.fitness import FitnessError
             from core.focus import FocusError
             from core.improvement_loop import ImprovementError
+            from core.knowledge import KnowledgeError
+            from core.study import StudyError
             from services.self_improvement import SelfImprovementError
 
             if isinstance(
@@ -663,6 +788,10 @@ class ApprovalFlow:
                     ImprovementError,
                     AdaptivePlanningError,
                     SelfImprovementError,
+                    StudyError,
+                    FitnessError,
+                    CareerError,
+                    KnowledgeError,
                 ),
             ):
                 return self.store.finish_execution(
@@ -680,6 +809,101 @@ class ApprovalFlow:
         return self.store.finish_execution(
             operation_id, session_hash, success=True, result=result
         ).to_dict()
+
+    def _apply_domain(self, kind: str, payload: dict) -> dict:
+        from datetime import date
+
+        from core.career import CareerStore
+        from core.fitness import FitnessStore
+        from core.knowledge import KnowledgeStore
+        from core.study import StudyStore
+
+        if kind.startswith("study."):
+            store = StudyStore(self.settings.data_root / "study.db")
+            if kind == "study.session.add":
+                session = store.add_session(
+                    studied_on=payload.get("studied_on") or date.today(),
+                    course=payload["course"],
+                    minutes=payload["minutes"],
+                    material=payload.get("material"),
+                    start_page=payload.get("start_page"),
+                    end_page=payload.get("end_page"),
+                    notes=payload.get("notes"),
+                )
+                return {"session": session.to_dict()}
+            if kind == "study.task.add":
+                task = store.add_task(
+                    course=payload["course"],
+                    title=payload["title"],
+                    due_on=payload.get("due_on"),
+                    notes=payload.get("notes"),
+                    priority=payload.get("priority", "normal"),
+                    estimated_minutes=payload.get("estimated_minutes"),
+                )
+                return {"task": task.to_dict()}
+            if kind == "study.plan.create":
+                from skills.university.study_planner import create_plan
+
+                return create_plan(
+                    store,
+                    course=payload["course"],
+                    material=payload.get("material"),
+                    start_page=payload["start_page"],
+                    end_page=payload["end_page"],
+                    exam_on=payload["exam_on"],
+                    from_date=payload.get("from_date"),
+                    daily_minutes=payload.get("daily_minutes", 60),
+                    difficulty=payload.get("difficulty", "normal"),
+                    rest_days=payload.get("rest_days"),
+                    current_page=payload.get("current_page"),
+                    include_review=payload.get("include_review", True),
+                    today=payload.get("today"),
+                )
+            raise ApprovalError(f"未対応の学習操作です: {kind}")
+        if kind == "fitness.exercise.add":
+            store = FitnessStore(self.settings.data_root / "fitness.db")
+            exercise = store.add_exercise(
+                name=payload["name"],
+                muscle_group=payload.get("muscle_group"),
+                unit=payload.get("unit", "kg"),
+                notes=payload.get("notes"),
+            )
+            return {"exercise": exercise.to_dict()}
+        if kind == "fitness.log_set":
+            store = FitnessStore(self.settings.data_root / "fitness.db")
+            workout_set = store.log_set(
+                exercise=payload["exercise"],
+                performed_on=payload.get("performed_on"),
+                reps=payload["reps"],
+                weight_kg=payload.get("weight_kg"),
+                rpe=payload.get("rpe"),
+                kind=payload.get("kind"),
+                notes=payload.get("notes"),
+            )
+            return {"set": workout_set.to_dict()}
+        if kind == "career.task.add":
+            store = CareerStore(self.settings.data_root / "career.db")
+            task = store.add_task(
+                title=payload["title"],
+                application=payload.get("application"),
+                due_on=payload.get("due_on"),
+                priority=payload.get("priority", "normal"),
+                estimated_minutes=payload.get("estimated_minutes"),
+                notes=payload.get("notes"),
+            )
+            return {"task": task.to_dict()}
+        if kind == "knowledge.add_source":
+            store = KnowledgeStore(self.settings.data_root / "knowledge.db")
+            source = store.add_source(
+                title=payload["title"],
+                content=payload["content"],
+                kind=payload.get("kind", "note"),
+                summary=payload.get("summary"),
+                source_url=payload.get("source_url"),
+                tags=payload.get("tags"),
+            )
+            return {"source": source}
+        raise ApprovalError(f"未対応のドメイン操作です: {kind}")
 
     def _apply_focus(self, kind: str, payload: dict) -> dict:
         from core.focus import FocusStore
