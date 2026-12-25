@@ -887,7 +887,8 @@
 - 変更: `core/gui_write.py`, `services/approval_flow.py`, `services/gui_write_server.py`, `ryotaos/gui_cli.py`, `tests/test_approval_workflow.py`, `tests/test_gui_cli.py`, `tests/test_gui_write.py`, `docs/approval_first_gui_write_review.md`, `README.md`, `docs/current_status.md`
 - 内容: `gui --enable-domain-write` を追加し、学習記録・学習TODO・学習計画・筋トレ種目/セット・就活TODO・知識ソース・Focus 操作をプレビュー→承認→一回限りトークン実行でドメインDBへ反映できるようにした。`/write/personal` フォームと操作別プレビュー、実行結果表示を追加。ログイン後は HttpOnly / SameSite=Strict の永続 Cookie を最大30日保持し、ブラウザ再起動・サーバー再起動後も自動ログインできる（HTTPS では Secure を付与）。
 - 安全: 書き込みモードは loopback 限定・同時指定不可・既定無効。承認なしの書き込みや他モード操作は拒否し、監査ハッシュチェーンを維持する。永続セッションもハッシュ保存・失効・ログアウト削除・固定化対策を維持する。
-- テスト: ruff 成功、pytest 全件成功。ドメイン書き込みの各操作、永続ログインの自動復帰/再起動/期限切れ/ログアウト、CLI フラグ排他を確認。
+- テスト: ruff 成功、pytest 789 passed。ドメイン書き込みの各操作、永続ログインの自動復帰/再起動/期限切れ/ログアウト、CLI フラグ排他を確認。
+- PR: #268（Squash Merge `62a9e94`）
 
 
 ### 2026-12-24 PWA オフライン案内・Service Worker CSP・読み取り専用表示
