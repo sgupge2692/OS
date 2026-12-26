@@ -3,6 +3,10 @@
 
 Personal Operating System
 
+## ユーザーマニュアル
+
+プログラミングの知識がない人向けの操作手順（GUI・CLI・承認フロー・トラブル対処）は [docs/user_manual.md](docs/user_manual.md) を参照してください。
+
 ## Vision
 
 Automate recurring tasks in:
