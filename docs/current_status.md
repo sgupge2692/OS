@@ -16,8 +16,8 @@ University System の中核パイプラインと常駐監視は実装済みで�
 
 | 項目 | 状態 |
 |---|---|
-| main | クリーン。最新の機能 PR は #268 マージ済み（`62a9e94`） |
-| 未マージ PR | なし（ドキュメント更新 PR を除く） |
+| main | 最終確認時点の `origin/main` は `7dbc090`（#275 ユーザーマニュアル追加） |
+| 未マージ PR | #277（#276 Backup & Recovery） |
 | テスト | `pytest` 838 passed（#276 Backup & Recovery 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |

@@ -913,4 +913,4 @@
 - 内容: SQLite Online Backup API による DB バックアップ、`PRAGMA integrity_check` と SHA-256、`manifest.json` と `history.jsonl`、`list` / `history` / `verify` / `restore-test` / `restore` / `restore-files` / `prune` を実装した。既知 DB と `data_root` 直下の追加 `*.db` を取得し、存在しない DB は記録のみ、0 行 DB も取得する。`restore` は既定で dry-run、既存上書きには `--replace` と `--confirm` を要求し、実行前に `pre-restore` バックアップを自動作成する。複数 DB の原子的置換に失敗した場合は置換済み DB と退避した WAL/SHM をロールバックする。`--include-files` は opt-in で、シンボリックリンクとバックアップ領域自身を拒否する。
 - 安全: バックアップはローカルのみで外部送信・暗号化・自動定期実行は行わない。バックアップディレクトリは `0700`、ファイルは `0600` を目指す。manifest 改ざん・欠損・破損を検出し、検証失敗時は復元しない。既存 DB の無承認上書きを防ぎ、`prune` は `--apply` 必須。既存の実データ・設定・他機能の挙動は変更しない。既存の日付依存テスト1件のみ、実行日基準の日時にしてCIを安定化した。
 - テスト: ruff 成功、`tests/test_backup.py` / `tests/test_backup_cli.py` 21 passed、全体 838 passed。作成・空 DB・追加 DB・WAL 非同梱・改ざん/欠損/履歴不一致検出・dry-run 非変更・上書き拒否・`pre-restore`・ロールバック・ファイル復元・シンボリックリンク脱出拒否・prune・権限・CLI を確認。
-- PR: 作成予定
+- PR: #277
