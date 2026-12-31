@@ -1,7 +1,7 @@
 # RyotaOS 現状整理
 
-最終更新: 2026-12-25
-基準コミット: `62a9e94`（#268 GUI承認付き書き込み・PWA CSP修正後）
+最終更新: 2026-12-31
+基準コミット: `7dbc090`（#275 ユーザーマニュアル追加後）
 調査方法: リポジトリ、Git 状態、テスト、CI、launchd サービス、SQLite ジョブ、データディレクトリを読み取り確認
 
 ## 1. サマリ
@@ -18,7 +18,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 |---|---|
 | main | クリーン。最新の機能 PR は #268 マージ済み（`62a9e94`） |
 | 未マージ PR | なし（ドキュメント更新 PR を除く） |
-| テスト | `pytest` 789 passed（ドメイン書き込み / Service Worker CSP修正後） |
+| テスト | `pytest` 838 passed（#276 Backup & Recovery 追加後） |
 | Lint | `ruff check .` 成功 |
 | CI | GitHub Actions（ruff + pytest + Docker build）成功 |
 | リリース | `v*` タグで GHCR 公開 workflow を追加済み（実公開は未実行） |
@@ -36,7 +36,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/agent_log.py`: Main Agent の実行意図・Skill・状態をローカル JSONL に記録。個人 payload は保存しない。
 - `core/version.py`: `__version__` を唯一のバージョン源にし、`pyproject.toml` と Dockerfile の既定値同期をテスト。
 - `core/study.py`: `StudyStore(readonly=True)` により、既存の分析・計画APIをDB書き込みなしで再利用。
-- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`focus goal/consent/app/session/status/analyze/suggest`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest/analytics`、`career company/applications/interview/question/task/deadlines/summary`、`review`、`agent ask/route/intents/propose`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status/webapp/agent/requirements/design/pr-plan/evaluate/e2e`、`code design --llm`、`gui`（ローカル GUI、`--check` / `--readiness`、`--enable-dry-run` / `--enable-focus-write` / `--enable-domain-write` / `--enable-improvement-write` / `--enable-self-improvement-write` で loopback 限定の承認フローを有効化）。
+- `ryotaos/cli.py`: `--version`、`lecture process/batch`、`jobs list/retry`、`watcher run/start/stop/status/logs`、`skills list/specs`、`study log/status/task/exam/plan/analytics`、`focus goal/consent/app/session/status/analyze/suggest`、`planning today/week/task/capacity/carry/review`、`fitness exercise/log/sets/body/wellness/status/suggest/analytics`、`career company/applications/interview/question/task/deadlines/summary`、`review`、`agent ask/route/intents/propose`、`notify`、`exam generate`、`knowledge add/import/list/search/ask/show/edit/tag/tags/stats/export`、`code plan/apply/status/webapp/agent/requirements/design/pr-plan/evaluate/e2e`、`code design --llm`、`backup create/list/history/verify/restore-test/restore/restore-files/prune`、`gui`（ローカル GUI、`--check` / `--readiness`、`--enable-dry-run` / `--enable-focus-write` / `--enable-domain-write` / `--enable-improvement-write` / `--enable-self-improvement-write` で loopback 限定の承認フローを有効化）。
 - `core/study.py` / `ryotaos/study_cli.py`: 学習記録・タスク・試験日・計画を `data/study.db` に保存。
 - `core/study_plan.py`: 試験日から逆算する決定論的プランナー。復習日、休日、未達を計算。
 - `core/study_analytics.py`: `study.db` を読み取り、期間別の学習量、タスク、試験、計画不足を集計。
@@ -46,6 +46,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `core/fitness.py` / `ryotaos/fitness_cli.py`: 種目・セット・体重・体脂肪率・睡眠・疲労の記録と、期間サマリ・漸進的負荷の目安・期間別分析（前期間比較、部位/種目別、推定1RM最高記録、体調推移）。`fitness_analytics` と `FitnessStore(readonly=True)` はDBを作成しない。
 - `core/career.py` / `ryotaos/career_cli.py`: 企業・応募・選考履歴・ES期限・面接・質問・TODO・就活分析。
 - `core/knowledge.py` / `ryotaos/knowledge_cli.py`: 知識ソースの登録・抽出的要約・タグ・全文検索・出典付き抜粋回答・取り込み・Obsidian向け書き出し。`KnowledgeStore(readonly=True)` で検索・回答時にDBを作成・更新しない。
+- `core/backup.py` / `ryotaos/backup_cli.py`: SQLite Online Backup API によるバックアップ、SHA-256 / `integrity_check` 検証、manifest / 履歴、隔離復元テスト、`--confirm` / `--replace` 付き DB 復元、pre-restore バックアップ、置換失敗時ロールバック、opt-in ファイルバックアップ、`--apply` 付き保持管理を実装（`docs/backup_recovery.md`）。
 - `core/gui_data.py` / `ryotaos/gui_cli.py`: 既存 SQLite を `mode=ro` で読み取り、GUI 用の集計・一覧・検索を返す。DB が無い場合は作成しない。
 - `core/gui_write.py`: 承認フローの基盤。操作DB、状態機械、原子的トークン消費、TOCTOU、監査ハッシュチェーン、Idempotency Key、セッション/CSRF。
 - `core/agent_control.py`: Agent 実行ログ、講義ジョブ、承認操作、Watcher、Coding Agent、自律開発タスク（`autonomous_development.jsonl`）、実行トレース（`execution_traces.jsonl`）の状態・レビュー・テスト・再試行・時間・トークン・承認状態を `mode=ro` で集約。DB・ログ・外部サービスを変更しない。
@@ -125,12 +126,13 @@ University System の中核パイプラインと常駐監視は実装済みで�
 - `config/settings.example.json`: 設定例。`config/settings.json` は Git 管理外。
 - `data/logs/execution_traces.jsonl`: Coding Agent 実行トレース（allowlist のみ、読み取り専用表示）。
 - `data/jobs.db`: 講義処理ジョブ。`data/university/<slug>/{lectures,audio,transcripts,notes,assignments,anki,exams}`。
+- `data/backups/`: `backup` CLI が作成する DB / opt-in ファイルのバックアップ、manifest、履歴。個人データを含むため共有しない。
 - `data/study.db`: 学習記録・計画・レビュー（`user_version` 3）。`data/fitness.db`: 筋トレ・体重・体調（`user_version` 1）。`data/career.db`: 企業・応募・選考・面接・TODO（`user_version` 1）。`data/knowledge.db`: 知識ソース・タグ・検索（`user_version` 1）。`data/focus.db`: 学習目標・同意・集中セッション・中断・振り返り・アプリ使用ログ。
 - `data/`、`logs/*.log`、`.venv/`、`config/settings.json` は Git 管理外。
 
 ### テスト
 
-- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、Focus 記録・分析・提案、計画・レビュー、フィットネス記録・分析、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、Multi-Agent Review、Multi-Agent 設計レビュー（E2E を含む）、Multi-Agent Meeting Orchestrator（役職選択・上限停止・高リスク停止・スキーマ検証）、ローカル LLM 役職レビュー（JSON Schema・timeout・フォールバック・CLI）、Web App Generator テンプレート/E2E スクリプト、GUI データ集計・HTTP・CLI
+- 単体: 科目判定、音声化、文字起こし、設定、状態、Pipeline、Watcher、CLI、Skill Registry、要約、ノート、学習記録、学習計画、Anki 候補、学習分析、Focus 記録・分析・提案、計画・レビュー、フィットネス記録・分析、就活管理、Main Agent ルーティング、知識管理・出典付き回答、Coding Agent、Multi-Agent Review、Multi-Agent 設計レビュー（E2E を含む）、Multi-Agent Meeting Orchestrator（役職選択・上限停止・高リスク停止・スキーマ検証）、ローカル LLM 役職レビュー（JSON Schema・timeout・フォールバック・CLI）、Web App Generator テンプレート/E2E スクリプト、Backup & Recovery（作成・検証・改ざん検出・復元テスト・dry-run・事前バックアップ・ロールバック・ファイル復元・prune・権限）、GUI データ集計・HTTP・CLI
 - SQLite 接続の close 回帰テスト
 - Docker: test イメージ内の ruff + pytest、runtime イメージの `--help` / `--version` / uid=10001 / OCI ラベル、compose 設定、GUI の `/healthz` を確認
 - リリース: version / pyproject / Dockerfile の同期、`--version`、タグ限定 workflow、タグ不一致の拒否を確認
@@ -157,7 +159,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | 科目管理 | `courses.json` の手動登録とパターン | GUI/CLI からの一覧・編集、シラバス連携 |
 | 講義処理 | 音声化・文字起こし・要約・ノート・Anki 候補まで | 復習スケジュールとの連携 |
 | ジョブ | 状態と出力を記録 | 自動リトライ、失敗通知、同時実行制御 |
-| 学習記録 | 学習時間・ページ・タスク・試験日を記録し、期間別に分析 | 可視化、バックアップ自動化 |
+| 学習記録 | 学習時間・ページ・タスク・試験日を記録し、期間別に分析 | 可視化、バックアップの定期自動実行 |
 | 学習計画 | 試験日から日別計画・復習日・今日のタスクを生成 | カレンダー連携、遅延の自動再計画、複数教材の同時最適化 |
 | 計画・レビュー | 日次/週次 TODO、優先度、見積時間、繰越、日次/週次レビューを保存 | 習慣、ポモドーロ、月次レビュー、カレンダー連携、GUI |
 | Anki | 要約/ノートから Q/A・cloze 候補を TSV 出力 | AnkiConnect 連携、意味理解に基づく問題生成 |
@@ -170,7 +172,7 @@ University System の中核パイプラインと常駐監視は実装済みで�
 | Coding Agent | Issue/タスクからplan/apply/status。パッチ検証、テスト、ブランチ作成、PR手順の提示 | LLMコード生成、自動commit/push/PR、複数パッチ、GUIからの実行 |
 | Web App Generator | 自然言語から TODO アプリを `data/workspace` に生成。`/healthz`、Vitest、frontend Dockerfile、loopback Compose、E2E スクリプト | TODO 以外のアプリ種別、認証、マイグレーション、本番デプロイ、GUI 連携 |
 | Multi-Agent Review | diff とテストログから 4/6 役職の決定論的レビューと判定。8役職の設計レビューを Coding Agent の計画・レビュー・PR 提案へ接続。ローカル LLM の役職別レビュー（同一モデル順次、JSON Schema、timeout、fallback、根拠表示）。会議オーケストレーター（必要役職選択、意見の相違、CEO 統合、上限・高リスク停止、実行不可の提案）を追加。SQLite 既存データや有料 API に依存しない | CI 実行連携、GUI、複数 LLM の比較・統合 |
-| Focus System | 目標・集中セッション・中断・振り返り・同意ベースのアプリ使用ログ・期間分析・Soft Focus 提案 | アプリ強制制限（OS 権限/API 確認後）、GUI、通知/計画連携、バックアップ方針 |
+| Focus System | 目標・集中セッション・中断・振り返り・同意ベースのアプリ使用ログ・期間分析・Soft Focus 提案 | アプリ強制制限（OS 権限/API 確認後）、GUI、通知/計画連携 |
 | GUI | 読み取り専用のローカル Web UI に `/control`（Agent Control Center、Multi-Agent 設計レビューと最新テスト結果の表示）、`--enable-dry-run` で承認センター、操作プレビュー、監査ダッシュボード、通知センター、実行履歴、一括承認、Undo設計、自然言語操作案を提供 | 本番書き込み実装、Agent 停止/再開の実行、ページネーション、グラフ |
 | Exam | ノート・過去問から出典・解答・解説付き問題を生成。CLI/Skill/Main Agent/GUI、弱点候補 | 解答履歴の保存、正答率分析、問題編集、PDF/画像取り込み |
 | Notifications | 期限・試験・面接・ES期限を重大度付き通知候補として横断表示。CLI/Skill/Main Agent/GUI | OS通知・メール送信、既読・スヌーズ保存、重複抑止の永続化 |
@@ -222,10 +224,10 @@ University System の中核パイプラインと常駐監視は実装済みで�
 5. ジョブの自動リトライと同時実行制御は未実装。
 6. `courses.json` の `Tp` パターンは設定依存。別科目の可能性がある場合は見直しが必要。
 7. Skill Registry と Main Agent の単一ステップ実行は実装済み。既存 Skill の移行、複数ステップ分解、長期記憶は未完了。
-8. 学習データのスキーマは `user_version` で管理（現在 v3）。保存期間・バックアップ方針は未決定。
+8. 学習データのスキーマは `user_version` で管理（現在 v3）。保存期間は未決定。バックアップ・復元は `backup` CLI と `docs/backup_recovery.md` の方針で運用する。
 9. SQLite 接続リークは修正済み。長時間稼働の FD 監視を継続する。
-10. 学習データのバックアップは手動。`study.db` の定期コピー方針を決める必要がある。
-11. 就活データは個人情報を含む。`career.db` はローカルのみで、外部送信は行わない。保存期間・バックアップ方針は未決定。
+10. 学習データを含む SQLite のバックアップ・検証・復元・保持管理は `backup` CLI で行える（`docs/backup_recovery.md`）。定期自動実行・クラウド同期・暗号化は未実装。
+11. 就活データは個人情報を含む。`career.db` はローカルのみで、外部送信は行わない。保存期間は未決定。バックアップはローカルの `backup` CLI 対象。
 12. Main Agent の意図判定はキーワードベース。表現によっては未対応・誤判定があり得るため、`agent route` で事前確認できる。削除・外部送信・任意シェル実行は行わない。
 13. Knowledge の PDF 取り込みは `pdftotext`（poppler）に依存する。要約は抽出的で意味理解に基づかない。FTS5 trigram は短い語を LIKE で補う。個人データはローカルのみで外部送信しない。
 14. Coding Agent は dry-run が既定で、コード生成・commit/push/PR/merge は行わない。`--test` は任意コマンドを実行するため、信頼できるコマンドのみ指定する。パッチ適用後のテスト失敗時は変更が worktree に残る。
