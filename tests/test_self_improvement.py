@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import fcntl
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -54,14 +54,19 @@ def _write_trace(cfg, events):
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def _seed(cfg):
+def _seed(cfg, reference: datetime | None = None):
+    base = reference or datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
+
+    def timestamp(offset_seconds: int) -> str:
+        return (base + timedelta(seconds=offset_seconds)).isoformat()
+
     events = []
     for index in range(3):
         events.append(
             _event(
                 "repeat-trace",
                 TOOL_CALLED,
-                f"2026-12-20T10:00:0{index}+00:00",
+                timestamp(index),
                 index + 1,
                 tool="read_file",
             )
@@ -70,7 +75,7 @@ def _seed(cfg):
         _event(
             "repeat-trace",
             TASK_FAILED,
-            "2026-12-20T10:00:04+00:00",
+            timestamp(4),
             4,
             status="failed",
             model="m",
@@ -82,7 +87,7 @@ def _seed(cfg):
             _event(
                 "steps-trace",
                 TASK_STARTED,
-                "2026-12-20T10:01:00+00:00",
+                timestamp(60),
                 1,
                 model="m",
                 max_steps=2,
@@ -90,7 +95,7 @@ def _seed(cfg):
             _event(
                 "steps-trace",
                 STEP_LIMIT_REACHED,
-                "2026-12-20T10:01:01+00:00",
+                timestamp(61),
                 2,
                 step=2,
                 max_steps=2,
@@ -192,7 +197,7 @@ def test_self_improvement_empty_and_cli_json(tmp_path, capsys):
     assert not (cfg.data_root / "self_improvement").exists()
     assert not cfg.database.exists()
 
-    _seed(cfg)
+    _seed(cfg, reference=datetime.now(UTC) - timedelta(days=1))
     code = main(
         ["agent", "self-improve", "--days", "7", "--json"], settings=cfg
     )
