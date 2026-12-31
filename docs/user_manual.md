@@ -1546,7 +1546,33 @@ Mac 側で次を実行します。
 | `data/self_improvement/runs/` | 自己改善の run |
 | `data/logs/` | Coding Agent・実行トレース・失敗学習などのログ |
 | `logs/` | アプリログ、Watcher ログ |
-| `data/backups/` など | ユーザーが作成したバックアップ（任意） |
+| `data/backups/` | `backup` CLI が作成する SQLite バックアップと履歴（個人データを含む） |
+
+### SQLite のバックアップと復元 (`backup` CLI)
+
+書き込み前や定期的な退避には、RyotaOS の `backup` コマンドを使います（詳細: `docs/backup_recovery.md`）。
+
+```bash
+# バックアップ作成（data_root 直下の DB）
+.venv/bin/python -m ryotaos backup create --label "before study"
+
+# 一覧・検証
+.venv/bin/python -m ryotaos backup list
+.venv/bin/python -m ryotaos backup verify <BACKUP_ID>
+.venv/bin/python -m ryotaos backup restore-test <BACKUP_ID>
+
+# 復元（まず dry-run。既存 DB を上書きするときだけ --replace と --confirm）
+.venv/bin/python -m ryotaos backup restore <BACKUP_ID>
+.venv/bin/python -m ryotaos backup restore <BACKUP_ID> --db study.db --replace --confirm
+
+# 保持管理（--apply を付けるまで削除しない）
+.venv/bin/python -m ryotaos backup prune --keep-last 14 --keep-days 30
+```
+
+- バックアップは既定で `data/backups/` に作られ、個人データを含みます。他人と共有・アップロードしないでください。
+- SQLite は書き込み中でも安全な方式で取得されます。ただし復元時は GUI と Watcher を停止してください。
+- 上書き復元の前には `pre-restore` バックアップが自動作成されます。復元後に GUI / Watcher は自動で再起動しません。
+- ファイルも一緒に退避したい場合は `backup create --include-files PATH` を使います。大学データ全体や設定・ログもまとめたい場合は、下の `tar` 手順を使います。
 
 ### バックアップの手順
 

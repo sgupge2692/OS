@@ -627,6 +627,30 @@ python3 -m ryotaos code plan --task-file task.md --patch fix.diff --json
 - git は読み取り・適用の許可コマンドのみ、シェル実行なし（引数リスト）。テストコマンドは `--test` で明示指定する
 - テストコマンドは `pyproject.toml` / `pytest.ini` / `tox.ini` / `tests/` / `package.json` / `Cargo.toml` / `go.mod` から推定する
 
+### Backup & Recovery (CLI)
+SQLite のバックアップ・検証・復元・保持管理を行う。詳細は [docs/backup_recovery.md](docs/backup_recovery.md)。
+```bash
+.venv/bin/python -m ryotaos backup create --label "before study"
+.venv/bin/python -m ryotaos backup create --include-files ~/Documents/notes
+.venv/bin/python -m ryotaos backup list
+.venv/bin/python -m ryotaos backup history
+.venv/bin/python -m ryotaos backup verify <BACKUP_ID>
+.venv/bin/python -m ryotaos backup restore-test <BACKUP_ID>
+.venv/bin/python -m ryotaos backup restore <BACKUP_ID>                    # dry-run
+.venv/bin/python -m ryotaos backup restore <BACKUP_ID> --db study.db --replace --confirm
+.venv/bin/python -m ryotaos backup restore-files <BACKUP_ID> --source 0 --target ~/restore
+.venv/bin/python -m ryotaos backup prune --keep-last 14 --keep-days 30    # dry-run
+.venv/bin/python -m ryotaos backup prune --keep-last 14 --keep-days 30 --apply
+```
+- SQLite Online Backup API で `data_root` 直下の DB を取得し、WAL/SHM は直接コピーしない。0 行の DB も取得する
+- バックアップ先は既定で `data_root/backups/`。ディレクトリは `0700`、ファイルは `0600` を目指す
+- `manifest.json` にサイズ・SHA-256・`integrity_check` を保存し、`verify` / `restore-test` で検証する
+- `restore` / `restore-files` / `prune` は既定で dry-run。DB の既存上書きには `--replace`、実行には `--confirm` / `--apply` が必要
+- 既存 DB を復元する前に `pre-restore` バックアップを自動作成し、置換途中の失敗時はロールバックする
+- 復元前に GUI / Watcher を停止する。復元後の自動再起動は行わない
+- ファイルバックアップは `--include-files` で明示したものだけ。シンボリックリンクは拒否する
+- 自動定期実行・クラウド同期・暗号化は未実装。バックアップは個人データを含むため外部共有しない
+
 ### Local GUI (CLI)
 学習・フィットネス・就活・知識・計画のローカルデータを、ブラウザから確認する。標準ライブラリのみで動作し、外部通信・JavaScript・CDN は使わない。
 ```bash

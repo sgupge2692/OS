@@ -38,6 +38,7 @@ import sys
 from pathlib import Path
 
 from agents.coding_agent import CodingError
+from core.backup import BackupError
 from core.career import CareerError
 from core.config import ConfigError, Settings, load_settings
 from core.exam_generator import ExamError
@@ -51,6 +52,7 @@ from core.state import JobStore
 from core.study import StudyError
 from core.version import __version__
 from ryotaos.agent_cli import add_agent_parser, run_agent
+from ryotaos.backup_cli import add_backup_parser, run_backup
 from ryotaos.behavior_cli import add_behavior_parser, run_behavior
 from ryotaos.career_cli import add_career_parser, run_career
 from ryotaos.coding_cli import add_coding_parser, run_coding
@@ -134,6 +136,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_daily_parser(sub)
     add_behavior_parser(sub)
     add_insights_parser(sub)
+    add_backup_parser(sub)
     add_improvement_parser(sub)
     add_exam_parser(sub)
     add_notify_parser(sub)
@@ -384,6 +387,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_behavior(args, settings)
         if args.command == "insights":
             return run_insights(args, settings)
+        if args.command == "backup":
+            return run_backup(args, settings)
         if args.command == "improvement":
             return run_improvement(args, settings)
         if args.command == "exam":
@@ -402,6 +407,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return run_gui(args, settings)
     except (
         ConfigError,
+        BackupError,
         PipelineError,
         StudyError,
         FocusError,
